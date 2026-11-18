@@ -7,14 +7,18 @@
 #include "app/app.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "common/debug.h"
 #include "core/input.h"
 #include "game/layout.h"
+#include "game/test_mission.h"
+#include "d3d/occlusion.h"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
 
 using namespace kernel;
 using namespace layout;
+namespace game { void OcclusionAfterAlpha(); }
 
 namespace d3d {
 void ViewScale(float xy);
@@ -138,6 +142,8 @@ X86_FUNC(sub_001F9130) { Return(ctx, ctx.eax, 1); }
 
 // The Flash menus and HUD tick in milliseconds, 33 a call: the real ones, the part of one carried over
 void MenuTick(X86Context& ctx, uint8_t*) {
+    game::TestMissionTick(ctx);
+    debug::Tick(ctx);
     using clock = std::chrono::steady_clock;
     static clock::time_point last;
     static float carry;
@@ -219,14 +225,31 @@ constexpr float kNearPlane = 0.08f;  // every camera's, set once at renderer ini
 // Wider than the game's 70 it shows parts nearer than the near plane, which are kept
 X86_EXTERN_FUNC(__imp__sub_00176F60);
 X86_FUNC(sub_00176F60) {
-    bool list = ctx.esi == R32(kDisplay) + kDisplayDrawLists + kGunDrawList * kDrawListSize;
+    uint32_t first = R32(kDisplay) + kDisplayDrawLists;
+    uint32_t index = ctx.esi >= first && (ctx.esi - first) % kDrawListSize == 0 ? (ctx.esi - first) / kDrawListSize : UINT32_MAX;
+    static thread_local uint32_t current_list = UINT32_MAX;
+    uint32_t previous_list = current_list;
+    current_list = index;
+    d3d::DrawList(index);
+    bool list = index == kGunDrawList;
+    if (list && debug::flying) {
+        current_list = previous_list;
+        d3d::DrawList(previous_list);
+        ctx.esp += 4;
+        return;
+    }
     bool scale = list && g_gun != 1;
     bool keep_near = list && game::Opt().viewmodel_fov > kGameFov;
     if (scale) d3d::ViewScale(g_gun);
     if (keep_near) d3d::NearDepth(kNearPlane);
+    if (list) d3d::FirstPerson(true);
     __imp__sub_00176F60(ctx, base);
+    if (list) d3d::FirstPerson(false);
     if (scale) d3d::ViewScale(1);
     if (keep_near) d3d::NearDepth(0);
+    current_list = previous_list;
+    d3d::DrawList(previous_list);
+    if (index == 2u) game::OcclusionAfterAlpha();
 }
 
 static uint32_t Player() { return R32(kWorld) + kWorldPlayer; }
@@ -657,5 +680,6 @@ void SkipVideo(X86Context&, uint8_t*) {
     if (background || state < 2 || state > kFilmPlaying) return;
     std::string name = ReadCString(player + kFilmName, 8);
     bool intro = name.rfind("LO_", 0) == 0 || name.rfind("02_", 0) == 0;
-    if (pressed || (game::Opt().skip_intros && intro)) G<uint8_t>(player + kFilmStop) = 1;
+    if (pressed || game::TestMissionEnabled() || (game::Opt().skip_intros && intro))
+        G<uint8_t>(player + kFilmStop) = 1;
 }

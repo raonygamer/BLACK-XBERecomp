@@ -42,6 +42,20 @@ endif()
 
 add_xbe_image(Black default.xbe game.toml ${GAME_PARTITIONS} game)
 
+option(BLACK_ENABLE_DEBUG_TOOLS "Enable flight, spawning, level selection and test boot" ON)
+if(NOT BLACK_ENABLE_DEBUG_TOOLS)
+    target_compile_definitions(Black PRIVATE BLACK_DISABLE_DEBUG_TOOLS=1)
+endif()
+option(BLACK_ENABLE_LTO "Enable link-time optimization for Release builds" OFF)
+if(BLACK_ENABLE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT BLACK_IPO_SUPPORTED OUTPUT BLACK_IPO_ERROR LANGUAGES CXX)
+    if(NOT BLACK_IPO_SUPPORTED)
+        message(FATAL_ERROR "LTO unavailable: ${BLACK_IPO_ERROR}")
+    endif()
+    set_property(TARGET Black Black_code PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+endif()
+
 # build_info.h for the version resource, rewritten only when the commit changes
 find_package(Git QUIET)
 set(BUILD_INFO ${CMAKE_CURRENT_BINARY_DIR}/build_info.h)
@@ -57,3 +71,36 @@ set_source_files_properties(src/common/version.rc PROPERTIES
 target_sources(Black PRIVATE src/common/version.rc)
 add_dependencies(Black build_info)
 set_target_properties(Black PROPERTIES OUTPUT_NAME BLACK)
+
+# DXR uses DXIL compute shaders, compiled by a build-host DXC. No runtime DXC DLL.
+option(BLACK_ENABLE_DXR "Build experimental DXR effects (requires DXC)" OFF)
+if(BLACK_ENABLE_DXR)
+    find_program(BLACK_DXC NAMES dxc REQUIRED)
+    set(DXR_HEADERS)
+    foreach(entry ConvertVertices TraceEffects TraceVolume CompositeEffects ResolveVolume)
+        set(header "${CMAKE_CURRENT_BINARY_DIR}/dxr/${entry}.h")
+        add_custom_command(OUTPUT "${header}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/dxr"
+            COMMAND "${BLACK_DXC}" -T cs_6_5 -E ${entry} -HV 2021 -O3
+                -Fh "${header}" -Vn kDxr${entry}
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/raytracing.hlsl"
+            DEPENDS src/d3d/raytracing.hlsl VERBATIM)
+        list(APPEND DXR_HEADERS "${header}")
+    endforeach()
+    target_sources(Black PRIVATE ${DXR_HEADERS})
+    target_include_directories(Black PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/dxr")
+    target_compile_definitions(Black PRIVATE BLACK_ENABLE_DXR=1)
+endif()
+
+# FSR is optional; callers supply an official SDK checkout and signed runtime DLL.
+option(BLACK_ENABLE_FSR "Build the experimental FSR backend" OFF)
+set(BLACK_FSR_SDK "" CACHE PATH "Official AMD FSR SDK checkout")
+if(BLACK_ENABLE_FSR)
+    if(NOT EXISTS "${BLACK_FSR_SDK}/Kits/FidelityFX/api/include/ffx_api.h" OR
+       NOT EXISTS "${BLACK_FSR_SDK}/Kits/FidelityFX/upscalers/include/ffx_upscale.h")
+        message(FATAL_ERROR "Set BLACK_FSR_SDK to an official AMD FSR SDK checkout")
+    endif()
+    target_include_directories(Black PRIVATE "${BLACK_FSR_SDK}/Kits/FidelityFX/api/include"
+                                            "${BLACK_FSR_SDK}/Kits/FidelityFX/upscalers/include")
+    target_compile_definitions(Black PRIVATE BLACK_ENABLE_FSR=1 _WINDOWS)
+endif()

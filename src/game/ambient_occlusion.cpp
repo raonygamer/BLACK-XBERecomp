@@ -1,5 +1,6 @@
-// Ambient occlusion goes in before the alpha list: the world, the first person models and the characters are in the
-// depth buffer, and leaves, glass, particles, shadows, decals, the bloom and the HUD land on top.
+// Screen-space AO runs before alpha. DXR runs after alpha so depth-writing
+// foliage and its texture cutouts can occlude rays. The D3D12 backend delays
+// reflection-enabled packets until the scene target changes, after late glass.
 #include "common/options.h"
 #include "d3d/occlusion.h"
 #include "xdk/hle.h"
@@ -12,8 +13,25 @@ constexpr uint32_t kProjection = 0x297720;  // camera to screen, written only by
 
 }  // namespace
 
-// before the frame's call that sorts and draws list 2, the alpha blended meshes
+namespace game {
+bool RayEffectsRequested() {
+    const auto& o = Opt();
+    if (o.shader_preset == 1) return false;
+    return o.raytraced_ao || o.raytraced_reflections || o.raytraced_shadows ||
+           o.raytraced_volumetrics || o.raytraced_gi || o.raytracing_debug;
+}
+void OcclusionAfterAlpha() {
+    if (RayEffectsRequested() || Opt().shader_preset)
+        d3d::Occlusion(&G<float>(kProjection), Opt().ambient_occlusion == 2, d3d::SceneCheckpoint::RayEffects);
+    else if (d3d::TemporalInputsRequested())
+        d3d::Occlusion(&G<float>(kProjection), false, d3d::SceneCheckpoint::TemporalOnly);
+}
+}
+// Screen-space-only AO retains its original position before transparent draws.
 void AmbientOcclusion(X86Context&, uint8_t*) {
-    uint32_t mode = game::Opt().ambient_occlusion;
-    if (mode) d3d::Occlusion(&G<float>(kProjection), mode == 2);
+    if (game::RayEffectsRequested() && (game::Opt().shader_preset != 2 || game::Opt().raytraced_ao)) return;
+    const auto& options = game::Opt();
+    uint32_t mode = options.ambient_occlusion;
+    if (mode)
+        d3d::Occlusion(&G<float>(kProjection), mode == 2);
 }

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <map>
 #include <string>
@@ -26,6 +27,7 @@
 #include "audio/output.h"
 #include "common/gyro.h"
 #include "common/menu.h"
+#include "common/debug.h"
 #include "common/monitor.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
@@ -67,6 +69,13 @@ constexpr uint32_t kMsaaValues[] = {0, 2, 4, 8};
 const char* const kMsaaNames[] = {"OFF", "2x", "4x", "8x"};
 constexpr uint32_t kAoValues[] = {0, 1, 2};
 const char* const kAoNames[] = {"OFF", "SSAO", "GTAO"};
+constexpr uint32_t kRaytracingQualities[] = {0, 1, 2};
+const char* const kRaytracingQualityNames[] = {"PERFORMANCE", "QUALITY", "NATIVE RESOLUTION"};
+constexpr uint32_t kSunColors[] = {0, 1};
+const char* const kSunColorNames[] = {"NEUTRAL", "SCENE"};
+constexpr uint32_t kRaytracingDebugViews[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+const char* const kRaytracingDebugNames[] = {"COMPOSITE", "OCCLUSION", "SHADOWS", "REFLECTIONS", "LIGHT SHAFTS",
+                                          "INDIRECT LIGHT", "NORMALS", "RAY DIRECTION", "HIT DISTANCE", "MATERIAL MASK", "VOLUME COVERAGE", "GLASS HIT COVERAGE"};
 constexpr uint32_t kFmvScales[] = {0, 1};
 const char* const kFmvScaleNames[] = {"FILL", "4:3"};
 constexpr uint32_t kColourBlindModes[] = {0, 1, 2, 3};
@@ -239,7 +248,9 @@ enum RowId { kDisplayMode, kResolution, kRenderResolution, kMaxFps, kVsync, kFps
              kGyroAiming, kGyroSensitivity, kAimAssist, kGyroAxis, kGyroButton, kGyroButtonMode, kGyroRecenter,
              kGyroCalibrate, kColourBlind, kSensitivityVertical, kAimHorizontal, kAimVertical, kInvertMouseX,
              kControllerVertical, kPadAimHorizontal, kPadAimVertical, kInvertPadX, kTextureReplacement,
-             kTextureDumping, kDumpFormat, kDeadZone };
+             kTextureDumping, kDumpFormat, kDeadZone, kRaytracedAo, kRaytracedReflections, kRaytracedShadows,
+             kRaytracingQuality, kRaytracedVolumetrics, kSunColor, kSunAzimuth, kSunElevation, kSunRadius,
+             kRaytracedGi, kRaytracingDebug, kVolumeIntensity, kVolumeDensity, kVolumeDistance, kFsrQuality, kFsrProvider, kFsrScale, kFsrSharpness, kShaderPreset, kShaderSaturation, kShaderShadows, kShaderReflections, kShaderBounce, kShaderLocalLights, kShaderLocalFog, kShaderShafts, kShadowResolution, kShadowSoftness, kShadowDistance, kShadowCoverage, kShaderVolumeSteps, kShaderVolumeDensity, kShaderVolumeDistance, kReflectionSteps, kReflectionDistance, kBounceRadius, kBounceSamples, kAoStrength, kAoRadiusControl, kParticleFade, kParticleOpacity, kVolumeSmoothing, kWaterWaves, kWaterSpeed, kWaterScale, kWaterReflections };
 
 using rows::Kind;
 using rows::Row;
@@ -250,6 +261,10 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kDisplayMode, "DISPLAY MODE"},
     {Kind::Value, kResolution, "RESOLUTION"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
+    {Kind::Value, kFsrQuality, "FSR UPSCALING (EXPERIMENTAL)"},
+    {Kind::Value, kFsrProvider, "FSR PROVIDER"},
+    {Kind::Value, kFsrScale, "FSR RENDER SCALE"},
+    {Kind::Value, kFsrSharpness, "FSR SHARPNESS"},
     {Kind::Value, kFov, "FIELD OF VIEW"},
     {Kind::Value, kViewmodelFov, "VIEWMODEL FIELD OF VIEW"},
     {Kind::Value, kVsync, "VERTICAL SYNC"},
@@ -259,12 +274,55 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kFmvScale, "FMV SCALE"},
     {Kind::Value, kColourBlind, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
+    {Kind::Value, kShaderPreset, "RENDERING PRESET"},
+    {Kind::Value, kShaderSaturation, "SHADER SATURATION"},
+    {Kind::Value, kShaderShadows, "SHADOW STRENGTH"},
+    {Kind::Value, kShaderReflections, "SCREEN-SPACE REFLECTIONS"},
+    {Kind::Value, kShaderBounce, "SCREEN-SPACE COLOR BOUNCE"},
+    {Kind::Value, kShaderLocalLights, "LOCAL LIGHTING"},
+    {Kind::Value, kShaderLocalFog, "LOCAL LIGHT FOG"},
+    {Kind::Value, kShaderShafts, "VOLUMETRIC BRIGHTNESS"},
+    {Kind::Value, kShadowResolution, "SHADOW RESOLUTION"},
+    {Kind::Value, kShadowSoftness, "SHADOW SOFTNESS"},
+    {Kind::Value, kShadowDistance, "SHADOW DISTANCE"},
+    {Kind::Value, kShadowCoverage, "FOLIAGE ALPHA CUTOFF"},
+    {Kind::Value, kVolumeSmoothing, "VOLUMETRIC SMOOTHING"},
+    {Kind::Value, kShaderVolumeSteps, "VOLUMETRIC STEPS"},
+    {Kind::Value, kShaderVolumeDensity, "VOLUMETRIC DENSITY"},
+    {Kind::Value, kShaderVolumeDistance, "VOLUMETRIC DISTANCE"},
+    {Kind::Value, kReflectionSteps, "REFLECTION STEPS"},
+    {Kind::Value, kReflectionDistance, "REFLECTION DISTANCE"},
+    {Kind::Value, kBounceRadius, "COLOR BOUNCE RADIUS"},
+    {Kind::Value, kBounceSamples, "COLOR BOUNCE SAMPLES"},
+    {Kind::Value, kAoStrength, "AO STRENGTH"},
+    {Kind::Value, kAoRadiusControl, "AO RADIUS"},
+    {Kind::Value, kWaterWaves, "WATER WAVE STRENGTH"},
+    {Kind::Value, kWaterSpeed, "WATER WAVE SPEED"},
+    {Kind::Value, kWaterScale, "WATER WAVE SCALE"},
+    {Kind::Value, kWaterReflections, "WATER REFLECTION STRENGTH"},
+    {Kind::Value, kParticleFade, "SMOKE / FOG INTERSECTION FADE"},
+    {Kind::Value, kParticleOpacity, "SMOKE / FOG OPACITY"},
     {Kind::Value, kAmbientOcclusion, "AMBIENT OCCLUSION"},
     {Kind::Value, kMsaa, "MSAA"},
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Value, kReloadBlur, "RELOAD BLUR"},
+    {Kind::Heading, -1, "RAY TRACING (EXPERIMENTAL)"},
+    {Kind::Value, kRaytracingQuality, "RAY TRACING QUALITY"},
+    {Kind::Value, kRaytracedAo, "RAY-TRACED OCCLUSION"},
+    {Kind::Value, kRaytracedReflections, "RAY-TRACED REFLECTIONS"},
+    {Kind::Value, kRaytracedShadows, "RAY-TRACED SHADOWS"},
+    {Kind::Value, kRaytracedVolumetrics, "RAY-TRACED LIGHT SHAFTS"},
+    {Kind::Value, kVolumeIntensity, "VOLUMETRIC BRIGHTNESS"},
+    {Kind::Value, kVolumeDensity, "VOLUMETRIC DENSITY"},
+    {Kind::Value, kVolumeDistance, "VOLUMETRIC RANGE"},
+    {Kind::Value, kRaytracedGi, "RAY-TRACED GI"},
+    {Kind::Value, kRaytracingDebug, "RAY TRACING DEBUG"},
+    {Kind::Value, kSunColor, "SUN COLOR"},
+    {Kind::Value, kSunAzimuth, "SUN AZIMUTH"},
+    {Kind::Value, kSunElevation, "SUN ELEVATION"},
+    {Kind::Value, kSunRadius, "SUN ANGULAR RADIUS"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kMenuAnimations, "MENU ANIMATIONS"},
@@ -327,6 +385,11 @@ bool* ToggleFlag(Settings& s, int id) {
         case kHdrOutput: return &o.hdr_output;
         case kReloadBlur: return &o.reload_blur;
         case kSmaa: return &o.smaa;
+        case kRaytracedAo: return &o.raytraced_ao;
+        case kRaytracedReflections: return &o.raytraced_reflections;
+        case kRaytracedShadows: return &o.raytraced_shadows;
+        case kRaytracedVolumetrics: return &o.raytraced_volumetrics;
+        case kRaytracedGi: return &o.raytraced_gi;
         case kSkipIntros: return &o.skip_intros;
         case kMenuAnimations: return &o.menu_animations;
         case kPauseOnFocusLoss: return &o.pause_on_focus_loss;
@@ -345,8 +408,24 @@ bool* ToggleFlag(Settings& s, int id) {
 
 bool DisplayRow(int id) { return id == kMonitor || id == kDisplayMode || id == kResolution; }
 
-// shown dimmed and left as it is: HDR output without an HDR display
-bool Greyed(int id) { return id == kHdrOutput && !game::g_hdr_display; }
+bool RaytracingRow(int id) {
+    return id == kRaytracedAo || id == kRaytracedReflections || id == kRaytracedShadows ||
+           id == kRaytracingQuality || id == kRaytracedVolumetrics ||
+           id == kSunColor || id == kSunAzimuth || id == kSunElevation || id == kSunRadius ||
+           id == kRaytracedGi || id == kRaytracingDebug ||
+           id == kVolumeIntensity || id == kVolumeDensity || id == kVolumeDistance;
+}
+
+// Unavailable output features remain saved, but cannot be changed in the menu.
+bool Greyed(int id) {
+    return ((id == kShaderSaturation || id == kShaderShadows || id == kShaderReflections ||
+             id == kShaderBounce || id == kShaderLocalLights || id == kShaderLocalFog || id == kShaderShafts || id == kVolumeSmoothing ||
+             (id >= kShadowResolution && id <= kBounceSamples)) && !game::Opt().shader_preset) ||
+           ((id == kFsrQuality || id == kFsrProvider || id == kFsrScale || id == kFsrSharpness) && !game::g_fsr_available) ||
+           (id == kRenderResolution && game::g_fsr_active) ||
+           (id == kHdrOutput && !game::g_hdr_display) ||
+           (RaytracingRow(id) && (!game::g_raytracing_available || game::Opt().shader_preset == 1));
+}
 
 std::string g_display_monitor;  // the held monitor, beside the held display settings
 
@@ -443,7 +522,48 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "%ux%u", m.width, m.height);
             return true;
         }
+        case kFsrProvider: {
+            if (const char* override_name = std::getenv("BLACK_FSR_PROVIDER")) {
+                std::snprintf(text, sizeof(text), "%s (ENV)", override_name);
+                return true;
+            }
+            auto names = game::FsrProviders();
+            auto found = std::find(names.begin(), names.end(), o.fsr_provider);
+            int index = o.fsr_provider.empty() ? 0 : found == names.end() ? -1 : int(found - names.begin()) + 1;
+            if (step) {
+                index = index < 0 ? 0 : StepIndex(index, step, int(names.size()) + 1);
+                o.fsr_provider = index ? names[index - 1] : "";
+            }
+            if (o.fsr_provider.empty())
+                std::snprintf(text, sizeof(text), "AUTO (%s)", names.empty() ? "UNAVAILABLE" : names.front().c_str());
+            else std::snprintf(text, sizeof(text), "%s%s", o.fsr_provider.c_str(), index < 0 ? " (UNAVAILABLE)" : "");
+            return true;
+        }
+        case kFsrScale: {
+            int index = o.fsr_render_percent ? (int(std::clamp(o.fsr_render_percent, 25u, 100u)) - 25) / 5 + 1 : 0;
+            if (step) {
+                index = StepIndex(index, step, 17);
+                o.fsr_render_percent = index ? 25 + (index - 1) * 5 : 0;
+            }
+            if (!o.fsr_render_percent) std::snprintf(text, sizeof(text), "PRESET");
+            else std::snprintf(text, sizeof(text), "%u%%", std::clamp(o.fsr_render_percent, 25u, 100u));
+            return true;
+        }
+        case kFsrSharpness:
+            if (step) o.fsr_sharpness = uint32_t(StepRange(int(std::min(o.fsr_sharpness, 100u)), 0, 100, 5, step));
+            std::snprintf(text, sizeof(text), "%u%%", std::min(o.fsr_sharpness, 100u));
+            return true;
+        case kFsrQuality: {
+            static const char* names[] = {"OFF", "QUALITY", "BALANCED", "PERFORMANCE"};
+            if (step) o.fsr_quality = uint32_t(StepIndex(int(std::min(o.fsr_quality, 3u)), step, 4));
+            std::snprintf(text, sizeof(text), "%s", names[std::min(o.fsr_quality, 3u)]);
+            return true;
+        }
         case kRenderResolution: {
+            if (game::g_fsr_active) {
+                std::snprintf(text, sizeof(text), "CONTROLLED BY FSR");
+                return true;
+            }
             // 20% to 200% in steps of 5
             if (step) s.render_percent = uint32_t(StepRange(int(s.render_percent), 20, 200, 5, step));
             Mode out = Output();
@@ -488,6 +608,115 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
 bool StepGraphicsRow(int id, int step, Settings& s, char (&text)[64]) {
     game::Options& o = game::Opt();
     switch (id) {
+        case kShadowResolution:
+            if (step) o.shader_shadow_resolution = StepRange(int(o.shader_shadow_resolution), 512, 4096, 512, step);
+            std::snprintf(text, sizeof(text), "%u PX", o.shader_shadow_resolution);
+            return true;
+        case kShadowSoftness:
+            if (step) o.shader_shadow_softness = StepRange(int(o.shader_shadow_softness), 0, 4, 1, step);
+            std::snprintf(text, sizeof(text), "%u TEXELS", o.shader_shadow_softness);
+            return true;
+        case kShadowDistance:
+            if (step) o.shader_shadow_distance = StepRange(int(o.shader_shadow_distance), 24, 192, 12, step);
+            std::snprintf(text, sizeof(text), "%u M", o.shader_shadow_distance);
+            return true;
+        case kShadowCoverage:
+            if (step) o.shader_shadow_coverage = StepRange(int(o.shader_shadow_coverage), 5, 90, 5, step);
+            std::snprintf(text, sizeof(text), "%u%%", o.shader_shadow_coverage);
+            return true;
+        case kShaderVolumeSteps:
+            if (step) o.shader_volume_steps = StepRange(int(o.shader_volume_steps), 8, 96, 8, step);
+            std::snprintf(text, sizeof(text), "%u", o.shader_volume_steps);
+            return true;
+        case kShaderVolumeDensity:
+            if (step) o.shader_volume_density = StepRange(int(o.shader_volume_density), 0, 200, 10, step);
+            std::snprintf(text, sizeof(text), "%u%%", o.shader_volume_density);
+            return true;
+        case kShaderVolumeDistance:
+            if (step) o.shader_volume_distance = StepRange(int(o.shader_volume_distance), 20, 200, 10, step);
+            std::snprintf(text, sizeof(text), "%u M", o.shader_volume_distance);
+            return true;
+        case kReflectionSteps:
+            if (step) o.shader_reflection_steps = StepRange(int(o.shader_reflection_steps), 8, 96, 8, step);
+            std::snprintf(text, sizeof(text), "%u", o.shader_reflection_steps);
+            return true;
+        case kReflectionDistance:
+            if (step) o.shader_reflection_distance = StepRange(int(o.shader_reflection_distance), 2, 40, 2, step);
+            std::snprintf(text, sizeof(text), "%u M", o.shader_reflection_distance);
+            return true;
+        case kBounceRadius:
+            if (step) o.shader_bounce_radius = StepRange(int(o.shader_bounce_radius), 1, 10, 1, step);
+            std::snprintf(text, sizeof(text), "%u M", o.shader_bounce_radius);
+            return true;
+        case kBounceSamples:
+            if (step) o.shader_bounce_samples = StepRange(int(o.shader_bounce_samples), 4, 32, 4, step);
+            std::snprintf(text, sizeof(text), "%u", o.shader_bounce_samples);
+            return true;
+        case kAoStrength:
+            if (step) o.ao_strength = StepRange(int(o.ao_strength), 0, 200, 10, step);
+            std::snprintf(text, sizeof(text), "%u%%", o.ao_strength);
+            return true;
+        case kAoRadiusControl:
+            if (step) o.ao_radius = StepRange(int(o.ao_radius), 25, 300, 25, step);
+            std::snprintf(text, sizeof(text), "%u%%", o.ao_radius);
+            return true;
+        case kParticleFade:
+            if (step) o.particle_fade = StepRange(int(o.particle_fade), 0, 500, 25, step);
+            std::snprintf(text, sizeof(text), "%u CM", o.particle_fade);
+            return true;
+        case kParticleOpacity:
+            if (step) o.particle_opacity = StepRange(int(o.particle_opacity), 0, 100, 5, step);
+            std::snprintf(text, sizeof(text), "%u%%", o.particle_opacity);
+            return true;
+        case kVolumeSmoothing:
+            if(step) o.shader_volume_smoothing = o.shader_volume_smoothing ? 0 : 1;
+            std::snprintf(text,sizeof(text),"%s",o.shader_volume_smoothing ? "ON" : "OFF");
+            return true;
+        case kWaterWaves:
+            if(step) o.water_waves=StepRange(int(o.water_waves),0,200,10,step);
+            std::snprintf(text,sizeof(text),"%u%%",o.water_waves);
+            return true;
+        case kWaterSpeed:
+            if(step) o.water_speed=StepRange(int(o.water_speed),0,200,10,step);
+            std::snprintf(text,sizeof(text),"%u%%",o.water_speed);
+            return true;
+        case kWaterScale:
+            if(step) o.water_scale=StepRange(int(o.water_scale),25,400,25,step);
+            std::snprintf(text,sizeof(text),"%u%%",o.water_scale);
+            return true;
+        case kWaterReflections:
+            if(step) o.water_reflections=StepRange(int(o.water_reflections),0,200,10,step);
+            std::snprintf(text,sizeof(text),"%u%%",o.water_reflections);
+            return true;
+        case kShaderPreset: {
+            constexpr uint32_t modes[] = {0, 1, 2};
+            auto previous=o.shader_preset;
+            auto selected = StepTable(modes, o.shader_preset, step);
+            if(step && o.shader_preset==2 && previous!=2) {
+                o.raytraced_ao=o.raytraced_shadows=o.raytraced_reflections=o.raytraced_volumetrics=o.raytraced_gi=false;
+                o.raytracing_debug=0;
+            }
+            if (step && o.shader_preset) o.ambient_occlusion = 2;
+            std::snprintf(text, sizeof(text), "%s", selected==2 ? "HYBRID (CHOOSE RT EFFECTS)" : selected ? "SHADERS (RT OFF)" : "CUSTOM / RAY TRACING");
+            return true;
+        }
+        case kShaderShadows:
+        case kShaderReflections:
+        case kShaderLocalFog:
+        case kShaderLocalLights:
+        case kShaderBounce:
+        case kShaderShafts: {
+            uint32_t& value = id == kShaderShadows ? o.shader_shadows : id == kShaderReflections ? o.shader_reflections :
+                              id == kShaderBounce ? o.shader_bounce : id == kShaderLocalLights ? o.shader_local_lights : id == kShaderLocalFog ? o.shader_local_fog : o.shader_shafts;
+            if (step) value = StepRange(int(value), 0, 200, 10, step);
+            if (value) std::snprintf(text, sizeof(text), "%u%%", value);
+            else std::snprintf(text, sizeof(text), "OFF");
+            return true;
+        }
+        case kShaderSaturation:
+            if (step) o.shader_saturation = StepRange(int(o.shader_saturation), 0, 200, 5, step);
+            std::snprintf(text, sizeof(text), "%u%%", o.shader_saturation);
+            return true;
         case kMsaa:
             std::snprintf(text, sizeof(text), "%s", kMsaaNames[StepTable(kMsaaValues, o.msaa, step)]);
             return true;
@@ -496,6 +725,46 @@ bool StepGraphicsRow(int id, int step, Settings& s, char (&text)[64]) {
             return true;
         case kAmbientOcclusion:
             std::snprintf(text, sizeof(text), "%s", kAoNames[StepTable(kAoValues, o.ambient_occlusion, step)]);
+            return true;
+        case kRaytracingQuality:
+            std::snprintf(text, sizeof(text), "%s",
+                          kRaytracingQualityNames[StepTable(kRaytracingQualities, o.raytracing_quality, step)]);
+            return true;
+        case kSunColor:
+            std::snprintf(text, sizeof(text), "%s", kSunColorNames[StepTable(kSunColors, o.raytracing_sun_color, step)]);
+            return true;
+        case kRaytracingDebug:
+            std::snprintf(text, sizeof(text), "%s",
+                          kRaytracingDebugNames[StepTable(kRaytracingDebugViews, o.raytracing_debug, step)]);
+            return true;
+        case kVolumeIntensity:
+            if (step) o.raytracing_volume_intensity = float(StepRange(int(std::lround(o.raytracing_volume_intensity * 10)), 0, 160, 5, step)) / 10;
+            std::snprintf(text, sizeof(text), "%.1f", o.raytracing_volume_intensity);
+            return true;
+        case kVolumeDensity:
+            if (step) o.raytracing_volume_density = float(StepRange(int(std::lround(o.raytracing_volume_density * 1000)), 0, 200, 5, step)) / 1000;
+            std::snprintf(text, sizeof(text), "%.3f", o.raytracing_volume_density);
+            return true;
+        case kVolumeDistance:
+            if (step) o.raytracing_volume_distance = float(StepRange(int(std::lround(o.raytracing_volume_distance)), 5, 200, 5, step));
+            std::snprintf(text, sizeof(text), "%.0f", o.raytracing_volume_distance);
+            return true;
+        case kSunAzimuth:
+            if (step)
+                o.raytracing_sun_azimuth = float(StepRange(int(std::lround(o.raytracing_sun_azimuth)), -180, 180, 5, step));
+            std::snprintf(text, sizeof(text), "%.1f DEG", o.raytracing_sun_azimuth);
+            return true;
+        case kSunElevation:
+            if (step)
+                o.raytracing_sun_elevation = float(StepRange(int(std::lround(o.raytracing_sun_elevation)), 0, 90, 5, step));
+            std::snprintf(text, sizeof(text), "%.1f DEG", o.raytracing_sun_elevation);
+            return true;
+        case kSunRadius:
+            if (step) {
+                int tenths = int(std::lround(o.raytracing_sun_angular_radius * 10));
+                o.raytracing_sun_angular_radius = float(StepRange(tenths, 0, 100, 5, step)) / 10;
+            }
+            std::snprintf(text, sizeof(text), "%.1f DEG", o.raytracing_sun_angular_radius);
             return true;
         case kDrawDistance:
             std::snprintf(text, sizeof(text), "%s", kDistanceNames[StepTable(kDistances, o.draw_distance, step)]);
@@ -617,7 +886,7 @@ void StepInputRow(int id, int step, char (&text)[64]) {
 
 // steps the value first when step is not zero
 std::string RowText(int id, int step, Settings& s = Get()) {
-    if (Greyed(id)) return "NOT SUPPORTED";
+    if (Greyed(id)) return id == kRenderResolution ? "CONTROLLED BY FSR" : "NOT SUPPORTED";
     char text[64] = "";
     if (bool* on = ToggleFlag(s, id)) {
         Flip(*on, step);
@@ -966,9 +1235,10 @@ void ToggleMenu() {
 }
 
 void DrawUi(double fps) {
+    debug::Draw();
     game::g_fps = float(fps);
     ImGuiIO& io = ImGui::GetIO();
-    if (MenuOpen()) io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+    if (MenuOpen() || debug::panel) io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
     else io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     io.KeyRepeatRate = 0.1f;  // held arrows step ten times a second, ImGui's twenty is too fast for settings
     // scale the font with the output height

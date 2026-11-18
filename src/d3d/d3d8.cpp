@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,6 +14,8 @@
 #include "core/diag.h"
 #include "d3d/gpu_frame.h"
 #include "d3d/occlusion.h"
+#include "d3d/scene_light.h"
+#include "game/layout.h"
 #include "gpu/backend.h"
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
@@ -103,6 +106,11 @@ constexpr uint32_t kPsConstants = 16;
 gpu::State g_state;
 std::unique_ptr<gpu::Backend> g_backend;
 std::recursive_mutex g_lock;
+
+// The view supplied by RwCameraBeginUpdate (0x2B830), before projection setup.
+// Later gun/HUD passes can replace D3D transforms, so retain the scene camera.
+std::array<float, 16> g_scene_view{};
+bool g_scene_view_valid = false;
 
 std::unordered_map<uint32_t, std::shared_ptr<gpu::VertexShader>> g_vs;
 std::unordered_map<uint32_t, std::shared_ptr<gpu::PixelShader>> g_ps;
@@ -306,19 +314,64 @@ void NearDepth(float plane) {
     UpdateViewportConstants();
 }
 
+void DrawList(uint32_t index) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearDrawList, index, 0, 0);
+}
+
+void FirstPerson(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearFirstPerson, enabled ? 1 : 0, 0, 0);
+}
+
+void Hud(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearHud, enabled ? 1 : 0, 0, 0);
+}
+
+void PauseScene(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearPauseScene, enabled ? 1 : 0, 0, 0);
+}
+void FlashOverlay(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearFlashOverlay, enabled ? 1 : 0, 0, 0);
+}
+
 // sent as p: 1 / the projection's x and y scale, its x and y centre, then view z = p[4] / (ndc depth - p[5]),
 // then p[6]: 1 for GTAO, 0 for SSAO, then the fog already drawn: min(saturate(p[8] * view z + p[9]), p[10]),
 // then its colour p[12] to p[14]
-void Occlusion(const float* m, bool gtao) {
+bool TemporalInputsRequested() {
+#ifdef BLACK_ENABLE_FSR
+    static const bool requested = std::getenv("BLACK_FSR_DLL") != nullptr;
+    return requested || (game::g_fsr_available && game::Opt().fsr_quality != 0);
+#else
+    return false;
+#endif
+}
+
+void Occlusion(const float* m, bool gtao, SceneCheckpoint checkpoint) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     bool perspective = m[11] == 1.0f && m[15] == 0.0f;
     if (!g_backend || !perspective || !m[0] || !m[5]) return;
     float mode = gtao ? 1.0f : 0.0f;
     FogFade fog = FogOverDepth(m);
     uint32_t colour = g_fog.colour;
-    const float p[4 * gpu::kOcclusionRects] = {1 / m[0], 1 / m[5], m[8], m[9], m[14], m[10], mode, 0,
+    // A world-space sun. Only the view's linear part transforms a
+    // direction; camera translation must not move the sun. The view includes
+    // RenderWare's handedness conversion from 0x2B830.
+    float world_light[3];
+    SunDirection(game::Opt().raytracing_sun_azimuth, game::Opt().raytracing_sun_elevation, world_light);
+    float light[3] = {};
+    bool light_valid = g_scene_view_valid && TransformLightDirection(g_scene_view.data(), world_light, light);
+    float p[4 * gpu::kOcclusionRects] = {1 / m[0], 1 / m[5], m[8], m[9], m[14], m[10], mode, 0,
                                                fog.slope, fog.offset, fog.most, 0,
-                                               Channel(colour, 16), Channel(colour, 8), Channel(colour, 0), 0};
+                                               Channel(colour, 16), Channel(colour, 8), Channel(colour, 0), 0,
+                                               light[0], light[1], light[2], light_valid ? 1.0f : 0.0f};
+    std::copy(g_scene_view.begin(), g_scene_view.end(), p + 20);
+    uint32_t mission = R32(layout::kGame);
+    p[36] = mission ? float(G<uint8_t>(mission + 0x2020C)) : -1.0f;
+    p[37] = float(checkpoint);
     const uint8_t* rects = reinterpret_cast<const uint8_t*>(p);
     g_backend->Clear(g_state, gpu::kOcclusionRects, rects, gpu::kClearOcclusion, 0, 0, 0);
 }
@@ -805,6 +858,10 @@ HLE_STDCALL(D3DDevice_SetTransform, 2) {
     std::memcpy(HostPtr(kDevice + kDevTransforms + t * 64), HostPtr(a[1]), 64);
     uint32_t pc = D3D8TransformType(t);
     std::memcpy(g_state.transforms[pc].data(), HostPtr(a[1]), 64);
+    if (t == 0 && R32(ctx.esp) == 0x2B8C2) {
+        g_scene_view = g_state.transforms[pc];
+        g_scene_view_valid = true;
+    }
     return 0;
 }
 

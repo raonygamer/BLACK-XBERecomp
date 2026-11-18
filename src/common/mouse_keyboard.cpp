@@ -23,6 +23,7 @@
 #include "app/app.h"
 #include "common/aspect.h"
 #include "common/menu.h"
+#include "common/debug.h"
 #include "common/options.h"
 
 namespace input {
@@ -234,7 +235,7 @@ std::string Join(const std::vector<int>& vks, bool labels = false) {
 }
 
 bool Foreground() { return g_hwnd && GetForegroundWindow() == g_hwnd; }
-bool Active() { return Foreground() && !app::MenuOpen(); }
+bool Active() { return Foreground() && !app::MenuOpen() && !debug::panel; }
 bool Wheel(int vk) { return vk == kWheelUp || vk == kWheelDown; }
 bool Down(int vk) {
     if (Wheel(vk)) return NowMs() - g_wheel_ms[vk == kWheelDown] < kTapMs;
@@ -347,6 +348,14 @@ void OnRawInput(void* handle) {
     // noted while the settings panel has the input too, so its key capture sees the wheel
     if (notch && Foreground()) g_wheel_ms[notch < 0] = NowMs();
     if (!Active()) return;
+    if (debug::flying) {
+        Clip();
+        if (!(m.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+            debug::mouse_x += m.lLastX;
+            debug::mouse_y += m.lLastY;
+        }
+        return;
+    }
     SetKeyboard(true);
     // the cursor is free in the game's menus, where the wheel scrolls unless a key capture takes it
     if (!Play()) {

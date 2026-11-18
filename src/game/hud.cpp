@@ -9,6 +9,7 @@
 #include "app/app.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "d3d/occlusion.h"
 #include "game/layout.h"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
@@ -31,6 +32,7 @@ constexpr float kCentre = 0.5f;
 
 float g_anchor = kOff;
 float g_width = 640;
+bool g_flash_overlay = false;
 uint32_t g_hud = 0;  // the player's HUD while its list draws
 float g_inset = 0;   // 640x480 pixels a sprite's uv is pulled in by at each edge
 
@@ -191,6 +193,10 @@ X86_FUNC(sub_000D99A0) {
     uint32_t display = R32(kDisplay);
     FollowOutput();
     __imp__sub_000D99A0(ctx, base);
+    // Flash menus share the scene target but are screen-space overlays.
+    // Resolve the temporal scene before them, as for the player's HUD.
+    g_flash_overlay = from == kFromFlash;
+    if (g_flash_overlay) { d3d::Hud(true); d3d::FlashOverlay(true); }
     std::lock_guard<std::recursive_mutex> lock(d3d::Lock());
     uint32_t width = d3d::State().viewport.w;
     bool screen = display && width == R32(display) && from != kFromFlash && from != kFromHost;
@@ -206,6 +212,8 @@ X86_FUNC(sub_000D3740) {
     g_anchor = kOff;
     g_inset = 0;
     __imp__sub_000D3740(ctx, base);
+    if (g_flash_overlay) { d3d::FlashOverlay(false); d3d::Hud(false); }
+    g_flash_overlay = false;
 }
 
 // HUD and its components
@@ -224,7 +232,9 @@ X86_EXTERN_FUNC(__imp__sub_000DA4B0);
 X86_FUNC(sub_000DA4B0) {
     bool hud = R32(ctx.esp) == kFromHud;
     g_hud = hud ? ctx.ecx - kHudList : 0;
+    if (hud) d3d::Hud(true);
     __imp__sub_000DA4B0(ctx, base);
+    if (hud) d3d::Hud(false);
     g_hud = 0;
 }
 

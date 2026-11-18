@@ -5,6 +5,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef BLACK_ENABLE_FSR
+#include "d3d/fsr.h"
+#include "d3d/temporal_camera.h"
+#include "d3d/temporal_inputs.h"
+#endif
 #include <windows.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
@@ -14,12 +19,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -36,7 +43,27 @@
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/occlusion.h"
+#include "d3d/screen_effects.h"
+#include "d3d/raster_volume.h"
+#include "d3d/particle_lights.h"
+#include "d3d/shadow_map.h"
+#include "d3d/window_ssr.h"
+#include "d3d/water_surface.h"
+#include "d3d/map_textures.h"
+#include "d3d/map_light.h"
 #include "d3d/shader_compat.h"
+#include "d3d/texture_pack_map.h"
+#include "d3d/texture_pack_alpha.h"
+#ifdef BLACK_ENABLE_DXR
+#include "d3d/raytracing.h"
+#include "d3d/map_light.h"
+#include "d3d/map_additive.h"
+#include "ConvertVertices.h"
+#include "TraceEffects.h"
+#include "TraceVolume.h"
+#include "CompositeEffects.h"
+#include "ResolveVolume.h"
+#endif
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
 #include "gpu/backend.h"
@@ -52,6 +79,21 @@ using Microsoft::WRL::ComPtr;
 namespace gpu {
 
 namespace {
+
+// Startup-only A/B option: retain the original projection and stencil semantics.
+bool FloatSceneDepth() {
+    static const bool enabled=[] {
+        const char* value=std::getenv("BLACK_DEPTH32");
+        const bool on=value && std::strcmp(value,"0")!=0;
+        LOGR("Scene depth: %s",on?"D32_FLOAT_S8X24 (BLACK_DEPTH32)":"D24_UNORM_S8");
+        return on;
+    }();
+    return enabled;
+}
+DXGI_FORMAT SceneDepthResourceFormat() { return FloatSceneDepth()?DXGI_FORMAT_R32G8X24_TYPELESS:DXGI_FORMAT_R24G8_TYPELESS; }
+DXGI_FORMAT SceneDepthDsvFormat() { return FloatSceneDepth()?DXGI_FORMAT_D32_FLOAT_S8X24_UINT:DXGI_FORMAT_D24_UNORM_S8_UINT; }
+DXGI_FORMAT SceneDepthSrvFormat() { return FloatSceneDepth()?DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
+DXGI_FORMAT SceneStencilSrvFormat() { return FloatSceneDepth()?DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:DXGI_FORMAT_X24_TYPELESS_G8_UINT; }
 
 constexpr int kFrames = 3;
 constexpr uint64_t kUploadSize = 64ull << 20;
@@ -326,7 +368,7 @@ float psmain(O i) : SV_Depth {
 // from the scene's depth: occlusion pass, then a blur across and one down that multiplies it into the colour.
 // The sky is far: a pixel's samples there span less than one pixel and it stays lit
 const char* kAoHlsl = R"(
-cbuffer A : register(b1) { float4 proj; float4 zp; float4 vp; float4 opt; float4 fog; float4 fogcolor; };
+cbuffer A : register(b1) { float4 proj; float4 zp; float4 vp; float4 opt; float4 fog; float4 fogcolor; float4 fxlight; float4 fxcolor; float4 fxsettings; float4 fxstrength; float4 shadowrows[6]; float4 shadowconfig; float4 shadowtuning; float4 effectquality; float4 bouncedirections[16]; float4 local_settings; float4 local_position[8]; float4 local_color[8]; float4 local_direction[8]; float4 local_shape[8]; float4 volume_size; };
 // stencil bit 7: a blended or alpha tested surface wrote the depth last, it counts as the far plane like the sky
 #ifdef MS
 Texture2DMS<float> depth : register(t0);
@@ -346,7 +388,7 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 float3 View(float2 px) {
     int2 p = clamp(int2(px), int2(vp.xy), int2(vp.xy + vp.zw) - 1);
     float z = zp.x / (Raw(p) - zp.y);
-    float2 ndc = (p + 0.5 - vp.xy) / vp.zw * float2(2, -2) + float2(-1, 1);
+    float2 ndc = (p + 0.5 - vp.xy - zp.zw) / vp.zw * float2(2, -2) + float2(-1, 1);
     return float3((ndc - proj.zw) * proj.xy * z, z);
 }
 // normal from the nearer neighbour each way: no bend over depth edges
@@ -458,12 +500,13 @@ float2 occlusion_blur(float4 pos : SV_Position) : SV_Target {
 float4 occlusion_apply(float4 pos : SV_Position) : SV_Target {
     float z;
     float a = Smooth(pos.xy, z);
+    a = saturate(1-(1-a)*fxsettings.y);
     float fogged = min(saturate(fog.x * z + fog.y), fog.z);
     return float4(fogcolor.rgb * fogged * (1 - a), a);
 }
 )";
 constexpr int kAoTargets = 2;
-constexpr int kAoConstants = 24;  // kAoHlsl's b1
+constexpr int kAoConstants = 276;  // kAoHlsl's b1
 constexpr DXGI_FORMAT kAoFormat = DXGI_FORMAT_R16G16_FLOAT;
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
 constexpr float kAoMaxSpan = 0.15f;  // of the view's height, the most one pixel's samples may cover
@@ -489,6 +532,8 @@ void OcclusionConstants(const Viewport& v, const D3D12_RECT& r, const float p[4 
                                      float(r.left), float(r.top), w, h, kAoRadius, kAoMaxSpan * h, 0, 0,
                                      p[8], p[9], p[10], 0, p[12], p[13], p[14], 0};
     std::memcpy(c, out, sizeof(out));
+    c[12] *= std::clamp(game::Opt().ao_radius, 25u, 300u) / 100.f;
+    c[33] = std::min(game::Opt().ao_strength, 200u) / 100.f;
 }
 
 // dst = dst * src.a + src; the alpha the game's blends read stays
@@ -594,6 +639,48 @@ bool UnitTexcoords(const Assembled& a) {
         any = true;
     }
     return any;
+}
+
+// Match the two water passes by position/index data, not by strip length.
+// Unknown vertex formats keep the native pass rather than suppressing a mesh.
+uint64_t WaterMeshKey(const Assembled& a, uint32_t target) {
+    if (!(a.regs & 1) || !a.vertex_count) return 0;
+    uint64_t key = 14695981039346656037ull;
+    auto append = [&](const void* data, size_t bytes) {
+        const auto* p = static_cast<const uint8_t*>(data);
+        for (size_t i=0;i<bytes;++i) { key ^= p[i]; key *= 1099511628211ull; }
+    };
+    append(&target,sizeof(target));
+    append(&a.vertex_count,sizeof(a.vertex_count));
+    append(&a.draw_count,sizeof(a.draw_count));
+    append(&a.strip,sizeof(a.strip));
+    append(&a.base_vertex,sizeof(a.base_vertex));
+    const auto& element=a.elements[0];
+    const auto& buffer=a.buffers[element.buffer];
+    if (!a.vertices.empty()) {
+        unsigned registers=std::popcount(a.regs);
+        if (a.vertices.size()<size_t(a.vertex_count)*registers*4) return 0;
+        for(uint32_t i=0;i<a.vertex_count;++i)
+            append(a.vertices.data()+size_t(i)*registers*4,3*sizeof(float));
+    } else {
+        if (element.format!=DXGI_FORMAT_R32G32B32_FLOAT && element.format!=DXGI_FORMAT_R32G32B32A32_FLOAT) return 0;
+        if (!buffer.src || !buffer.stride ||
+            uint64_t(a.vertex_count-1)*buffer.stride+element.offset+3*sizeof(float)>buffer.bytes) return 0;
+        for(uint32_t i=0;i<a.vertex_count;++i)
+            append(buffer.src+size_t(i)*buffer.stride+element.offset,3*sizeof(float));
+    }
+    append(&a.index_count,sizeof(a.index_count));
+    if(a.index_count) {
+        if(!a.index_src) return 0;
+        // Normalize index size: equivalent assembled paths can use 16 or 32 bits.
+        for(uint32_t i=0;i<a.index_count;++i) {
+            uint32_t index=0;
+            if(a.index16) { uint16_t narrow_index; std::memcpy(&narrow_index,static_cast<const uint8_t*>(a.index_src)+i*2,2);index=narrow_index; }
+            else std::memcpy(&index,static_cast<const uint8_t*>(a.index_src)+i*4,4);
+            append(&index,sizeof(index));
+        }
+    }
+    return key;
 }
 
 constexpr uint32_t kTaddressWrap = 1;
@@ -716,6 +803,8 @@ struct Tex {
     uint64_t palette = 0;  // hash of the colours a P8 texture was decoded with
     uint8_t flags = 0;  // Extension::Decoded's
     const Tex* swap = nullptr;  // the texture pack's image drawn in its place
+    bool pack_hd = false;
+    uint64_t pack_fallback = 0;  // optional HD Reimagined mapping, after native replacement
     uint64_t pack_key = 0;      // its pack image is still loading
     uint32_t pack_gen = 0;      // texturedumper::Generation the key was taken at, 0 after new bytes
 };
@@ -752,6 +841,7 @@ struct PsoKey {
     uint32_t rtfmt;
     uint32_t msaa;     // samples of a multisampled target, 0 without
     uint32_t ao_mark;  // the stencil holds ambient occlusion's mark, not the game's state
+    uint32_t capture_rays;  // stream transformed triangles to the DXR scene
 };
 
 // Blit's settings past the source and its rectangle
@@ -780,6 +870,7 @@ struct DrawTextures {
     TexInfo info[4];
     D3D12_SHADER_RESOURCE_VIEW_DESC sv[4];
     ID3D12Resource* res[4];
+    bool hd_replacement[4] = {}; // mapped HD pack image is currently bound
     bool rt[4] = {};            // stage samples a render target
     float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
     float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
@@ -795,6 +886,9 @@ struct DrawShaders {
     uint64_t vh = 0;
     uint64_t pkey = 0;
     uint64_t ph = 0;
+    bool soft_particle = false;
+    bool window_ssr = false;
+    bool water_surface = false;
     bool near_depth = false;  // the pixel shader writes the depth: NearDepthHlsl
     ID3DBlob* vs_code = nullptr;
     ID3DBlob* ps_code = nullptr;
@@ -812,6 +906,7 @@ public:
     void Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z,
                uint32_t stencil) override;
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override;
+    void DrawInternal(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices);
     void Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects, uint32_t dst_points) override;
     void Present(const Surface& front) override;
     void Sync(uint32_t data, uint32_t size) override;
@@ -835,7 +930,67 @@ public:
     uint64_t Presents() const override { return presents_; }
 
 private:
+#ifdef BLACK_ENABLE_FSR
+    void TestFsrScene(Target& target);
+    FsrUpscaler fsr_;
+    bool fsr_present_requested_ = false, fsr_hud_open_ = false, fsr_drawing_hud_ = false;
+    uint64_t fsr_present_frame_ = UINT64_MAX;
+    uint32_t fsr_present_rt_ = 0;
+    Target fsr_present_target_;
+    bool fsr_present_view_ = false;
+    bool fsr_test_enabled_ = false;
+    uint64_t fsr_dispatch_frame_ = UINT64_MAX;
+    FsrJitter fsr_jitter_{};
+    std::array<float, 2> fsr_frame_jitter_{};
+    uint32_t fsr_scene_rt_ = 0, fsr_scene_ds_ = 0;
+    bool fsr_after_hud_ = false;
+    std::array<float, 2> FsrSceneJitter(const State& s, const Target* target) const;
+    uint64_t fsr_test_provider_ = 0;
+    uint32_t fsr_test_width_ = 0, fsr_test_height_ = 0;
+    uint32_t fsr_output_width_ = 0, fsr_output_height_ = 0;
+    uint32_t fsr_quality_ = 0, fsr_render_percent_ = 0;
+    bool fsr_selection_initialized_ = false;
+    std::string fsr_requested_provider_;
+    float SceneRenderScale() const;
+    void UpdateFsrQuality();
+    void CaptureFsrAlpha(const State& state, bool after);
+    void FsrTimestamp(uint32_t stage, bool end);
+    uint64_t fsr_timestamp_frequency_ = 0;
+    ComPtr<ID3D12Resource> fsr_test_output_;
+    D3D12_RESOURCE_STATES fsr_test_output_state_ = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    std::chrono::steady_clock::time_point fsr_test_time_{};
+    TemporalInputPass fsr_inputs_;
+    std::array<float,4> fsr_viewport_{};
+    TemporalInputs fsr_input_textures_{};
+    d3d::TemporalCamera fsr_camera_;
+    d3d::TemporalMatrix fsr_reprojection_{};
+    bool fsr_history_valid_ = false;
+#endif
+    void RasterTimestamp(uint32_t stage, bool end);
+    uint64_t raster_timestamp_frequency_ = 0;
     struct Frame {
+        ComPtr<ID3D12QueryHeap> raster_timestamps;
+        ComPtr<ID3D12Resource> raster_timings;
+        uint32_t raster_started = 0, raster_finished = 0;
+        uint64_t raster_profile_frame = 0;
+        std::filesystem::path raster_capture_dir;
+#ifdef BLACK_ENABLE_FSR
+        ComPtr<ID3D12Resource> fsr_readback;
+        ComPtr<ID3D12QueryHeap> fsr_timestamps;
+        ComPtr<ID3D12Resource> fsr_timings;
+        uint32_t fsr_started = 0, fsr_finished = 0;
+        uint64_t fsr_profile_frame = 0;
+        uint32_t fsr_profile_width = 0, fsr_profile_height = 0;
+        ComPtr<ID3D12Resource> fsr_opaque, fsr_reactive, fsr_ray_reactive;
+        D3D12_RESOURCE_STATES fsr_ray_reactive_state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        uint64_t fsr_ray_reactive_frame = UINT64_MAX;
+        D3D12_RESOURCE_STATES fsr_opaque_state = D3D12_RESOURCE_STATE_COPY_DEST;
+        D3D12_RESOURCE_STATES fsr_reactive_state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        uint64_t fsr_alpha_begin = UINT64_MAX, fsr_alpha_end = UINT64_MAX;
+        uint32_t fsr_alpha_rt = 0;
+        bool fsr_readback_pending = false;
+        uint64_t fsr_readback_frame = 0;
+#endif
         ComPtr<ID3D12CommandAllocator> alloc;
         ComPtr<ID3D12Resource> upload;
         uint8_t* map = nullptr;
@@ -843,6 +998,19 @@ private:
         uint64_t fence = 0;
         std::vector<ComPtr<ID3D12Resource>> garbage;
         uint32_t srv = 0;
+        ComPtr<ID3D12Resource> ray_vertices, ray_count, ray_readback;
+        std::vector<ComPtr<ID3D12Resource>> ray_alpha_resources;
+        std::vector<D3D12_SHADER_RESOURCE_VIEW_DESC> ray_alpha_views;
+        std::vector<DxrGeometryRange> ray_ranges;
+        std::vector<std::array<uint32_t, 26>> ray_lights;
+        D3D12_RESOURCE_STATES ray_vertices_state = D3D12_RESOURCE_STATE_STREAM_OUT;
+        D3D12_RESOURCE_STATES ray_count_state = D3D12_RESOURCE_STATE_COPY_DEST;
+        uint64_t ray_generation = ~uint64_t(0);
+        uint32_t ray_vertex_count = 0;
+        uint32_t ray_capture_stride = 32;
+        uint64_t ray_buffer_bytes = 0;
+        bool ray_consumed = false;
+        bool ray_readback_pending = false;
     };
     struct Alloc {
         ID3D12Resource* res;
@@ -853,6 +1021,70 @@ private:
 
     Alloc Upload(uint64_t size, uint64_t align = 256);
     Frame& CurrentFrame() { return frames_[frame_ % kFrames]; }
+    gpu::ShadowMap shadow_map_;
+    bool shader_scene_pending_ = false;
+    State shader_scene_state_{};
+    std::array<float,4*kOcclusionRects> shader_scene_projection_{};
+    void FinishShaderScene(const State& next, bool force = false);
+
+    ComPtr<ID3D12Resource> particle_depth_;
+    D3D12_RESOURCE_STATES particle_depth_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
+    ID3D12Resource* particle_depth_source_ = nullptr;
+    uint64_t particle_depth_frame_ = UINT64_MAX;
+    float particle_projection_[2] = {};
+    uint64_t particle_projection_frame_ = UINT64_MAX;
+    bool PrepareParticleDepth(const State& s, DrawTextures& stages);
+    bool PrepareWindowReflection(const State& s, DrawTextures& stages, bool water = false);
+    float reflection_projection_[4] = {};
+    float reflection_view_[16] = {};
+    float water_light_[4] = {}, water_light_color_[4] = {};
+    struct ParticleLight { std::array<float,3> position,color; float radius=0,strength=0,weight=0; };
+    std::vector<ParticleLight> particle_lights_;
+    struct StableParticleLight { ParticleLight light; unsigned observations=1; float missing=0; bool matched=false; };
+    std::vector<StableParticleLight> stable_particle_lights_;
+    uint64_t particle_filter_frame_=UINT64_MAX;
+    std::chrono::steady_clock::time_point particle_filter_time_{};
+    void FilterParticleLights();
+    uint64_t particle_lights_frame_=UINT64_MAX;
+    std::unordered_map<uint64_t,std::array<float,4>> particle_radiance_;
+    int particle_light_mission_=-1;
+    void CollectParticleLights(const State&,const Assembled&,uint32_t,uint64_t);
+    uint64_t bulb_frame_ = UINT64_MAX;
+    // Static lamp geometry remains a source when the guest culls it off camera.
+    std::vector<std::array<float,4>> bulb_positions_;
+    std::vector<uint64_t> bulb_seen_;
+    int bulb_mission_=-1;
+    std::vector<std::array<uint32_t,26>> raster_native_lights_;
+    void CollectBulb(const State&, const Assembled&, uint64_t vertex_key);
+    uint64_t water_surface_frame_ = UINT64_MAX;
+    std::unordered_set<uint64_t> water_surface_meshes_;
+    ComPtr<ID3D12Resource> reflection_source_;
+    D3D12_RESOURCE_STATES reflection_source_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
+    uint64_t reflection_source_frame_ = UINT64_MAX;
+    ID3D12Resource* reflection_source_target_ = nullptr;
+    bool reflection_source_water_ = false;
+    std::unordered_map<uint64_t, std::string> map_texture_names_;
+
+
+    bool PrepareRayCapture(const State& s, const Assembled& a, const PsoKey& k, const DrawTextures& stages, uint64_t pixel_key);
+    float ray_material_ = -1;
+    float ray_lightmap_ = -1, ray_shading_ = 0;
+    bool ray_glass_ = false;
+    static constexpr uint32_t kRayVertexLimit = 1572864;
+#ifdef BLACK_ENABLE_DXR
+    // Retain the main-scene packet through late blended draws. The next target
+    // transition starts the reduced-resolution effects and closes capture.
+    bool ray_pending_ = false, ray_late_ready_ = false;
+    State ray_scene_state_{};
+    std::array<float, 4 * kOcclusionRects> ray_scene_projection_{};
+    void FinishRayScene(const State& next);
+    bool RayEffects(const State& s, Target& rt, Target& ds, const float* projection);
+    DxrEffects ray_effects_;
+    std::unordered_map<int, std::vector<d3d::MapCelestial>> map_lights_;
+    std::unordered_map<int, std::vector<d3d::MapAdditive>> map_additives_;
+    int ray_mission_ = -1;
+ #endif
+    bool reflective_metal_ = false;
     uint32_t AllocSrvSlots(uint32_t n);
     D3D12_CPU_DESCRIPTOR_HANDLE Cpu(ID3D12DescriptorHeap* h, uint32_t i, uint32_t inc) {
         auto c = h->GetCPUDescriptorHandleForHeapStart();
@@ -929,9 +1161,19 @@ private:
         ID3D12Resource* depth = nullptr;  // the scene's depth and stencil, read by the first pass
         bool ms_depth = false;
         ID3D12Resource* src = nullptr;  // the pass before
+        ID3D12Resource* shadow = nullptr;
+        ID3D12Resource* color = nullptr;
+        DXGI_FORMAT color_format = kBgra;
         float step_x = 0;
         float step_y = 0;
     };
+    ComPtr<ID3D12Resource> volume_targets_[2];
+    D3D12_RESOURCE_STATES volume_states_[2] = {D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET};
+    uint32_t volume_width_=0,volume_height_=0;
+    bool RenderRasterVolume(Target&,Target&,ID3D12Resource*,float*,const D3D12_RECT&);
+    ComPtr<ID3D12Resource> screen_source_;
+    D3D12_RESOURCE_STATES screen_source_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
+    void ScreenEffects(const State& s, Target& rt, Target& ds, const float* projection);
     void Occlusion(const State& s, const float p[4 * kOcclusionRects]);
     bool OcclusionFits(const Target* rt, const Target* ds) const;
     bool EnsureOcclusionTargets(uint32_t w, uint32_t h);
@@ -1119,11 +1361,20 @@ private:
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> blit_psos_;
     Extension* ext_ = nullptr;
     // one frame capture: every draw in a text file, each target as the frame leaves it, the textures it read
+    bool pause_requested_ = false, pause_flash_ = false, pause_active_ = false;
+    uint64_t pause_canvas_frame_ = UINT64_MAX;
+    ComPtr<ID3D12Resource> pause_background_;
+    D3D12_RESOURCE_STATES pause_background_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
+    Target pause_output_;
+    bool pause_view_ = false;
+    void ReleasePausedScene();
+    void PauseOverlay(const State& s, bool enabled);
     FILE* cap_ = nullptr;
     std::filesystem::path cap_dir_;
     uint32_t cap_i_ = 0;
     uint32_t cap_rt_ = 0;
     std::unordered_set<uint32_t> cap_seen_;
+    std::vector<std::array<uint32_t, 26>> cap_lights_;
     std::unordered_set<uint64_t> cap_sh_;
     struct CapTex {
         ComPtr<ID3D12Resource> res;
@@ -1152,6 +1403,9 @@ private:
     D3D12_RESOURCE_STATES ao_state_[kAoTargets] = {};
     uint32_t ao_w_ = 0;
     uint32_t ao_h_ = 0;
+    uint32_t draw_list_ = UINT32_MAX;
+    uint64_t volumetric_frame_ = UINT64_MAX;
+    bool first_person_ = false;  // ordered gun draw-list marker
     uint64_t ao_frame_ = 0;  // presents_ plus one when the pass last ran, 0 before it ever did
     // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
     struct Late {
@@ -1206,6 +1460,34 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     CreateBackBufferViews();
     if (!CreateRootSignature()) return false;
     CreateFrames();
+#ifdef BLACK_ENABLE_DXR
+    game::g_raytracing_available.store(ray_effects_.Initialize(dev_.Get(),
+        {kDxrConvertVertices, sizeof(kDxrConvertVertices)}, {kDxrTraceEffects, sizeof(kDxrTraceEffects)},
+        {kDxrCompositeEffects, sizeof(kDxrCompositeEffects)},
+        {kDxrResolveVolume, sizeof(kDxrResolveVolume)},
+        {kDxrTraceVolume, sizeof(kDxrTraceVolume)}));
+#endif
+#ifdef BLACK_ENABLE_FSR
+    game::g_fsr_available = false;
+    game::g_fsr_active = false;
+    game::PublishFsrProviders({});
+    auto bundled_fsr = app::ExeDir() / "amd_fidelityfx_upscaler_dx12.dll";
+    const wchar_t* dll = _wgetenv(L"BLACK_FSR_DLL");
+    if (!dll && std::filesystem::exists(bundled_fsr)) dll = bundled_fsr.c_str();
+    if (dll) {
+        if (fsr_.Load(dev_.Get(), dll)) {
+            const bool inputs_ready = fsr_inputs_.Initialize(dev_.Get());
+            if (!inputs_ready) LOGR("FSR camera input shader unavailable");
+            std::vector<std::string> names;
+            for (const auto& version : fsr_.Versions()) {
+                LOGR("FSR provider: %016llx %s", (unsigned long long)version.id, version.name.c_str());
+                names.push_back(version.name);
+            }
+            game::PublishFsrProviders(std::move(names));
+            game::g_fsr_available = inputs_ready && !fsr_.Versions().empty();
+        } else LOGR("FSR unavailable: %s", fsr_.Error().c_str());
+    }
+#endif
     CreateGammaLut();
     ImGui_ImplDX12_Init(dev_.Get(), kFrames, DXGI_FORMAT_B8G8R8A8_UNORM, ui_heap_.Get(),
                         ui_heap_->GetCPUDescriptorHandleForHeapStart(), ui_heap_->GetGPUDescriptorHandleForHeapStart());
@@ -1281,7 +1563,7 @@ uint32_t D3D12Backend::CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE t, uint32_t n, bool
 
 // RTVs: the targets' pool, then the back buffers, the occlusion, output and SMAA targets
 void D3D12Backend::CreateHeaps() {
-    constexpr uint32_t kRtvTotal = kRtvCount + kFrames + kAoTargets + kOutTargets + kSmaaTargets;
+    constexpr uint32_t kRtvTotal = kRtvCount + kFrames + kAoTargets + kOutTargets + kSmaaTargets + 2;
     srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount, true, srv_heap_);
     smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
     rtv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvTotal, false, rtv_heap_);
@@ -1318,7 +1600,8 @@ bool D3D12Backend::CreateRootSignature() {
     D3D12_ROOT_SIGNATURE_DESC rsd{};
     rsd.NumParameters = 4;
     rsd.pParameters = params;
-    rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
+                D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT;
     ComPtr<ID3DBlob> rs;
     ComPtr<ID3DBlob> err;
     if (FAILED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &rs, &err))) return false;
@@ -1350,6 +1633,10 @@ void D3D12Backend::CreateGammaLut() {
 
 void D3D12Backend::LoadSettings() {
     scale_ = app::RenderScale(guest_h_);
+#ifdef BLACK_ENABLE_FSR
+    UpdateFsrQuality();
+    scale_ = SceneRenderScale();
+#endif
     texturedumper::Update();
     msaa_set_ = game::Opt().msaa;
     msaa_ = Samples(msaa_set_);
@@ -1475,9 +1762,9 @@ bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
     td.SampleDesc.Count = t.gw == guest_w_ && t.gh == guest_h_ ? msaa_ : 1;
     D3D12_CLEAR_VALUE cv{};
     if (t.depth) {
-        td.Format = DXGI_FORMAT_R24G8_TYPELESS;
+        td.Format = SceneDepthResourceFormat();
         td.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-        cv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        cv.Format = SceneDepthDsvFormat();
         cv.DepthStencil.Depth = 1;
         t.state = D3D12_RESOURCE_STATE_DEPTH_WRITE;
     } else {
@@ -1501,7 +1788,7 @@ bool D3D12Backend::CreateTargetView(Target& t) {
     pool.pop_back();
     if (t.depth) {
         D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
-        dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        dv.Format = SceneDepthDsvFormat();
         bool ms = Ms(t) > 1;
         dv.ViewDimension = ms ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
         dev_->CreateDepthStencilView(t.res.Get(), &dv, Cpu(dsv_heap_.Get(), t.view, dsv_inc_));
@@ -1571,17 +1858,30 @@ uint32_t D3D12Backend::Samples(uint32_t want) {
         HRESULT hr = dev_->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &q, sizeof(q));
         return SUCCEEDED(hr) && q.NumQualityLevels;
     };
-    while (n > 1 && !(has(kBgra) && has(DXGI_FORMAT_D24_UNORM_S8_UINT))) n--;
+    while (n > 1 && !(has(kBgra) && has(SceneDepthDsvFormat()))) n--;
     LOGI("d3d12: MSAA %ux (asked %u)", n, want);
     return n;
 }
 
 bool D3D12Backend::BindTargets(const State& s) {
+    if (pause_active_ && pause_flash_) {
+        Transition(pause_output_.res.Get(), pause_output_.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto handle = Cpu(rtv_heap_.Get(), pause_output_.view, rtv_inc_);
+        cl_->OMSetRenderTargets(1, &handle, FALSE, nullptr);
+        bound_rt_ = &pause_output_; bound_ds_ = nullptr;
+        return true;
+    }
     Target* rt = EnsureTarget(s.rt, false);
     Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
+#ifdef BLACK_ENABLE_FSR
+    if (fsr_drawing_hud_) { rt = &fsr_present_target_; ds = nullptr; }
+#endif
     if (rt && ds && (rt->w != ds->w || rt->h != ds->h || Ms(*rt) != Ms(*ds))) ds = nullptr;
     if (!rt && !ds) return false;
     if (rt) {
+#ifdef BLACK_ENABLE_FSR
+        if (!fsr_drawing_hud_)
+#endif
         if (LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
         Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
         rt->drawn = true;
@@ -1644,7 +1944,7 @@ ID3D12PipelineState* D3D12Backend::EnsureDepthCopyPipeline(bool ms, uint32_t sam
     p.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
     p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-    p.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    p.DSVFormat = SceneDepthDsvFormat();
     p.SampleDesc.Count = samples;
     if (FAILED(dev_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&pso)))) return nullptr;
     return pso.Get();
@@ -1660,7 +1960,7 @@ bool D3D12Backend::DepthPass(ID3D12Resource* src, uint32_t src_samples, D3D12_CP
     SetFullViewport(w, h);
     uint32_t slot = AllocSrvSlots(1);
     D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
-    sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    sv.Format = SceneDepthSrvFormat();
     sv.ViewDimension = ms ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
     sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     if (!ms) sv.Texture2D.MipLevels = 1;
@@ -1671,11 +1971,582 @@ bool D3D12Backend::DepthPass(ID3D12Resource* src, uint32_t src_samples, D3D12_CP
     return true;
 }
 
-// multiplies occlusion from the scene's depth into its colour, p as d3d::Occlusion sends it
+#ifdef BLACK_ENABLE_FSR
+float D3D12Backend::SceneRenderScale() const {
+    if (!fsr_quality_ || !fsr_test_enabled_) return app::RenderScale(guest_h_);
+    constexpr float ratios[] = {1.f, 1.5f, 1.7f, 2.f};
+    const float fraction = fsr_render_percent_ ? float(fsr_render_percent_) / 100.f : 1.f / ratios[fsr_quality_];
+    return std::max(float(bb_h_) / guest_h_ * fraction, .1f);
+}
+
+void D3D12Backend::UpdateFsrQuality() {
+    const char* override_name = std::getenv("BLACK_FSR_PROVIDER");
+    const std::string requested = override_name ? override_name : game::Opt().fsr_provider;
+    uint64_t provider = 0;
+    if (game::g_fsr_available) {
+        for (const auto& version : fsr_.Versions()) {
+            if ((requested.empty() && !provider) || version.name == requested) provider = version.id;
+        }
+    }
+    uint32_t quality = provider ? std::min(game::Opt().fsr_quality, 3u) : 0;
+    uint32_t percent = game::Opt().fsr_render_percent ? std::clamp(game::Opt().fsr_render_percent, 25u, 100u) : 0;
+    if (fsr_selection_initialized_ && percent == fsr_render_percent_ && quality == fsr_quality_ && provider == fsr_test_provider_ &&
+        requested == fsr_requested_provider_) return;
+    fsr_selection_initialized_ = true;
+    fsr_requested_provider_ = requested;
+    if (fsr_test_output_) Submit(true);
+    fsr_.ResetContext();
+    fsr_test_output_.Reset();
+    fsr_present_target_.res.Reset();
+    fsr_test_width_ = fsr_test_height_ = fsr_output_width_ = fsr_output_height_ = 0;
+    fsr_dispatch_frame_ = fsr_present_frame_ = UINT64_MAX;
+    fsr_camera_ = {}; fsr_history_valid_ = false; fsr_input_textures_ = {};
+    fsr_jitter_ = {}; fsr_frame_jitter_ = {};
+    fsr_quality_ = quality;
+    fsr_render_percent_ = percent;
+    fsr_test_provider_ = provider;
+    fsr_present_requested_ = quality || std::getenv("BLACK_FSR_PRESENT");
+    fsr_test_enabled_ = provider && (fsr_present_requested_ || std::getenv("BLACK_FSR_TEST"));
+    game::g_fsr_active = quality && fsr_test_enabled_;
+    LOGR("FSR selection: %s, quality %u, render-percent=%u (0=preset), available=%u", requested.empty() ? "auto" : requested.c_str(), quality, percent, unsigned(provider != 0));
+}
+
+std::array<float, 2> D3D12Backend::FsrSceneJitter(const State& s, const Target* target) const {
+    // The guest ping-pongs scene color targets while sharing the camera depth.
+    // Matching last frame's color address leaves the next world's draws unjittered
+    // and starts jittering only after its temporal checkpoint updates that address.
+    if (pause_active_ || !fsr_test_enabled_ || fsr_after_hud_ || !target || s.zs.data != fsr_scene_ds_ ||
+        target->w != fsr_camera_.width || target->h != fsr_camera_.height) return {};
+    return {fsr_jitter_.x, fsr_jitter_.y};
+}
+
+void D3D12Backend::FsrTimestamp(uint32_t stage, bool end) {
+    static const bool enabled = std::getenv("BLACK_FSR_PROFILE") || std::getenv("BLACK_DXR_PROFILE");
+    if (!enabled || presents_ % 120 || stage >= 4) return;
+    auto& slot = CurrentFrame();
+    const uint32_t bit = 1u << stage;
+    if ((end && (!(slot.fsr_started & bit) || (slot.fsr_finished & bit))) ||
+        (!end && (slot.fsr_started & bit))) return;
+    if (!fsr_timestamp_frequency_ && FAILED(queue_->GetTimestampFrequency(&fsr_timestamp_frequency_))) return;
+    if (!slot.fsr_timestamps) {
+        D3D12_QUERY_HEAP_DESC desc{}; desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; desc.Count = 8;
+        if (FAILED(dev_->CreateQueryHeap(&desc, IID_PPV_ARGS(&slot.fsr_timestamps)))) return;
+    }
+    if (!slot.fsr_timings) {
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+        auto desc = BufferDesc(8 * sizeof(uint64_t));
+        if (FAILED(dev_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,
+                                                 nullptr,IID_PPV_ARGS(&slot.fsr_timings)))) return;
+    }
+    cl_->EndQuery(slot.fsr_timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stage * 2 + unsigned(end));
+    if (end) {
+        cl_->ResolveQueryData(slot.fsr_timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stage * 2, 2,
+                              slot.fsr_timings.Get(), stage * 2 * sizeof(uint64_t));
+        slot.fsr_finished |= bit;
+    } else { slot.fsr_started |= bit; slot.fsr_profile_frame = presents_; }
+}
+
+void D3D12Backend::CaptureFsrAlpha(const State& s, bool after) {
+    if (!fsr_test_enabled_) return;
+    auto* target = FindTarget(s.rt, false);
+    if (!target || target->gw != guest_w_ || target->gh != guest_h_) return;
+    auto& slot = CurrentFrame();
+    if (after && (slot.fsr_alpha_begin != presents_ || slot.fsr_alpha_rt != target->data)) return;
+    D3D12_RESOURCE_STATES* source_state = nullptr;
+    ID3D12Resource* source = Flat(*target, source_state);
+    if (!source) return;
+    if (after) {
+        if (!slot.fsr_opaque || slot.fsr_opaque->GetDesc().Width != target->w ||
+            slot.fsr_opaque->GetDesc().Height != target->h) return;
+        if (!slot.fsr_reactive || slot.fsr_reactive->GetDesc().Width != target->w || slot.fsr_reactive->GetDesc().Height != target->h) {
+            if (slot.fsr_reactive) slot.garbage.push_back(std::move(slot.fsr_reactive));
+            auto desc = Texture2DDesc(DXGI_FORMAT_R8_UNORM, target->w, target->h);
+            desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+            if (FAILED(dev_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                                    nullptr,IID_PPV_ARGS(&slot.fsr_reactive)))) return;
+            slot.fsr_reactive_state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        }
+        auto old_state = *source_state;
+        cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        Transition(source, *source_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Transition(slot.fsr_reactive.Get(), slot.fsr_reactive_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        FsrTimestamp(1, false);
+        if (fsr_.GenerateReactive(cl_.Get(), slot.fsr_opaque.Get(), source, slot.fsr_reactive.Get(),
+                                  target->w, target->h, uint32_t(frame_ % kFrames))) {
+            Transition(slot.fsr_reactive.Get(), slot.fsr_reactive_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            slot.fsr_alpha_end = presents_;
+        } else LOG_FIRST(3, "FSR reactive mask: %s", fsr_.Error().c_str());
+        FsrTimestamp(1, true);
+        Transition(source, *source_state, old_state);
+        Begin();
+        bound_rt_ = bound_ds_ = nullptr;
+        return;
+    }
+    auto& snapshot = slot.fsr_opaque;
+    auto& snapshot_state = slot.fsr_opaque_state;
+    auto desc = source->GetDesc();
+    if (desc.SampleDesc.Count != 1 || desc.MipLevels != 1 || desc.DepthOrArraySize != 1) return;
+    if (!snapshot || snapshot->GetDesc().Width != desc.Width || snapshot->GetDesc().Height != desc.Height ||
+        snapshot->GetDesc().Format != desc.Format) {
+        if (snapshot) slot.garbage.push_back(std::move(snapshot));
+        desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+        if (FAILED(dev_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,
+                                                 nullptr,IID_PPV_ARGS(&snapshot)))) return;
+        snapshot_state = D3D12_RESOURCE_STATE_COPY_DEST;
+    }
+    auto old_state = *source_state;
+    cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    Transition(source, *source_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Transition(snapshot.Get(), snapshot_state, D3D12_RESOURCE_STATE_COPY_DEST);
+    FsrTimestamp(0, false);
+    cl_->CopyResource(snapshot.Get(), source);
+    FsrTimestamp(0, true);
+    Transition(snapshot.Get(), snapshot_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(source, *source_state, old_state);
+    bound_rt_ = bound_ds_ = nullptr;
+    slot.fsr_alpha_begin = presents_; slot.fsr_alpha_end = UINT64_MAX; slot.fsr_alpha_rt = target->data;
+    slot.fsr_ray_reactive_frame = UINT64_MAX;
+}
+
+void D3D12Backend::TestFsrScene(Target& target) {
+    // Camera-only vectors remain experimental for animated objects.
+    if (fsr_present_target_.res == fsr_test_output_)
+        fsr_test_output_state_ = fsr_present_target_.state;
+    if (target.w < 16 || target.h < 16 || fsr_camera_.mission < 0) return;
+    const float output_scale = float(bb_h_) / guest_h_;
+    const uint32_t width = fsr_quality_ ? std::max(16u, uint32_t(std::lround(target.gw * output_scale))) : target.w * 4 / 3;
+    const uint32_t height = fsr_quality_ ? std::max(16u, uint32_t(std::lround(target.gh * output_scale))) : target.h * 4 / 3;
+    if (fsr_test_width_ != target.w || fsr_test_height_ != target.h || fsr_output_width_ != width || fsr_output_height_ != height) {
+        if (fsr_test_output_) Submit(true); // Context resources cannot be replaced in flight.
+        fsr_.ResetContext();
+        fsr_test_output_.Reset();
+        fsr_test_width_ = fsr_test_height_ = 0;
+        if (!fsr_.Configure(fsr_test_provider_, target.w, target.h, width, height)) {
+            LOGR("FSR test: %s", fsr_.Error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false; return;
+        }
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+        auto desc = Texture2DDesc(DXGI_FORMAT_R16G16B16A16_FLOAT, width, height);
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        auto hr = dev_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&fsr_test_output_));
+        if (FAILED(hr)) { LOGR("FSR test: output allocation failed %08lx", hr); fsr_test_enabled_ = false; game::g_fsr_active = false; return; }
+        fsr_test_output_state_ = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        fsr_test_width_ = target.w; fsr_test_height_ = target.h;
+        fsr_output_width_ = width; fsr_output_height_ = height;
+        fsr_history_valid_ = false;
+        LOGR("FSR scene: provider %016llx, %ux%u -> %ux%u", (unsigned long long)fsr_test_provider_, target.w, target.h, width, height);
+    }
+    D3D12_RESOURCE_STATES* color_state = nullptr;
+    ID3D12Resource* color = Flat(target, color_state);
+    if (!color) return;
+    auto old_color_state = *color_state;
+    Transition(color, *color_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(fsr_test_output_.Get(), fsr_test_output_state_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    FsrFrame frame;
+    frame.sharpness = float(std::min(game::Opt().fsr_sharpness, 100u)) / 100.f;
+    frame.color = color; frame.depth = fsr_input_textures_.depth; frame.motion = fsr_input_textures_.motion;
+    frame.output = fsr_test_output_.Get();
+    frame.composition = fsr_input_textures_.composition;
+    auto& alpha = CurrentFrame();
+    if (alpha.fsr_alpha_end == presents_ && alpha.fsr_alpha_rt == target.data && alpha.fsr_reactive &&
+        alpha.fsr_reactive->GetDesc().Width == target.w && alpha.fsr_reactive->GetDesc().Height == target.h)
+        frame.reactive = alpha.fsr_ray_reactive_frame == presents_ && alpha.fsr_ray_reactive ?
+            alpha.fsr_ray_reactive.Get() : alpha.fsr_reactive.Get();
+    frame.jitter_x = fsr_frame_jitter_[0]; frame.jitter_y = fsr_frame_jitter_[1];
+    frame.width = target.w; frame.height = target.h; frame.output_width = width; frame.output_height = height;
+    auto now = std::chrono::steady_clock::now();
+    float elapsed = fsr_test_time_.time_since_epoch().count() ? std::chrono::duration<float,std::milli>(now-fsr_test_time_).count() : 1000.f/15;
+    fsr_test_time_ = now;
+    frame.milliseconds = std::clamp(elapsed, 1.f, 1000.f);
+    const bool dispatch_gap = fsr_dispatch_frame_ == UINT64_MAX || fsr_dispatch_frame_ + 1 != presents_;
+    frame.reset = !fsr_history_valid_ || dispatch_gap || elapsed > 1000;
+    if (frame.reset)
+        LOGR("FSR history reset: camera=%u dispatch-gap=%u elapsed=%.1f ms", unsigned(fsr_history_valid_), unsigned(dispatch_gap), elapsed);
+    const auto& p = fsr_camera_.projection;
+    frame.near_plane = -p[4]/p[5]; frame.far_plane = -p[4]/(p[5]-1);
+    frame.vertical_fov = 2*std::atan(std::abs(p[1]));
+    alpha.fsr_profile_width = target.w; alpha.fsr_profile_height = target.h;
+    FsrTimestamp(3, false);
+    bool dispatched = fsr_.Dispatch(cl_.Get(), frame);
+    FsrTimestamp(3, true);
+    if (!dispatched) {
+        LOGR("FSR scene dispatch failed: %s", fsr_.Error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false;
+    } else if (presents_ % 120 == 0) {
+        Frame& slot = CurrentFrame();
+        if (!slot.fsr_readback) {
+            D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
+            D3D12_RESOURCE_DESC buffer{}; buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            buffer.Width = 16*256; buffer.Height = buffer.DepthOrArraySize = buffer.MipLevels = buffer.SampleDesc.Count = 1;
+            buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            dev_->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&slot.fsr_readback));
+        }
+        if (slot.fsr_readback) {
+            Transition(fsr_test_output_.Get(), fsr_test_output_state_, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION source{fsr_test_output_.Get(),D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+            D3D12_TEXTURE_COPY_LOCATION dest{slot.fsr_readback.Get(),D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+            dest.PlacedFootprint.Footprint = {DXGI_FORMAT_R16G16B16A16_FLOAT,16,16,1,256};
+            D3D12_BOX box{width/2-8,height/2-8,0,width/2+8,height/2+8,1};
+            cl_->CopyTextureRegion(&dest,0,0,0,&source,&box);
+            slot.fsr_readback_pending = true; slot.fsr_readback_frame = presents_;
+        }
+    }
+    Transition(color, *color_state, old_color_state);
+}
+#endif
+
+// Applies scene effects using the ordered camera packet from d3d::Occlusion.
+void D3D12Backend::RasterTimestamp(uint32_t stage, bool end) {
+    if (!cap_ || stage >= 4) return;
+    auto& slot = CurrentFrame();
+    const uint32_t bit = 1u << stage;
+    if ((end && (!(slot.raster_started & bit) || (slot.raster_finished & bit))) ||
+        (!end && (slot.raster_started & bit))) return;
+    if (!raster_timestamp_frequency_ && FAILED(queue_->GetTimestampFrequency(&raster_timestamp_frequency_))) return;
+    if (!slot.raster_timestamps) {
+        D3D12_QUERY_HEAP_DESC desc{}; desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; desc.Count = 8;
+        if (FAILED(dev_->CreateQueryHeap(&desc, IID_PPV_ARGS(&slot.raster_timestamps)))) return;
+    }
+    if (!slot.raster_timings) {
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+        auto desc = BufferDesc(8 * sizeof(uint64_t));
+        if (FAILED(dev_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,
+                                                 nullptr,IID_PPV_ARGS(&slot.raster_timings)))) return;
+    }
+    cl_->EndQuery(slot.raster_timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stage * 2 + unsigned(end));
+    if (end) {
+        cl_->ResolveQueryData(slot.raster_timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stage * 2, 2,
+                              slot.raster_timings.Get(), stage * 2 * sizeof(uint64_t));
+        slot.raster_finished |= bit;
+    } else { slot.raster_started |= bit; slot.raster_profile_frame = presents_; slot.raster_capture_dir = cap_dir_; }
+}
+
+bool D3D12Backend::RenderRasterVolume(Target& rt,Target& ds,ID3D12Resource* shadow,float* c,const D3D12_RECT& rect) {
+    const uint32_t width=(rt.w+1)/2,height=(rt.h+1)/2;
+    constexpr uint32_t first=kRtvCount+kFrames+kAoTargets+kOutTargets+kSmaaTargets;
+    if(!volume_targets_[0]||!volume_targets_[1]||volume_width_!=width||volume_height_!=height) {
+        for(unsigned i=0;i<2;++i) {
+            ComPtr<ID3D12Resource> resource;
+            auto desc=Texture2DDesc(DXGI_FORMAT_R16G16B16A16_FLOAT,width,height);
+            desc.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+            if(FAILED(dev_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_RENDER_TARGET,nullptr,IID_PPV_ARGS(&resource))))return false;
+            if(volume_targets_[i])CurrentFrame().garbage.push_back(volume_targets_[i]);
+            volume_targets_[i]=std::move(resource);volume_states_[i]=D3D12_RESOURCE_STATE_RENDER_TARGET;
+            dev_->CreateRenderTargetView(volume_targets_[i].Get(),nullptr,Cpu(rtv_heap_.Get(),first+i,rtv_inc_));
+        }
+        volume_width_=width;volume_height_=height;
+    }
+    c[272]=float(width);c[273]=float(height);c[274]=float(rt.w)/width;c[275]=float(rt.h)/height;
+    D3D12_RECT volume_rect{0,0,LONG(width),LONG(height)};
+    Transition(volume_targets_[0].Get(),volume_states_[0],D3D12_RESOURCE_STATE_RENDER_TARGET);
+    AoPass integrate{.entry="volume_integrate",.out=DXGI_FORMAT_R16G16B16A16_FLOAT,
+        .rtv=Cpu(rtv_heap_.Get(),first,rtv_inc_),.depth=ds.res.Get(),.ms_depth=Ms(ds)>1,.shadow=shadow};
+    if(!OcclusionPass(integrate,c,volume_rect,width,height))return false;
+    for(unsigned axis=0;axis<2;++axis) {
+        unsigned source=axis,destination=1-axis;
+        Transition(volume_targets_[source].Get(),volume_states_[source],D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        Transition(volume_targets_[destination].Get(),volume_states_[destination],D3D12_RESOURCE_STATE_RENDER_TARGET);
+        AoPass filter{.entry="volume_filter",.out=DXGI_FORMAT_R16G16B16A16_FLOAT,
+            .rtv=Cpu(rtv_heap_.Get(),first+destination,rtv_inc_),.color=volume_targets_[source].Get(),
+            .color_format=DXGI_FORMAT_R16G16B16A16_FLOAT,.step_x=axis?0.f:1.f,.step_y=axis?1.f:0.f};
+        if(!OcclusionPass(filter,c,volume_rect,width,height))return false;
+    }
+    Transition(volume_targets_[0].Get(),volume_states_[0],D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(rt.res.Get(),rt.state,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    AoPass composite{.entry="volume_composite",.out=rt.fmt,.samples=Ms(rt),.blend=true,
+        .rtv=Cpu(rtv_heap_.Get(),rt.view,rtv_inc_),.depth=ds.res.Get(),.ms_depth=Ms(ds)>1,
+        .color=volume_targets_[0].Get(),.color_format=DXGI_FORMAT_R16G16B16A16_FLOAT};
+    return OcclusionPass(composite,c,rect,rt.w,rt.h);
+}
+
+void LightToView(const std::array<uint32_t, 26>&, const float*, float (&)[7][4]);
+
+void D3D12Backend::ScreenEffects(const State& s, Target& rt, Target& ds, const float* p) {
+    D3D12_RECT rect = ViewRect(s.viewport, rt);
+    if (rect.right <= rect.left || rect.bottom <= rect.top) return;
+    if(cap_) Capture(rt,"before_raster_effects",rt.range);
+    D3D12_RESOURCE_STATES* source_state = nullptr;
+    cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    ID3D12Resource* source = Flat(rt, source_state);
+    if (!source) return;
+    auto desc = source->GetDesc();
+    if (!screen_source_ || screen_source_->GetDesc().Width != desc.Width ||
+        screen_source_->GetDesc().Height != desc.Height || screen_source_->GetDesc().Format != desc.Format) {
+        ComPtr<ID3D12Resource> replacement;
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+        desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+        if (FAILED(dev_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&replacement)))) return;
+        if (screen_source_) CurrentFrame().garbage.push_back(screen_source_);
+        screen_source_ = std::move(replacement);
+        screen_source_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
+    }
+    Transition(source, *source_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Transition(screen_source_.Get(), screen_source_state_, D3D12_RESOURCE_STATE_COPY_DEST);
+    RasterTimestamp(0, false);
+    cl_->CopyResource(screen_source_.Get(), source);
+    RasterTimestamp(0, true);
+    Transition(screen_source_.Get(), screen_source_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    float c[kAoConstants];
+    OcclusionConstants(s.viewport, rect, p, c);
+#ifdef BLACK_ENABLE_FSR
+    auto jitter = FsrSceneJitter(s, &rt);
+    c[6] = jitter[0]; c[7] = jitter[1];
+#endif
+    std::copy_n(p+16, 3, c+24);
+    c[27] = p[19];
+    // Reuse the parsed map placement rather than guessing a sun position from
+    // screen brightness. This path is also available on non-DXR devices.
+    static std::unordered_map<int, std::vector<d3d::MapCelestial>> lights;
+    int mission = int(p[36]);
+    auto [entry, inserted] = lights.try_emplace(mission);
+    if (inserted && mission >= 0 && mission <= 8 && mission != 2) {
+        for (int unit = 1; unit <= 99; ++unit) {
+            char path[80];
+            std::snprintf(path, sizeof(path), "D:\\levels\\level_%02d\\Unit_%02d.bin", mission, unit);
+            std::vector<uint8_t> data;
+            if (!kernel::ReadGameFile(path, data)) break;
+            for(auto& [hash,name]:d3d::ReadMapTextureNames(data)) {
+                auto [it,added]=map_texture_names_.try_emplace(hash,name);
+                if(!added && it->second!=name) it->second="(multiple asset names)";
+            }
+            auto found = d3d::ReadMapCelestials(data);
+            entry->second.insert(entry->second.end(), found.begin(), found.end());
+        }
+    }
+    bool moon = false;
+    if (c[27] != 0) d3d::MapLightDirection(entry->second, p+20, c+24, &moon);
+    float length = std::sqrt(c[24]*c[24]+c[25]*c[25]+c[26]*c[26]);
+    if (std::isfinite(length) && length > 1e-6f) for (int i=24;i<27;++i) c[i]/=length;
+    else c[27] = 0;
+    c[28] = moon ? .55f : 1.f; c[29] = moon ? .70f : .85f; c[30] = moon ? 1.f : .60f;
+    c[31] = moon ? .12f : .4f;
+    std::copy_n(c+24,4,water_light_);
+    std::copy_n(c+28,4,water_light_color_);
+    c[32] = std::min(game::Opt().shader_saturation, 200u) / 100.f;
+    c[34] = s.viewport.max_z;
+    const auto& effects = game::Opt();
+    c[36] = std::min(effects.shader_shadows, 200u) / 100.f;
+    c[37] = std::min(effects.shader_reflections, 200u) / 100.f;
+    c[38] = std::min(effects.shader_bounce, 200u) / 100.f;
+    c[39] = std::min(effects.shader_shafts, 200u) / 100.f;
+    if(effects.shader_preset==2 && game::g_raytracing_available.load()) {
+        if(effects.raytraced_shadows)c[36]=0;
+        if(effects.raytraced_reflections)c[37]=0;
+        if(effects.raytraced_gi)c[38]=0;
+        if(effects.raytraced_volumetrics)c[39]=0;
+    }
+        c[68] = float(std::min(effects.shader_shadow_softness,4u));
+    c[69] = float(std::clamp(effects.shader_volume_steps,8u,96u));
+    c[70] = float(std::clamp(effects.shader_volume_distance,20u,200u));
+    c[71] = effects.shader_volume_smoothing ? 1.f : 0.f;
+    c[66] = (moon ? .008f : .012f) * std::min(effects.shader_volume_density,200u)/100.f;
+    c[72] = float(std::clamp(effects.shader_reflection_steps,8u,96u));
+    c[73] = float(std::clamp(effects.shader_reflection_distance,2u,40u));
+    c[74] = float(std::clamp(effects.shader_bounce_samples,4u,32u));
+    c[75] = float(std::clamp(effects.shader_bounce_radius,1u,10u));
+    // Sample count is uniform. Build directions once on the CPU instead of
+    // evaluating two transcendental functions per sample at every pixel.
+    for(unsigned i=0;i<unsigned(c[74]);++i) {
+        const float angle=float(i)*6.28318530718f/c[74];
+        c[76+i*2]=std::cos(angle);
+        c[77+i*2]=std::sin(angle);
+    }
+    struct LocalCandidate { std::array<float,4> position,color; float score; std::array<float,4> direction{0,0,0,-1},shape{}; };
+    std::vector<LocalCandidate> candidates;
+    if(bulb_mission_!=mission){bulb_positions_.clear();bulb_seen_.clear();bulb_mission_=mission;}
+    if(game::Opt().shader_local_lights) {
+        for(size_t lamp=0;lamp<bulb_positions_.size();++lamp) {
+            const auto& bulb=bulb_positions_[lamp];
+            float position[3]={};
+            for(int axis=0;axis<3;++axis)position[axis]=bulb[0]*p[20+axis]+bulb[1]*p[24+axis]+bulb[2]*p[28+axis]+p[32+axis];
+            float x=position[0],y=position[1],z=position[2];
+            if(!std::isfinite(z)||z < -12||z>100) continue;
+            candidates.push_back({{x,y,z,12},{1,.82f,.58f,1.f},x*x+y*y+z*z});
+        }
+        if(bulb_frame_==presents_) for(const auto& raw:raster_native_lights_) {
+            if(raw[0]!=1 && raw[0]!=2) continue;
+            float light[7][4]={};LightToView(raw,p+20,light);
+            bool valid=true;for(auto& row:light)for(float v:row)valid&=std::isfinite(v);
+            if(!valid||light[3][3]<=0||light[3][2]+light[3][3]<=0) continue;
+            float distance=light[3][0]*light[3][0]+light[3][1]*light[3][1]+light[3][2]*light[3][2];
+            LocalCandidate candidate{{light[3][0],light[3][1],light[3][2],std::min(light[3][3],30.f)},
+                {std::max(0.f,light[0][0]),std::max(0.f,light[0][1]),std::max(0.f,light[0][2]),std::max(.01f,light[4][3])},distance};
+            candidate.shape={std::max(0.f,light[5][0]),std::max(0.f,light[5][1]),std::max(0.f,light[5][2]),light[6][0]};
+            if(raw[0]==2) {
+                float length=std::sqrt(light[4][0]*light[4][0]+light[4][1]*light[4][1]+light[4][2]*light[4][2]);
+                if(length<1e-6f||light[6][0]<light[6][1])continue;
+                candidate.direction={light[4][0]/length,light[4][1]/length,light[4][2]/length,light[6][1]};
+            }
+            candidates.push_back(candidate);
+        }
+    }
+    if(particle_light_mission_!=mission){particle_lights_.clear();stable_particle_lights_.clear();particle_radiance_.clear();particle_light_mission_=mission;}
+    FilterParticleLights();
+    if(game::Opt().shader_local_lights) {
+        for(const auto& tracked:stable_particle_lights_) {
+            const auto& emitter=tracked.light;
+            std::array<float,4> position{};
+            for(int axis=0;axis<3;++axis)position[axis]=emitter.position[0]*p[20+axis]+emitter.position[1]*p[24+axis]+emitter.position[2]*p[28+axis]+p[32+axis];
+            position[3]=emitter.radius;
+            if(position[2]+position[3]<=0)continue;
+            float distance=position[0]*position[0]+position[1]*position[1]+position[2]*position[2];
+            candidates.push_back({position,{emitter.color[0]*emitter.strength,emitter.color[1]*emitter.strength,emitter.color[2]*emitter.strength,1},distance/std::max(1.f,emitter.strength)});
+        }
+    }
+    std::stable_sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.score<b.score;});
+    c[140]=float(std::min<size_t>(8,candidates.size()));
+    c[141]=std::min(game::Opt().shader_local_lights,200u)/100.f;
+    c[142]=std::min(game::Opt().shader_local_fog,200u)/100.f;
+    c[143]=(rt.fmt==DXGI_FORMAT_B8G8R8A8_UNORM || rt.fmt==DXGI_FORMAT_R8G8B8A8_UNORM) ? 1.f/255.f : 0.f;
+    for(unsigned i=0;i<unsigned(c[140]);++i) {
+        std::copy_n(candidates[i].position.data(),4,c+144+i*4);
+        std::copy_n(candidates[i].color.data(),4,c+176+i*4);
+        std::copy_n(candidates[i].direction.data(),4,c+208+i*4);
+        if(candidates[i].shape[0]+candidates[i].shape[1]+candidates[i].shape[2]<=0)
+            candidates[i].shape={1,0,5/(candidates[i].position[3]*candidates[i].position[3]),1};
+        std::copy_n(candidates[i].shape.data(),4,c+240+i*4);
+    }
+    if(cap_) fprintf(cap_,"Raster local lights: %zu candidates, %.0f selected, %zu bulb draws\n",candidates.size(),c[140],bulb_frame_==presents_?bulb_positions_.size():0);
+    ID3D12Resource* shadow = nullptr;
+    Frame& frame = CurrentFrame();
+    if (c[27] != 0 && frame.ray_generation == presents_ && frame.ray_vertex_count &&
+        (c[36]>0 || c[39]>0)) {
+        frame.ray_consumed = true;
+        cl_->SOSetTargets(0, 0, nullptr);
+        cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        Transition(frame.ray_vertices.Get(), frame.ray_vertices_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Transition(frame.ray_count.Get(), frame.ray_count_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        DxrFrame input;
+        input.slot = uint32_t(frame_ % kFrames);
+        input.clip_vertices = frame.ray_vertices.Get(); input.capture_count = frame.ray_count.Get();
+        input.vertex_count = frame.ray_vertex_count; input.capture_stride = frame.ray_capture_stride;
+        input.geometry_ranges = frame.ray_ranges;
+        input.alpha_count = uint32_t(frame.ray_alpha_resources.size());
+        for (unsigned i = 0; i < input.alpha_count; ++i)
+            input.alpha_textures[i] = {frame.ray_alpha_resources[i].Get(), frame.ray_alpha_views[i]};
+        std::copy_n(p, 6, input.projection); std::copy_n(c+24, 3, input.settings.light_direction);
+        RasterTimestamp(1, false);
+        shadow = shadow_map_.Render(dev_.Get(), cl_.Get(), input, p+20, c+40,
+            effects.shader_shadow_resolution, float(effects.shader_shadow_distance), effects.shader_shadow_coverage);
+        RasterTimestamp(1, true);
+        Begin(); // Restore the main root signature and descriptor heaps.
+        c[64] = shadow ? 1.f : 0.f;
+        c[65] = float(std::clamp(effects.shader_shadow_resolution,512u,4096u));
+        c[66] = (moon ? .008f : .012f) * std::min(effects.shader_volume_density,200u)/100.f;
+        c[67] = moon ? .18f : .65f;
+        if (cap_) fprintf(cap_, "Raster shadow map: %u triangles, %zu material ranges, two %u cascades, active=%u\n",
+            frame.ray_vertex_count/3, frame.ray_ranges.size(), unsigned(c[65]), unsigned(shadow != nullptr));
+    }
+    AoPass pass{.entry = "screen_effects", .out = rt.fmt, .samples = Ms(rt),
+        .rtv = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_), .depth = ds.res.Get(), .ms_depth = Ms(ds)>1,
+        .shadow = shadow, .color = screen_source_.Get(), .color_format = rt.fmt};
+    if(cap_) {
+        fprintf(cap_,"VL target format=%u range=%.9g depth-format=%u\n",unsigned(rt.fmt),rt.range,unsigned(SceneDepthSrvFormat()));
+        for(unsigned row=0;row<18;++row)fprintf(cap_,"VL constants[%u] %.9g %.9g %.9g %.9g\n",row,c[row*4],c[row*4+1],c[row*4+2],c[row*4+3]);
+    }
+    float directional_strength=c[39];
+    c[39]=0;
+    RasterTimestamp(2, false);
+    if (OcclusionPass(pass, c, rect, rt.w, rt.h)) rt.drawn = true;
+    RasterTimestamp(2, true);
+    c[39]=directional_strength;
+    if(cap_)Capture(rt,"without_volumes",rt.range);
+    Transition(rt.res.Get(),rt.state,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    if((c[39]>0&&c[27]>0)|| (c[140]>0&&c[142]>0)) {
+        RasterTimestamp(3,false);
+        RenderRasterVolume(rt,ds,shadow,c,rect);
+        RasterTimestamp(3,true);
+    }
+    if(cap_)Capture(rt,"with_volumes",rt.range);
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    bound_rt_ = bound_ds_ = nullptr;
+}
+
 void D3D12Backend::Occlusion(const State& s, const float p[4 * kOcclusionRects]) {
     Target* rt = FindTarget(s.rt, false);
     Target* ds = FindTarget(s.zs, true);
     if (!OcclusionFits(rt, ds)) return;
+    if(std::isfinite(p[4]) && std::isfinite(p[5]) && p[4]!=0) {
+        std::copy_n(p,4,reflection_projection_);
+        std::copy_n(p+20,16,reflection_view_);
+        particle_projection_[0]=p[4]*(s.viewport.max_z-s.viewport.min_z);
+        particle_projection_[1]=s.viewport.min_z+p[5]*(s.viewport.max_z-s.viewport.min_z);
+        particle_projection_frame_=presents_;
+    }
+    if (cap_) {
+        // Record native light state before introducing local RT lighting.
+        // Custom shader lights may bypass the fixed-function slots entirely.
+        fprintf(cap_, "Scene light slots enabled=%08X checkpoint=%.0f\n", s.light_enable, p[37]);
+        for (unsigned i = 0; i < s.lights.size(); ++i) {
+            if (!(s.light_enable & (1u << i))) continue;
+            float values[26];
+            std::memcpy(values, s.lights[i].data(), sizeof(values));
+            fprintf(cap_, "Scene light[%u] type=%u data", i, s.lights[i][0]);
+            for (unsigned j = 1; j < 26; ++j) fprintf(cap_, " %.9g", values[j]);
+            fprintf(cap_, "\n");
+        }
+    }
+#ifdef BLACK_ENABLE_FSR
+    if (p[37] != float(d3d::SceneCheckpoint::Ambient) && fsr_test_enabled_ &&
+        (fsr_camera_.mission < 0 || fsr_camera_.frame != presents_)) {
+        d3d::TemporalCamera camera;
+        std::copy_n(p + 20, 16, camera.view.begin());
+        std::copy_n(p, 6, camera.projection.begin());
+        camera.width = rt->w; camera.height = rt->h;
+        camera.frame = presents_; camera.mission = p[19] != 0 ? int(p[36]) : -1;
+        D3D12_RECT rect = ViewRect(s.viewport, *rt);
+        std::array<float,4> viewport = {float(rect.left), float(rect.top), float(rect.right-rect.left), float(rect.bottom-rect.top)};
+        TemporalInputFrame temporal;
+        temporal.depth_view=SceneDepthSrvFormat();
+        temporal.stencil_view=SceneStencilSrvFormat();
+        if (cap_) fprintf(cap_, "FSR checkpoint rt=%08X ds=%08X previous=%08X/%08X size=%ux%u previous-size=%ux%u after-hud=%u jitter=%.9g/%.9g\n",
+            s.rt.data, s.zs.data, fsr_scene_rt_, fsr_scene_ds_, rt->w, rt->h,
+            fsr_camera_.width, fsr_camera_.height, unsigned(fsr_after_hud_), fsr_jitter_.x, fsr_jitter_.y);
+        fsr_frame_jitter_ = FsrSceneJitter(s, rt);
+        temporal.jitter_x = fsr_frame_jitter_[0]; temporal.jitter_y = fsr_frame_jitter_[1];
+        fsr_scene_rt_ = s.rt.data; fsr_scene_ds_ = s.zs.data;
+        fsr_history_valid_ = viewport == fsr_viewport_ &&
+            d3d::CameraReprojection(camera, fsr_camera_, fsr_reprojection_) &&
+            d3d::SkyReprojection(camera, fsr_camera_, temporal.sky_reprojection);
+        temporal.slot = uint32_t(frame_ % kFrames); temporal.frame = presents_;
+        temporal.depth = ds->res.Get();
+        temporal.stencil = ds->res.Get(); temporal.first_person_mask = 0x20;
+        temporal.width = rt->w; temporal.height = rt->h;
+        temporal.viewport = viewport; temporal.reprojection = fsr_reprojection_;
+        temporal.history_valid = fsr_history_valid_;
+        temporal.min_depth = s.viewport.min_z; temporal.max_depth = s.viewport.max_z;
+        fsr_camera_ = camera; fsr_viewport_ = viewport;
+        cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        auto previous_depth_state = ds->state;
+        Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        FsrTimestamp(2, false);
+        fsr_input_textures_ = fsr_inputs_.Render(cl_.Get(), temporal);
+        FsrTimestamp(2, true);
+        Transition(ds->res.Get(), ds->state, previous_depth_state);
+        Begin();
+        bound_rt_ = bound_ds_ = nullptr;
+        if (presents_ % 120 == 0)
+            LOGR("FSR camera input: %ux%u mission %d history=%u GPU textures=%u",
+                 camera.width, camera.height, camera.mission, unsigned(fsr_history_valid_), unsigned(fsr_input_textures_.motion != nullptr));
+    }
+#endif
+    // The separate temporal checkpoint must not apply AO a second time.
+    if (p[37] == float(d3d::SceneCheckpoint::TemporalOnly)) return;
+#ifdef BLACK_ENABLE_DXR
+    bool traced = RayEffects(s, *rt, *ds, p);
+    if (traced && game::Opt().raytracing_debug != 0) return;
+    if (traced && game::Opt().raytraced_ao && !game::Opt().shader_preset) return;
+#endif
+    if (game::Opt().shader_preset && p[37] == float(d3d::SceneCheckpoint::RayEffects)) {
+        ScreenEffects(s, *rt, *ds, p);
+        return;
+    }
+    if (!game::Opt().ambient_occlusion) return;
     const Viewport& v = s.viewport;
     D3D12_RECT rect = ViewRect(v, *rt);
     if (rect.right <= rect.left || rect.bottom <= rect.top || v.max_z <= v.min_z) return;
@@ -1690,6 +2561,10 @@ void D3D12Backend::Occlusion(const State& s, const float p[4 * kOcclusionRects])
               p[6] ? "GTAO" : "SSAO", rt->w, rt->h, samples, 1 / p[0], 1 / p[1], p[4], p[5]);
     float c[kAoConstants];
     OcclusionConstants(v, rect, p, c);
+#ifdef BLACK_ENABLE_FSR
+    auto jitter = FsrSceneJitter(s, rt);
+    c[6] = jitter[0]; c[7] = jitter[1];
+#endif
     const char* entry = p[6] ? "gtao" : "occlusion";
     AoPass raw{.entry = entry, .rtv = OcclusionView(0), .depth = ds->res.Get(), .ms_depth = samples > 1};
     AoPass across{.entry = "occlusion_blur", .rtv = OcclusionView(1), .src = ao_[0].Get(), .step_x = 1};
@@ -1742,7 +2617,7 @@ ID3D12PipelineState* D3D12Backend::EnsureOcclusionPipeline(const AoPass& a) {
     uint64_t bits = uint64_t(a.out) | uint64_t(a.ms_depth) << 32 | uint64_t(a.samples) << 40;
     auto& pso = blit_psos_[Hash(a.entry, std::strlen(a.entry), bits)];
     if (pso) return pso.Get();
-    std::string text = std::string(a.ms_depth ? "#define MS 1\n" : "") + kAoHlsl;
+    std::string text = std::string(a.ms_depth ? "#define MS 1\n" : "") + kAoHlsl + kScreenEffectsHlsl + kRasterVolumeHlsl;
     uint64_t h;
     ID3DBlob* vs = Compile(text, "vs", "vs_5_0", h);
     ID3DBlob* ps = Compile(text, a.entry, "ps_5_0", h);
@@ -1756,9 +2631,9 @@ ID3D12PipelineState* D3D12Backend::EnsureOcclusionPipeline(const AoPass& a) {
 
 // t0 the scene's depth, t1 the pass before, t2 the scene's stencil, t3 unused
 void D3D12Backend::OcclusionViews(uint32_t slot, const AoPass& a) {
-    ID3D12Resource* res[4] = {a.depth, a.src, a.depth, nullptr};
-    const DXGI_FORMAT fmt[4] = {DXGI_FORMAT_R24_UNORM_X8_TYPELESS, kAoFormat, DXGI_FORMAT_X24_TYPELESS_G8_UINT,
-                                kBgra};
+    ID3D12Resource* res[4] = {a.depth, a.shadow ? a.shadow : a.src, a.depth, a.color};
+    const DXGI_FORMAT fmt[4] = {SceneDepthSrvFormat(), a.shadow ? DXGI_FORMAT_R32_FLOAT : kAoFormat, SceneStencilSrvFormat(),
+                                a.color_format};
     for (int i = 0; i < 4; i++) {
         bool ms = res[i] && res[i] == a.depth && a.ms_depth;
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
@@ -1766,6 +2641,10 @@ void D3D12Backend::OcclusionViews(uint32_t slot, const AoPass& a) {
         sv.ViewDimension = ms ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
         sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         if (!ms) sv.Texture2D.MipLevels = 1;
+        if (i == 1 && a.shadow) {
+            sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+            sv.Texture2DArray.MipLevels = 1; sv.Texture2DArray.ArraySize = 2;
+        }
         if (!ms && res[i] && i == 2) sv.Texture2D.PlaneSlice = 1;  // the stencil plane
         dev_->CreateShaderResourceView(res[i], &sv, Cpu(srv_heap_.Get(), slot + i, srv_inc_));
     }
@@ -1783,7 +2662,7 @@ bool D3D12Backend::OcclusionPass(const AoPass& a, float c[kAoConstants], const D
     OcclusionViews(slot, a);
     c[kAoStepX] = a.step_x;
     c[kAoStepY] = a.step_y;
-    Alloc cb = Upload(256, 256);
+    Alloc cb = Upload((kAoConstants * sizeof(float) + 255) & ~size_t(255), 256);
     std::memcpy(cb.cpu, c, kAoConstants * sizeof(float));
     D3D12_VIEWPORT vp{0, 0, float(w), float(h), 0, 1};
     cl_->OMSetRenderTargets(1, &a.rtv, FALSE, nullptr);
@@ -2068,7 +2947,7 @@ ID3D12Resource* D3D12Backend::Feedback(Target& t) {
         Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
-        dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        dv.Format = SceneDepthDsvFormat();
         dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
         // borrows the next free view without taking it, only for this recording
         D3D12_CPU_DESCRIPTOR_HANDLE dh = Cpu(dsv_heap_.Get(), free_dsv_.back(), dsv_inc_);
@@ -2160,8 +3039,15 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
     d.PrimitiveTopologyType = TopologyType(k.topo);
     d.NumRenderTargets = k.has_rt ? 1 : 0;
     d.RTVFormats[0] = k.has_rt ? DXGI_FORMAT(k.rtfmt) : DXGI_FORMAT_UNKNOWN;
-    d.DSVFormat = k.has_ds ? DXGI_FORMAT_D24_UNORM_S8_UINT : DXGI_FORMAT_UNKNOWN;
+    d.DSVFormat = k.has_ds ? SceneDepthDsvFormat() : DXGI_FORMAT_UNKNOWN;
     d.SampleDesc.Count = std::max(k.msaa, 1u);
+    if (k.capture_rays) {
+        static const D3D12_SO_DECLARATION_ENTRY output[] = {
+            {0, "SV_POSITION", 0, 0, 4, 0}, {0, "TEXCOORD", 7, 0, 4, 0},
+            {0, "TEXCOORD", 8, 0, 4, 0}, {0, "TEXCOORD", 9, 0, 4, 0}};
+        static const UINT strides[] = {32, 64};
+        d.StreamOutput = {output, k.capture_rays == 2 ? 4u : 2u, &strides[k.capture_rays == 2], 1, 0};
+    }
 }
 
 ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) {
@@ -2214,7 +3100,7 @@ ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const
         info.flags |= kTexWide;
     }
     if (ext_) ext_->Sampled(d, &t, 0, info);
-    sv.Format = t.depth ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : t.fmt;
+    sv.Format = t.depth ? SceneDepthSrvFormat() : t.fmt;
     // the console reads the pixels it is about to overwrite: give the draw a copy
     if (feedback) return Feedback(t);
     if (t.depth) info.shadow = ShadowDepthKind(d.format);
@@ -2381,6 +3267,7 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const 
     }
     if (tx.pack_gen != texturedumper::Generation()) LatchPackKey(tx, d, fi, colours);
     if (tx.pack_key) LatchPackImage(tx);
+    stages.hd_replacement[stage] = tx.swap && tx.pack_hd;
     const Tex& drawn = tx.swap ? *tx.swap : tx;
     FillTextureView(drawn, d, stages.sv[stage]);
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
@@ -2398,6 +3285,19 @@ void D3D12Backend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo&
     texturedumper::Dump(key, d, p, colours);
     // dumping alone keys the bytes too: the pack image is not drawn then
     tx.pack_key = texturedumper::Replacing() ? key : 0;
+    tx.pack_fallback = 0;
+    tx.pack_hd = false;
+    if (tx.pack_key && !d.cube && !d.linear && d.depth == 1) {
+        static HdTextureMap map;
+        static uint32_t generation = 0;
+        if (generation != tx.pack_gen) {
+            std::ifstream file(app::ExeDir() / "textures" / "replacement" / "black-hd-reimagined.map");
+            map.Load(file);
+            generation = tx.pack_gen;
+            if (map.Size()) LOGR("HD texture map: %zu entries", map.Size());
+        }
+        tx.pack_fallback = map.Find(p, LevelSize(d, 0), d.width, d.height, d.format);
+    }
 }
 
 // the pack image for tx's bytes once it has loaded; textures with the same bytes share its GPU copy
@@ -2408,13 +3308,42 @@ void D3D12Backend::LatchPackImage(Tex& tx) {
         texturedumper::Lookup got = texturedumper::Take(tx.pack_key, img);
         if (got == texturedumper::Lookup::Loading) return;
         if (got == texturedumper::Lookup::None) {
+            if (tx.pack_fallback) {
+                tx.pack_hd = true;
+                tx.pack_key = tx.pack_fallback;
+                tx.pack_fallback = 0;
+                LatchPackImage(tx);
+                return;
+            }
             tx.pack_key = 0;
             return;
         }
         it = pack_textures_.emplace(tx.pack_key, Tex{}).first;
+        if (tx.pack_hd && !img.levels.empty()) {
+            bool bc3 = img.format == DXGI_FORMAT_BC3_UNORM || img.format == DXGI_FORMAT_BC3_UNORM_SRGB;
+            bool rgba = img.format == DXGI_FORMAT_B8G8R8A8_UNORM || img.format == DXGI_FORMAT_R8G8B8A8_UNORM;
+            unsigned mip = 0;
+            while (mip + 1 < img.levels.size() && (img.width >> (mip + 1)) >= 64 && (img.height >> (mip + 1)) >= 64) ++mip;
+            const auto& top = img.levels[mip].px;
+            unsigned width = std::max(1u, img.width >> mip), height = std::max(1u, img.height >> mip);
+            bool half_alpha = (bc3 && HdHalfAlphaBc3(top.data(), top.size(), width, height)) ||
+                              (rgba && HdHalfAlphaRgba(top.data(), top.size(), width, height));
+            if (half_alpha) {
+                for (auto& level : img.levels) {
+                    if (bc3) HdDoubleAlphaBc3(level.px.data(), level.px.size());
+                    else HdDoubleAlphaRgba(level.px.data(), level.px.size());
+                }
+                static unsigned reported_alpha = 0;
+                if (reported_alpha++ < 8) LOGR("HD texture: corrected PS2 alpha for %016llx", (unsigned long long)tx.pack_key);
+            }
+        }
         CreatePackTexture(it->second, img);
+        static unsigned reported_images = 0;
+        if (it->second.res && reported_images++ < 8)
+            LOGR("texture pack: loaded %016llx (%ux%u)", (unsigned long long)tx.pack_key, img.width, img.height);
     }
     if (it->second.res) tx.swap = &it->second;
+    tx.pack_fallback = 0;
     tx.pack_key = 0;
 }
 
@@ -2501,6 +3430,10 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
     sd.AddressV = Address(clamp && v == kTaddressWrap ? kTaddressClamp : v);
     sd.AddressW = Address(t[kTssAddressW]);
     sd.MipLODBias = Bits(t[kTssMipLodBias]);
+    // The title sharpens its low-resolution textures with large negative biases.
+    // HD replacements already provide detail; those biases undersample them.
+    if (stages.hd_replacement[i] && lin(min) && mipped)
+        sd.MipLODBias = std::max(sd.MipLODBias, 0.f);
     sd.MinLOD = float(t[kTssMaxMipLevel]);
     sd.MaxLOD = mip ? D3D12_FLOAT32_MAX : sd.MinLOD;
     Color(t[kTssBorderColor], sd.BorderColor);
@@ -2566,8 +3499,17 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
 }
 
 std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
-    if (sh.prog) return VertexProgram(*s.vs, a.regs, a.decode);
-    return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
+    std::string src = sh.prog ? VertexProgram(*s.vs, a.regs, a.decode) : FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
+    auto insert_after = [&](const char* marker, const char* addition) {
+        size_t at = src.find(marker);
+        if (at != std::string::npos) src.insert(at + std::strlen(marker), addition);
+    };
+    insert_after("float fogamt : TEXCOORD4;", "\n    float4 raymeta : TEXCOORD7;\n    float4 raycolor : TEXCOORD8;\n    float4 raylightmap : TEXCOORD9;");
+    insert_after("float4 zparams;", "\n    float4 ray_capture;");
+    size_t at = src.find("return o;");
+    if (at != std::string::npos)
+        src.insert(at, "o.raymeta = float4(o.tc0.xy / max(abs(o.tc0.w), 1e-8), ray_capture.x, saturate(o.d0.a));\n    o.raycolor = o.d0;\n    if (ray_capture.z == 2) o.raycolor.b = saturate(o.fogamt);\n    o.raylightmap = float4(o.tc1.xy / max(abs(o.tc1.w), 1e-8), ray_capture.yz);\n    ");
+    return src;
 }
 
 // sets sh.vh and sh.vs_code, compiling the shader on a cache miss
@@ -2628,6 +3570,39 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
         return;
     }
     std::string src = PixelHlsl(pk);
+    if (sh.soft_particle) {
+        auto at=src.find("float4 zparams;");
+        if(at!=std::string::npos) src.insert(at+std::strlen("float4 zparams;"),
+            "\nfloat4 ray_capture; float4 particle_params;");
+        at=src.find("return outc;");
+        if(at!=std::string::npos) src.insert(at,
+            "float particle_fade=1;\n"
+            "if(particle_params.z>0) {\n"
+            "float scene_depth=tex3.Load(int3(int2(i.pos.xy),0)).r;\n"
+            "float scene_z=particle_params.x/(scene_depth-particle_params.y);\n"
+            "float particle_z=particle_params.x/(i.pos.z-particle_params.y);\n"
+            "particle_fade=saturate((scene_z-particle_z)/particle_params.z);\n"
+            "if(!isfinite(particle_fade)) particle_fade=1;\n"
+            "}\n"
+            "outc.a*=particle_fade*particle_params.w;\n");
+    }
+    if(sh.window_ssr || sh.water_surface) {
+        auto at=src.find("float4 zparams;");
+        if(at!=std::string::npos) src.insert(at+std::strlen("float4 zparams;"),
+            "\nfloat4 ray_capture; float4 particle_params; float4 ssr_projection; float4 ssr_depth; float4 ssr_controls; float4 ssr_jitter; float4 ssr_world[3]; float4 water_params; float4 water_light; float4 water_light_color;");
+        at=src.find("return outc;");
+        if(at!=std::string::npos) {
+            std::string body=kWindowSsrBody;
+            if(sh.water_surface) {
+                auto begin=body.find("float3 reflected=");
+                body.insert(begin,kWaterNormalBody);
+                auto weight=body.find("fade*ssr_controls.x");
+                body.replace(weight,std::strlen("fade*ssr_controls.x"),"fade*ssr_controls.x*water_fresnel");
+                body += "\noutc.rgb=lerp(fogin.rgb,outc.rgb,saturate(fogin.a));\n";
+            }
+            src.insert(at,body);
+        }
+    }
     if (sh.near_depth) src = NearDepthHlsl(std::move(src));
     sh.ps_code = Compile(src, "main", "ps_5_0", sh.ph);
     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
@@ -2649,13 +3624,25 @@ constexpr float kDepth24Max = 16777215.0f;  // 2^24 minus 1: a 24 bit depth buff
 
 // stencil bit 7 marks a blended or alpha tested surface for the occlusion pass; the game never tests stencil
 constexpr uint32_t kAoStencilBit = 0x80;
+constexpr uint32_t kReflectionStencilBit = 0x40;
+constexpr uint32_t kMetalStencilBit = 0x10;
+constexpr uint32_t kFirstPersonStencilBit = 0x20;
+bool RayTracingRequested();
+bool RayMaterialCapture();
 constexpr uint32_t kStencilAlways = 0x207;    // D3DCMP_ALWAYS
 constexpr uint32_t kStencilKeep = 0x1E00;     // D3DSTENCILOP_KEEP
 constexpr uint32_t kStencilReplace = 0x1E01;  // D3DSTENCILOP_REPLACE
 constexpr uint32_t kAlphaKillEnable = 4;      // D3DTALPHAKILL_ENABLE
 
 bool D3D12Backend::MarksOcclusion(const PsoKey& k) const {
-    if (ao_frame_ == 0 || ao_frame_ != presents_ || k.sten || !k.zen || !k.zwrite) return false;
+    bool active = game::Opt().shader_preset || (ao_frame_ != 0 && ao_frame_ == presents_);
+#ifdef BLACK_ENABLE_DXR
+    active |= ray_effects_.Available() && RayTracingRequested();
+#endif
+#ifdef BLACK_ENABLE_FSR
+    active |= fsr_test_enabled_;
+#endif
+    if (!active || k.sten || !k.zen || !k.zwrite) return false;
     return bound_ds_ && bound_ds_->gw == guest_w_ && bound_ds_->gh == guest_h_;
 }
 
@@ -2664,6 +3651,13 @@ void KeyOcclusionMark(PsoKey& k) {
     k.sten = 1;
     k.sfunc = kStencilAlways;
     k.swmask = kAoStencilBit;
+#ifdef BLACK_ENABLE_FSR
+    k.swmask |= kFirstPersonStencilBit;
+#endif
+#ifdef BLACK_ENABLE_DXR
+    if (RayTracingRequested()) k.swmask |= kReflectionStencilBit | kMetalStencilBit;
+#endif
+    if (game::Opt().shader_preset) k.swmask |= kReflectionStencilBit | kMetalStencilBit | kFirstPersonStencilBit;
     k.sfail = kStencilKeep;
     k.szfail = kStencilKeep;
     k.spass = kStencilReplace;
@@ -2930,7 +3924,7 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
                                    GuestExtent size, DrawConstants& c) {
     Alloc vc = Upload(sizeof(s.vsc), 256);
     std::memcpy(vc.cpu, s.vsc.data(), sizeof(s.vsc));
-    Alloc dc = Upload(sizeof(DrawConstants), 256);
+    Alloc dc = Upload(sizeof(DrawConstants) + 192, 256);
     FillSurfaceConstants(s, size, c);
     FillFogConstants(s, c);
     FillCombinerConstants(s, c);
@@ -2941,6 +3935,37 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
         FillLightConstants(s, sh.fk, c);
     }
     std::memcpy(dc.cpu, &c, sizeof(c));
+    const float ray_capture[4] = {ray_material_, ray_lightmap_, ray_shading_, 0};
+    std::memcpy(static_cast<uint8_t*>(dc.cpu) + sizeof(c), ray_capture, sizeof(ray_capture));
+    const float particle_params[4] = {particle_projection_[0], particle_projection_[1],
+        sh.soft_particle ? std::min(game::Opt().particle_fade,500u)/100.f : 0.f,
+        std::min(game::Opt().particle_opacity,100u)/100.f};
+    std::memcpy(static_cast<uint8_t*>(dc.cpu)+sizeof(c)+16,particle_params,sizeof(particle_params));
+    if(sh.window_ssr || sh.water_surface) {
+        float reflection[40] = {};
+        std::copy_n(reflection_projection_,4,reflection);
+        reflection[4]=particle_projection_[0];reflection[5]=particle_projection_[1];
+        reflection[6]=float(bound_rt_->w);reflection[7]=float(bound_rt_->h);
+        reflection[8]=std::min(sh.water_surface ? game::Opt().water_reflections : game::Opt().shader_reflections,200u)/100.f;
+        reflection[9]=float(std::clamp(game::Opt().shader_reflection_steps,8u,96u));
+        reflection[10]=float(std::clamp(game::Opt().shader_reflection_distance,2u,40u));
+#ifdef BLACK_ENABLE_FSR
+        auto jitter=FsrSceneJitter(s,bound_rt_);reflection[12]=jitter[0];reflection[13]=jitter[1];
+#endif
+        for(int axis=0;axis<3;++axis) {
+            for(int j=0;j<3;++j) reflection[16+axis*4+j]=reflection_view_[axis*4+j];
+            reflection[19+axis*4]=-(reflection_view_[axis*4]*reflection_view_[12]+
+                reflection_view_[axis*4+1]*reflection_view_[13]+reflection_view_[axis*4+2]*reflection_view_[14]);
+        }
+        static const auto water_epoch=PerfClock::now();
+        reflection[28]=float(std::chrono::duration<double>(PerfClock::now()-water_epoch).count())*
+            std::min(game::Opt().water_speed,200u)/100.f;
+        reflection[29]=std::min(game::Opt().water_waves,200u)/100.f;
+        reflection[30]=std::clamp(game::Opt().water_scale,25u,400u)/100.f;
+        std::copy_n(water_light_,4,reflection+32);
+        std::copy_n(water_light_color_,4,reflection+36);
+        std::memcpy(static_cast<uint8_t*>(dc.cpu)+sizeof(c)+32,reflection,sizeof(reflection));
+    }
     cl_->SetGraphicsRootConstantBufferView(0, vc.gpu);
     cl_->SetGraphicsRootConstantBufferView(1, dc.gpu);
 }
@@ -2953,6 +3978,27 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
         bool tg = targets_.count(TargetMapKey(d.data, Format(d.format).depth));
         fprintf(cap_, " | t%d %08X fmt %X %ux%u%s%s", i, d.data, d.format, d.width, d.height, tg ? " target" : "",
                 res ? "" : " unbound");
+        const auto& sampler = s.tss[size_t(i)];
+        fprintf(cap_, " mips=%u min=%u mag=%u mip=%u bias=%.4g maxmip=%u aniso=%u",
+                stages.sv[i].ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D ? stages.sv[i].Texture2D.MipLevels : d.levels,
+                sampler[kTssMinFilter], sampler[kTssMagFilter], sampler[kTssMipFilter],
+                double(Bits(sampler[kTssMipLodBias])), sampler[kTssMaxMipLevel], sampler[kTssMaxAnisotropy]);
+        auto effective=StageSampler(s,i,stages,false,app::Get().aniso);
+        fprintf(cap_, " host-filter=%u host-aniso=%u host-bias=%.4g hd=%u lod=%.4g..%.4g", unsigned(effective.Filter),
+                effective.MaxAnisotropy,double(effective.MipLODBias),unsigned(stages.hd_replacement[i]),
+                double(effective.MinLOD),double(effective.MaxLOD));
+        if (res) {
+            auto actual=res->GetDesc();
+            fprintf(cap_, " uploaded=%llux%u", (unsigned long long)actual.Width, actual.Height);
+        }
+
+#ifdef BLACK_ENABLE_DXR
+        if (!tg && !d.cube && !d.linear) {
+            uint64_t hash = HdTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(d.data)), LevelSize(d, 0));
+            auto name = map_texture_names_.find(hash);
+            if (name != map_texture_names_.end()) fprintf(cap_, " name=%s", name->second.c_str());
+        }
+#endif
         if (res && !tg && stages.info[i].kind == kTex2D && cap_seen_.insert(d.data).second) {
             cap_tex_.push_back({res, stages.sv[i].Format, d.data, d.width, d.height});
         }
@@ -2999,6 +4045,20 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
 void D3D12Backend::EndDrawCapture(const State& s, const Assembled& a, uint32_t count, const DrawConstants& c) {
     if (count <= kQuadVertices) CaptureInputs(s, a, c);
     fputc('\n', cap_);
+    // Native light selection changes per object. A checkpoint alone only sees
+    // the final selection, so retain each distinct submitted local light.
+    for (unsigned slot = 0; slot < s.lights.size(); ++slot) {
+        if (!(s.light_enable & (1u << slot))) continue;
+        const auto& light = s.lights[slot];
+        if (light[0] != 1 && light[0] != 2) continue;
+        if (std::find(cap_lights_.begin(), cap_lights_.end(), light) != cap_lights_.end()) continue;
+        cap_lights_.push_back(light);
+        float values[26];
+        std::memcpy(values, light.data(), sizeof(values));
+        fprintf(cap_, "Local light %zu slot=%u draw=%u type=%u data", cap_lights_.size()-1, slot, cap_i_-1, light[0]);
+        for (unsigned j = 1; j < 26; ++j) fprintf(cap_, " %.9g", values[j]);
+        fputc('\n', cap_);
+    }
 }
 
 // each shader once, as translated
@@ -3025,6 +4085,96 @@ D3D12_SRV_DIMENSION NullViewDimension(uint8_t kind) {
 }
 
 // a stage without a texture gets a null view of its kind; the samplers read the views after
+bool D3D12Backend::PrepareWindowReflection(const State& s, DrawTextures& stages, bool water) {
+    if(!water) {
+    if(!OcclusionFits(bound_rt_,bound_ds_) || !s.textures[0]) return false;
+    TextureDesc texture;
+    if(!Describe(s.textures[0],texture) || texture.linear || texture.cube) return false;
+    uint64_t hash=HdTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(texture.data)),LevelSize(texture,0));
+    auto material=map_texture_names_.find(hash);
+    if(material==map_texture_names_.end() ||
+       (material->second!="Wilderness_Env_Map" && material->second!="NC_winReflection")) return false;
+    }
+    if(reflection_source_water_!=water) particle_depth_frame_=UINT64_MAX;
+    if(!OcclusionFits(bound_rt_,bound_ds_) || !PrepareParticleDepth(s,stages)) return false;
+    Target* rt=bound_rt_;
+    D3D12_RESOURCE_STATES* state=nullptr;
+    ID3D12Resource* source=Flat(*rt,state);
+    if(!source) return false;
+    auto desc=source->GetDesc();desc.Flags=D3D12_RESOURCE_FLAG_NONE;
+    if(!reflection_source_ || reflection_source_->GetDesc().Width!=desc.Width ||
+       reflection_source_->GetDesc().Height!=desc.Height || reflection_source_->GetDesc().Format!=desc.Format) {
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+        ComPtr<ID3D12Resource> replacement;
+        if(FAILED(dev_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,
+           D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&replacement)))) return false;
+        if(reflection_source_) CurrentFrame().garbage.push_back(reflection_source_);
+        reflection_source_=std::move(replacement);
+        reflection_source_state_=D3D12_RESOURCE_STATE_COPY_DEST;
+        reflection_source_frame_=UINT64_MAX;
+    }
+    if(reflection_source_frame_!=presents_ || reflection_source_target_!=source || reflection_source_water_!=water) {
+        cl_->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
+        auto previous=*state;
+        Transition(source,*state,D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(reflection_source_.Get(),reflection_source_state_,D3D12_RESOURCE_STATE_COPY_DEST);
+        cl_->CopyResource(reflection_source_.Get(),source);
+        Transition(source,*state,previous);
+        Transition(reflection_source_.Get(),reflection_source_state_,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        reflection_source_frame_=presents_;reflection_source_target_=source;reflection_source_water_=water;
+        bound_rt_=bound_ds_=nullptr;
+    }
+    if(!BindTargets(s)) return false;
+    stages.res[2]=reflection_source_.Get();stages.sv[2]={};
+    stages.sv[2].Format=rt->fmt;stages.sv[2].ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+    stages.sv[2].Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    stages.sv[2].Texture2D.MipLevels=1;
+    return true;
+}
+
+// Read a separate depth snapshot: the native particle pass keeps its DSV bound.
+bool D3D12Backend::PrepareParticleDepth(const State& s, DrawTextures& stages) {
+    if(!bound_ds_ || !bound_rt_ || particle_projection_frame_!=presents_) return false;
+    Target* ds=bound_ds_;
+    if(ds->w!=bound_rt_->w || ds->h!=bound_rt_->h) return false;
+    D3D12_RESOURCE_STATES* source_state=nullptr;
+    ID3D12Resource* source=Flat(*ds,source_state);
+    if(!source) return false;
+    auto desc=source->GetDesc();
+    if(desc.SampleDesc.Count!=1) return false;
+    if(!particle_depth_ || particle_depth_->GetDesc().Width!=desc.Width ||
+        particle_depth_->GetDesc().Height!=desc.Height || particle_depth_->GetDesc().Format!=desc.Format) {
+        desc.Flags=D3D12_RESOURCE_FLAG_NONE;
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+        ComPtr<ID3D12Resource> replacement;
+        if(FAILED(dev_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,
+            D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&replacement)))) return false;
+        if(particle_depth_) CurrentFrame().garbage.push_back(particle_depth_);
+        particle_depth_=std::move(replacement);
+        particle_depth_state_=D3D12_RESOURCE_STATE_COPY_DEST;
+        particle_depth_frame_=UINT64_MAX;
+    }
+    if(particle_depth_frame_!=presents_ || particle_depth_source_!=source) {
+        cl_->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
+        auto previous=*source_state;
+        Transition(source,*source_state,D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(particle_depth_.Get(),particle_depth_state_,D3D12_RESOURCE_STATE_COPY_DEST);
+        cl_->CopyResource(particle_depth_.Get(),source);
+        Transition(source,*source_state,previous);
+        Transition(particle_depth_.Get(),particle_depth_state_,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        particle_depth_source_=source;particle_depth_frame_=presents_;
+        bound_rt_=bound_ds_=nullptr;
+    }
+    if(!BindTargets(s)) return false;
+    stages.res[3]=particle_depth_.Get();
+    stages.sv[3]={};
+    stages.sv[3].Format=SceneDepthSrvFormat();
+    stages.sv[3].ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+    stages.sv[3].Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    stages.sv[3].Texture2D.MipLevels=1;
+    return true;
+}
+
 void D3D12Backend::SetTextureViewsAndSamplers(const State& s, const Assembled& a, DrawTextures& stages) {
     uint32_t slot = AllocSrvSlots(4);
     for (int i = 0; i < 4; i++) {
@@ -3045,6 +4195,14 @@ void D3D12Backend::SetViewportScissor(const State& s, uint32_t gw) {
     float W = float(bound_rt_ ? bound_rt_->w : bound_ds_->w);
     float H = float(bound_rt_ ? bound_rt_->h : bound_ds_->h);
     D3D12_VIEWPORT vp{0, 0, W, H, 0, 1};
+#ifdef BLACK_ENABLE_FSR
+    if (bound_ds_) {
+        auto jitter = FsrSceneJitter(s, bound_rt_);
+        vp.TopLeftX = jitter[0]; vp.TopLeftY = jitter[1];
+        if (cap_ && s.rs[kRsZEnable]) fprintf(cap_, "FSR raster rt=%08X ds=%08X jitter=%.9g/%.9g\n",
+            s.rt.data, s.zs.data, jitter[0], jitter[1]);
+    }
+#endif
     cl_->RSSetViewports(1, &vp);
     float sc = W / gw;
     LONG x0 = LONG(s.viewport.x * sc);
@@ -3067,7 +4225,29 @@ void D3D12Backend::SetBlendFactorStencilRef(const State& s, const PsoKey& k) {
     Color(SimpleState(s, kMBlendColor), bf);
     cl_->OMSetBlendFactor(bf);
     uint32_t ref = SimpleState(s, kMStencilRef) & 0xFF;
-    if (k.ao_mark) ref = Translucent(s, k) ? kAoStencilBit : 0;
+    if (k.ao_mark) {
+        ref = (first_person_ || k.unclipped || (Translucent(s, k) && !reflective_metal_)) ? kAoStencilBit : 0;
+#ifdef BLACK_ENABLE_FSR
+        if (first_person_) ref |= kFirstPersonStencilBit;
+#endif
+        bool reflections = game::Opt().shader_preset != 0;
+        if (game::Opt().shader_preset && first_person_) ref |= kFirstPersonStencilBit;
+#ifdef BLACK_ENABLE_DXR
+        reflections |= RayTracingRequested();
+#endif
+        // Until original roughness is recovered, only environment-mapped draws
+        // opt into reflections. Ordinary diffuse floors must stay matte.
+        if (!ref && reflections) {
+            if (reflective_metal_) ref |= kReflectionStencilBit | kMetalStencilBit;
+            for (uint32_t texture : s.textures) {
+                TextureDesc desc;
+                if (texture && Describe(texture, desc) && desc.cube) {
+                    ref |= kReflectionStencilBit;
+                    break;
+                }
+            }
+        }
+    }
     cl_->OMSetStencilRef(ref);
 }
 
@@ -3124,10 +4304,634 @@ bool D3D12Backend::AssembleDraw(const State& s, uint32_t prim, uint32_t start, u
     return assembled;
 }
 
+bool RayTracingRequested() {
+#ifndef BLACK_ENABLE_DXR
+    return false;
+#else
+    const auto& o = game::Opt();
+    if (o.shader_preset == 1) return false;
+    return o.raytraced_ao || o.raytraced_shadows || o.raytraced_reflections || o.raytraced_volumetrics || o.raytraced_gi || o.raytracing_debug != 0;
+#endif
+}
+
+bool RayMaterialCapture() {
+#ifndef BLACK_ENABLE_DXR
+    return false;
+#else
+    const auto& o = game::Opt();
+    if (o.shader_preset == 1) return false;
+    return o.raytraced_reflections || o.raytracing_debug == 3 ||
+        (o.raytracing_debug >= 7 && o.raytracing_debug <= 9) || o.raytracing_debug == 11;
+#endif
+}
+
+bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const PsoKey& k, const DrawTextures& stages, uint64_t pixel_key) {
+    ray_material_ = -1;
+    ray_lightmap_ = -1;
+    ray_shading_ = game::Opt().shader_preset && pixel_key == 0xBC3D1429AB63D226ull ? 2.f : 0.f;
+    ray_glass_ = false;
+    bool capture = game::Opt().shader_preset && (game::Opt().shader_shadows || game::Opt().shader_shafts);
+#ifdef BLACK_ENABLE_DXR
+    capture |= game::g_raytracing_available.load() && ray_effects_.Available() && RayTracingRequested();
+#endif
+    // Reject non-world draws before hashing a texture or looking up materials.
+    if (!capture ||
+        !OcclusionFits(bound_rt_, bound_ds_) || a.pretransformed || a.topology != Topology::Triangles ||
+        !k.zen || first_person_ || k.unclipped) return false;
+#ifdef BLACK_ENABLE_DXR
+    if (RayMaterialCapture() && !k.zwrite && k.blend && k.src == 0x302 && k.dst == 0x303 &&
+        s.textures[0] && stages.res[0] && stages.sv[0].ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D) {
+        TextureDesc desc;
+        if (Describe(s.textures[0], desc) && !desc.cube && !desc.linear) {
+            uint64_t hash = HdTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(desc.data)), LevelSize(desc, 0));
+            auto name = map_texture_names_.find(hash);
+            // Captured Treneska and Dockyard panes share the same sphere-map
+            // vertex shader and combiner: env + specular * (1-env), vertex alpha.
+            ray_glass_ = name != map_texture_names_.end() &&
+                (name->second == "Wilderness_Env_Map" || name->second == "NC_winReflection");
+        }
+    }
+#endif
+    static unsigned glass_reports = 0;
+    if (ray_glass_ && glass_reports++ < 3) LOGR("RT glass eligibility: pre=%u topology=%u fits=%u first=%u unclipped=%u consumed=%u",
+        unsigned(a.pretransformed), unsigned(a.topology), unsigned(OcclusionFits(bound_rt_, bound_ds_)),
+        unsigned(first_person_), unsigned(k.unclipped), unsigned(CurrentFrame().ray_generation == presents_ && CurrentFrame().ray_consumed));
+    // This shader always outputs alpha 1; base alpha controls reflection strength,
+    // not coverage, even when the guest leaves alpha blending enabled.
+    const bool opaque_metal = pixel_key == 0xBC3D1429AB63D226ull && k.zen && k.zwrite &&
+        (!k.blend || (k.src == 1 && k.dst == 0) || (k.src == 0x302 && k.dst == 0x303));
+    bool cutout = !ray_glass_ && !opaque_metal && Translucent(s, k);
+    TextureDesc alpha_desc;
+    if (cutout && (!s.textures[0] || !Describe(s.textures[0], alpha_desc) || alpha_desc.cube || alpha_desc.linear ||
+        !stages.res[0] || stages.sv[0].ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2D ||
+        (k.blend && (k.src != 0x302 || k.dst != 0x303)))) return false;
+    if (!k.zwrite && !ray_glass_) return false;
+    Frame& f = CurrentFrame();
+    if (f.ray_generation == presents_ && f.ray_consumed) return false;
+    // Freeze the layout for the whole capture, even if options change mid-frame.
+    const uint32_t capture_stride = f.ray_generation == presents_ ? f.ray_capture_stride :
+                                   RayMaterialCapture() ? 64 : 32;
+    const uint64_t capture_bytes = uint64_t(kRayVertexLimit) * capture_stride;
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    if (!f.ray_vertices || f.ray_buffer_bytes != capture_bytes) {
+        auto vb = BufferDesc(capture_bytes);
+        ComPtr<ID3D12Resource> vertices;
+        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vb,
+                D3D12_RESOURCE_STATE_STREAM_OUT, nullptr, IID_PPV_ARGS(&vertices)))) {
+            LOGE("DXR: stream-output allocation failed; effects disabled");
+            game::g_raytracing_available.store(false);
+            return false;
+        }
+        if (f.ray_vertices) f.garbage.push_back(f.ray_vertices);
+        f.ray_vertices = std::move(vertices);
+        f.ray_buffer_bytes = capture_bytes;
+        f.ray_vertices_state = D3D12_RESOURCE_STATE_STREAM_OUT;
+        LOGR("DXR capture buffer: %llu MiB, %u bytes per vertex", capture_bytes / (1024 * 1024), capture_stride);
+    }
+    if (!f.ray_count || !f.ray_readback) {
+        D3D12_HEAP_PROPERTIES readback{D3D12_HEAP_TYPE_READBACK};
+        auto cb = BufferDesc(8);
+        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &cb,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&f.ray_count))) ||
+            FAILED(dev_->CreateCommittedResource(&readback, D3D12_HEAP_FLAG_NONE, &cb,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&f.ray_readback)))) {
+            LOGE("DXR: stream-output counter allocation failed; effects disabled");
+            game::g_raytracing_available.store(false);
+            return false;
+        }
+        f.ray_count_state = D3D12_RESOURCE_STATE_COPY_DEST;
+    }
+    if (f.ray_generation != presents_) {
+        Transition(f.ray_count.Get(), f.ray_count_state, D3D12_RESOURCE_STATE_COPY_DEST);
+        Alloc zero = Upload(8, 8);
+        std::memset(zero.cpu, 0, 8);
+        cl_->CopyBufferRegion(f.ray_count.Get(), 0, zero.res, zero.off, 8);
+        Transition(f.ray_count.Get(), f.ray_count_state, D3D12_RESOURCE_STATE_STREAM_OUT);
+        Transition(f.ray_vertices.Get(), f.ray_vertices_state, D3D12_RESOURCE_STATE_STREAM_OUT);
+        f.ray_generation = presents_;
+        f.ray_capture_stride = capture_stride;
+        f.ray_vertex_count = 0;
+        f.ray_consumed = false;
+        f.ray_alpha_resources.clear();
+        f.ray_alpha_views.clear();
+        f.ray_ranges.clear();
+        f.ray_lights.clear();
+    }
+    // Keep distinct native local lights seen on world geometry. Slots are reused
+    // per object; keeping only the final eight loses earlier emitters.
+    for (unsigned slot = 0; slot < s.lights.size(); ++slot) {
+        if (!(s.light_enable & (1u << slot))) continue;
+        const auto& light = s.lights[slot];
+        if (light[0] != 1 && light[0] != 2) continue;
+        if (f.ray_lights.size() >= 128) break;
+        if (std::find(f.ray_lights.begin(), f.ray_lights.end(), light) == f.ray_lights.end())
+            f.ray_lights.push_back(light);
+    }
+    uint64_t n = a.index_count ? a.index_count : a.draw_count;
+    n = a.strip ? (n > 2 ? (n - 2) * 3 : 0) : (n / 3) * 3;
+    if (!n || n > kRayVertexLimit - f.ray_vertex_count) {
+        LOG_FIRST(1, "DXR: frame geometry cap reached; remaining draws are raster-only");
+        return false;
+    }
+    // RT uses a fixed geometry-offset table. Raster shadows bind a texture per
+    // range and do not share that limit. Texture changes can create many ranges
+    // in foliage-heavy scenes even while the captured vertex count is small.
+    const bool raster_capture = game::Opt().shader_preset != 0 && !RayTracingRequested();
+    if (!raster_capture && (f.ray_ranges.empty() ||
+        f.ray_ranges.back().alpha != cutout || f.ray_ranges.back().glass != ray_glass_) &&
+        f.ray_ranges.size() >= 256) return false;
+    auto capture_texture = [&](unsigned stage, size_t first, size_t limit) -> float {
+        if (!s.textures[stage]) return -1;
+        if (!stages.res[stage] || stages.sv[stage].ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2D) return -2;
+        size_t id = first, empty = limit;
+        for (; id < limit; ++id) {
+            if (id >= f.ray_alpha_resources.size() || !f.ray_alpha_resources[id]) {
+                if (empty == limit) empty = id;
+                continue;
+            }
+            if (f.ray_alpha_resources[id].Get() == stages.res[stage] &&
+                std::memcmp(&f.ray_alpha_views[id], &stages.sv[stage], sizeof(stages.sv[stage])) == 0) break;
+        }
+        if (id == limit) {
+            id = empty;
+            if (id < limit) {
+                if (f.ray_alpha_resources.size() <= id) {
+                    f.ray_alpha_resources.resize(id + 1);
+                    f.ray_alpha_views.resize(id + 1);
+                }
+                f.ray_alpha_resources[id] = stages.res[stage];
+                f.ray_alpha_views[id] = stages.sv[stage];
+            }
+        }
+        return id < limit ? float(id) : -2.f;
+    };
+    if (cutout || f.ray_capture_stride == 64) {
+        // Reserve half the table for alpha coverage so opaque materials cannot
+        // evict foliage. Missing opaque materials never fall back to screen color.
+        ray_material_ = capture_texture(0, cutout ? 0 : 128, cutout ? 128 : 256);
+        if (cutout && ray_material_ < 0) return false;
+    }
+    // Verified diffuse combiner in Treneska and Dockyard: (base - lightmap.rgb)
+    // * lightmap.a. The latter shader adds a separate environment lobe afterward.
+    if (f.ray_capture_stride == 64 && !ray_glass_ &&
+        (pixel_key == 0xC50BE160550C438Eull || pixel_key == 0xBC3D1429AB63D226ull)) {
+        ray_shading_ = opaque_metal ? 2.f : 1.f;
+        ray_lightmap_ = capture_texture(1, 128, 256);
+        static unsigned metal_reports = 0;
+        if (ray_shading_ == 2 && metal_reports++ < 3)
+            LOGR("RT metal receiver: %llu vertices, base %.0f lightmap %.0f", (unsigned long long)n, ray_material_, ray_lightmap_);
+        LOG_FIRST(2, "DXR: captured subtractive lightmap material");
+    }
+    const int material = cutout && game::Opt().shader_preset ? int(ray_material_) : -1;
+    if (!f.ray_ranges.empty() && f.ray_ranges.back().alpha == cutout &&
+        f.ray_ranges.back().glass == ray_glass_ && f.ray_ranges.back().material == material)
+        f.ray_ranges.back().count += uint32_t(n);
+    else {
+        if (!raster_capture && f.ray_ranges.size() >= 256) return false;
+        f.ray_ranges.push_back({f.ray_vertex_count, uint32_t(n), cutout, ray_glass_, material});
+    }
+    f.ray_vertex_count += uint32_t(n);
+    return true;
+}
+
+#ifdef BLACK_ENABLE_DXR
+bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const float* projection) {
+    Frame& f = CurrentFrame();
+    if (!ray_effects_.Available() || !RayTracingRequested() || f.ray_generation != presents_ ||
+        !f.ray_vertex_count || f.ray_consumed) return false;
+    f.ray_consumed = true;
+    cl_->SOSetTargets(0, 0, nullptr);
+    cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    Transition(f.ray_vertices.Get(), f.ray_vertices_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(f.ray_count.Get(), f.ray_count_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    DxrFrame input;
+    input.slot = uint32_t(frame_ % kFrames);
+    input.frame_number = presents_;
+    input.clip_vertices = f.ray_vertices.Get();
+    input.capture_count = f.ray_count.Get();
+    input.vertex_count = f.ray_vertex_count;
+    input.capture_stride = f.ray_capture_stride;
+    std::copy_n(projection + 12, 3, input.fog_color);
+    input.geometry_ranges = f.ray_ranges;
+    for (const auto& raw : f.ray_lights) {
+        float v[7][4] = {};
+        LightToView(raw, projection + 20, v);
+        DxrLocalLight light;
+        light.type = raw[0];
+        std::copy_n(v[0], 3, light.color);
+        std::copy_n(v[3], 3, light.position);
+        std::copy_n(v[4], 3, light.direction);
+        std::copy_n(v[5], 3, light.attenuation);
+        light.range = v[3][3];
+        light.falloff = v[4][3];
+        light.cos_inner = v[6][0]; light.cos_outer = v[6][1];
+        bool finite = true;
+        for (const auto& row : v) for (float value : row) finite &= std::isfinite(value);
+        if (!finite || light.range <= 0 || light.falloff < 0 ||
+            light.attenuation[0] < 0 || light.attenuation[1] < 0 || light.attenuation[2] < 0 ||
+            light.attenuation[0] + light.attenuation[1] + light.attenuation[2] <= 0) continue;
+        float length = std::sqrt(light.direction[0]*light.direction[0] +
+            light.direction[1]*light.direction[1] + light.direction[2]*light.direction[2]);
+        if (light.type == 2) {
+            if (!std::isfinite(length) || length < 1e-6f || light.cos_inner < light.cos_outer) continue;
+            for (float& value : light.direction) value /= length;
+        }
+        for (float& value : light.color) value = std::max(0.f, value);
+        if (light.color[0] + light.color[1] + light.color[2] <= 0) continue;
+        input.local_lights.push_back(light);
+    }
+    if (cap_) fprintf(cap_, "RT native local lights: %zu collected, %zu valid\n",
+        f.ray_lights.size(), input.local_lights.size());
+    input.alpha_count = uint32_t(f.ray_alpha_resources.size());
+    for (uint32_t i = 0; i < input.alpha_count; ++i) {
+        input.alpha_textures[i] = {f.ray_alpha_resources[i].Get(), f.ray_alpha_views[i]};
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        bool first = input.alpha_textures[i].resource != nullptr;
+        for (uint32_t j = 0; j < i; ++j) first &= input.alpha_textures[j].resource != input.alpha_textures[i].resource;
+        if (first) Transition(input.alpha_textures[i].resource, state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    }
+    input.depth = ds.res.Get();
+    input.depth_format = SceneDepthSrvFormat();
+    input.color = rt.res.Get();
+    input.color_format = rt.fmt;
+    input.width = rt.w;
+    input.height = rt.h;
+    input.samples = Ms(rt);
+    std::copy_n(projection, 6, input.projection);
+    D3D12_RECT rect = ViewRect(s.viewport, rt);
+    input.viewport[0] = float(rect.left);
+    input.viewport[1] = float(rect.top);
+    input.viewport[2] = float(rect.right - rect.left);
+    input.viewport[3] = float(rect.bottom - rect.top);
+#ifdef BLACK_ENABLE_FSR
+    auto jitter = FsrSceneJitter(s, &rt);
+    input.jitter[0] = jitter[0]; input.jitter[1] = jitter[1];
+#endif
+    input.min_depth = s.viewport.min_z;
+    input.max_depth = s.viewport.max_z;
+    const auto& o = game::Opt();
+    static const bool profile_rays = std::getenv("BLACK_DXR_PROFILE") != nullptr;
+    input.capture_timing = cap_ != nullptr;
+    if (profile_rays || input.capture_timing) queue_->GetTimestampFrequency(&input.timestamp_frequency);
+    if (cap_) fprintf(cap_, "RT timing frame=%llu (GPU results follow in logs/black.log)\n",
+        (unsigned long long)input.frame_number);
+    if (presents_ % 120 == 0) {
+        size_t materials = std::count_if(f.ray_alpha_resources.begin(), f.ray_alpha_resources.end(),
+            [](const auto& resource) { return resource.Get() != nullptr; });
+        LOGR("DXR materials: %zu textures, capture stride %u", materials, input.capture_stride);
+    }
+    input.settings.ambient_occlusion = o.raytraced_ao;
+    input.settings.reflections = o.raytraced_reflections;
+    input.settings.shadows = o.raytraced_shadows;
+    input.settings.volumetrics = o.raytraced_volumetrics;
+    input.settings.volume_intensity = o.raytracing_volume_intensity;
+    input.settings.volume_density = o.raytracing_volume_density;
+    input.settings.volume_distance = o.raytracing_volume_distance;
+    input.settings.global_illumination = o.raytraced_gi;
+    input.settings.gi_samples = o.raytracing_quality == 0 ? 1 : (o.raytracing_quality == 1 ? 2 : 4);
+    input.settings.debug_view = o.raytracing_debug;
+    input.settings.shadow_samples = o.raytracing_quality == 0 ? 4 : (o.raytracing_quality == 1 ? 8 : 16);
+    input.settings.volume_steps = o.raytracing_quality == 0 ? 12 : (o.raytracing_quality == 1 ? 24 : 32);
+    input.settings.sun_angular_radius = o.raytracing_sun_angular_radius * 0.01745329252f;
+    const float warm[3] = {1.0f, 0.85f, 0.60f};
+    for (int i = 0; i < 3; ++i) input.settings.sun_color[i] = o.raytracing_sun_color ? warm[i] : 1.0f;
+    input.settings.downsample = o.raytracing_quality == 2 ? 1 : 2;
+    // Keep Quality surface detail while tracing smooth fog on a half-resolution grid.
+    input.settings.volume_downsample = o.raytracing_quality == 2 ? 2 : 0;
+    input.settings.samples = o.raytracing_quality == 0 ? 4 : (o.raytracing_quality == 1 ? 6 : 8);
+    // Only the camera-begin-update view is valid here: later draws can replace
+    // SetTransform(view) with weapon/HUD transforms. d3d8.cpp caches that camera.
+    if (projection[19] != 0) std::copy_n(projection + 16, 3, input.settings.light_direction);
+    else {
+        input.settings.shadows = false;
+        input.settings.volumetrics = false;
+    }
+    int mission = int(projection[36]);
+    ray_mission_ = mission;
+    auto [map, inserted] = map_lights_.try_emplace(mission);
+    if (inserted && mission >= 0 && mission <= 8 && mission != 2) {
+        for (int unit = 1; unit <= 99; ++unit) {
+            char name[80];
+            std::snprintf(name, sizeof(name), "D:\\levels\\level_%02d\\Unit_%02d.bin", mission, unit);
+            std::vector<uint8_t> bytes;
+            if (!kernel::ReadGameFile(name, bytes)) break;
+            for (auto& [hash, name] : d3d::ReadMapTextureNames(bytes)) {
+                auto [entry, added] = map_texture_names_.try_emplace(hash, name);
+                if (!added && entry->second != name) entry->second = "(multiple asset names)";
+            }
+            auto additives = d3d::ReadMapAdditives(bytes);
+            auto& records = map_additives_[mission];
+            records.insert(records.end(), additives.begin(), additives.end());
+            auto lights = d3d::ReadMapCelestials(bytes);
+            for (const auto& light : lights)
+                LOGR("RT map light: mission %d unit %d position %.3f %.3f %.3f", mission, unit,
+                    light.position[0], light.position[1], light.position[2]);
+            map->second.insert(map->second.end(), lights.begin(), lights.end());
+        }
+        LOGR("RT map lights: mission %d, %zu celestial placements%s", mission, map->second.size(),
+            map->second.empty() ? "; using manual light" : "");
+    }
+    bool moon = false;
+    if (projection[19] != 0)
+        d3d::MapLightDirection(map->second, projection + 20, input.settings.light_direction, &moon);
+    if (moon) {
+        // Artistic moonlight exposure, not radiance recovered from the map.
+        // Preserve the user's intensity control as a multiplier for night scenes.
+        input.settings.volume_intensity *= 0.3f;
+        const float cold[3] = {0.55f, 0.70f, 1.0f};
+        if (o.raytracing_sun_color)
+            std::copy_n(cold, 3, input.settings.sun_color);
+    }
+#ifdef BLACK_ENABLE_FSR
+    if(fsr_test_enabled_ && input.settings.reflections && input.settings.debug_view==0 &&
+       std::any_of(f.ray_ranges.begin(),f.ray_ranges.end(),[](const auto& range){return range.glass;}) &&
+       f.fsr_alpha_end==presents_ && f.fsr_alpha_rt==rt.data && f.fsr_reactive &&
+       f.fsr_reactive->GetDesc().Width==rt.w && f.fsr_reactive->GetDesc().Height==rt.h) {
+        if(!f.fsr_ray_reactive || f.fsr_ray_reactive->GetDesc().Width!=rt.w || f.fsr_ray_reactive->GetDesc().Height!=rt.h) {
+            ComPtr<ID3D12Resource> mask;
+            auto desc=Texture2DDesc(DXGI_FORMAT_R8_UNORM,rt.w,rt.h);
+            desc.Flags=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+            if(SUCCEEDED(dev_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                                       nullptr,IID_PPV_ARGS(&mask)))) {
+                if(f.fsr_ray_reactive) f.garbage.push_back(std::move(f.fsr_ray_reactive));
+                f.fsr_ray_reactive=std::move(mask);
+                f.fsr_ray_reactive_state=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            }
+        }
+        if(f.fsr_ray_reactive && f.fsr_ray_reactive->GetDesc().Width==rt.w && f.fsr_ray_reactive->GetDesc().Height==rt.h) {
+            Transition(f.fsr_reactive.Get(),f.fsr_reactive_state,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            Transition(f.fsr_ray_reactive.Get(),f.fsr_ray_reactive_state,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            input.reactive=f.fsr_reactive.Get();input.reactive_output=f.fsr_ray_reactive.Get();
+        }
+    }
+#endif
+    ID3D12Resource* result = ray_effects_.Render(cl_.Get(), input);
+#ifdef BLACK_ENABLE_FSR
+    if(result && input.reactive_output) {
+        Transition(f.fsr_ray_reactive.Get(),f.fsr_ray_reactive_state,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        f.fsr_ray_reactive_frame=presents_;
+    }
+#endif
+    for (uint32_t i = 0; i < input.alpha_count; ++i) {
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        bool first = input.alpha_textures[i].resource != nullptr;
+        for (uint32_t j = 0; j < i; ++j) first &= input.alpha_textures[j].resource != input.alpha_textures[i].resource;
+        if (first) Transition(input.alpha_textures[i].resource, state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    }
+    Transition(f.ray_count.Get(), f.ray_count_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    cl_->CopyBufferRegion(f.ray_readback.Get(), 0, f.ray_count.Get(), 0, 8);
+    f.ray_readback_pending = true;
+    game::g_raytracing_available.store(ray_effects_.Available());
+    // The compute pass uses its own descriptors. Restore graphics heaps/root state.
+    Begin();
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    if (!result) return false;
+    if (cap_ && (input.settings.debug_view == 4 || input.settings.debug_view == 5 ||
+                 (input.settings.debug_view >= 7 && input.settings.debug_view <= 11))) {
+        // Capture the isolated lighting before later guest effects/HUD can mix
+        // other scene color back in. Gain is diagnostic only, never displayed.
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        CapImage image{.res = result, .state = &state, .fmt = DXGI_FORMAT_R16G16B16A16_FLOAT,
+                       .w = rt.w, .h = rt.h};
+        CapSave(image, "rt_lighting");
+        image.mul = 8;
+        CapSave(image, "rt_lighting_gain8");
+    }
+    if ((input.settings.volumetrics && input.settings.debug_view == 0) || input.settings.debug_view == 4)
+        volumetric_frame_ = presents_;
+    auto view = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_);
+    cl_->OMSetRenderTargets(1, &view, FALSE, nullptr);
+    SetFullViewport(rt.w, rt.h);
+    const float uv[4] = {0, 0, 1, 1};
+    Blit(result, DXGI_FORMAT_R16G16B16A16_FLOAT, uv, {.rtv = rt.fmt, .samples = Ms(rt)});
+    rt.drawn = true;
+    if (presents_ % 120 == 0)
+        LOGR("DXR: frame %llu, up to %u triangles, AO=%u reflections=%u shadows=%u GI=%u shafts=%u debug=%u, scale=1/%u rays=%u light=%.3f,%.3f,%.3f",
+             (unsigned long long)presents_, f.ray_vertex_count / 3,
+             unsigned(input.settings.ambient_occlusion), unsigned(input.settings.reflections), unsigned(input.settings.shadows),
+             unsigned(input.settings.global_illumination), unsigned(input.settings.volumetrics), input.settings.debug_view,
+             input.settings.downsample, input.settings.samples, input.settings.light_direction[0],
+             input.settings.light_direction[1], input.settings.light_direction[2]);
+    return true;
+}
+#endif
+
+#ifdef BLACK_ENABLE_DXR
+void D3D12Backend::FinishRayScene(const State& next) {
+    if (!ray_pending_ || !ray_late_ready_ || next.rt.data == ray_scene_state_.rt.data) return;
+    ray_pending_ = false;
+    if (cap_) fprintf(cap_, "%04u RT main scene before target transition\n", cap_i_++);
+    Occlusion(ray_scene_state_, ray_scene_projection_.data());
+}
+#endif
+
 void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
+    if (pause_active_) {
+        if (pause_flash_) DrawInternal(s, prim, start, count, indices);
+        return;
+    }
+#ifdef BLACK_ENABLE_FSR
+    if (!fsr_hud_open_ && fsr_present_frame_ == presents_) fsr_present_frame_ = UINT64_MAX;
+#endif
+    DrawInternal(s, prim, start, count, indices);
+#ifdef BLACK_ENABLE_FSR
+    if (fsr_hud_open_ && fsr_present_frame_ == presents_ && s.rt.data == fsr_present_rt_) {
+        fsr_drawing_hud_ = true;
+        DrawInternal(s, prim, start, count, indices);
+        fsr_drawing_hud_ = false;
+        bound_rt_ = bound_ds_ = nullptr;
+    }
+#endif
+}
+
+// Native grass follows the alpha-list checkpoint. Collect it until list 6 or
+// a render-target transition, then shade before the reduced-resolution effects.
+void D3D12Backend::FinishShaderScene(const State& next, bool force) {
+    if(!shader_scene_pending_) return;
+    if(!force && next.rt.data==shader_scene_state_.rt.data && next.zs.data==shader_scene_state_.zs.data) return;
+    shader_scene_pending_=false;
+    Occlusion(shader_scene_state_,shader_scene_projection_.data());
+}
+
+// Track the grouped source, not whichever flame sprite is brightest this frame.
+void D3D12Backend::FilterParticleLights() {
+    if(particle_filter_frame_==presents_)return;
+    particle_filter_frame_=presents_;
+    auto now=std::chrono::steady_clock::now();
+    float dt=particle_filter_time_.time_since_epoch().count() ?
+        std::chrono::duration<float>(now-particle_filter_time_).count() : 1.f/60;
+    particle_filter_time_=now;
+    dt=std::clamp(dt,.001f,.1f);
+    for(auto& track:stable_particle_lights_)track.matched=false;
+    if(particle_lights_frame_!=UINT64_MAX && presents_<=particle_lights_frame_+1) {
+        for(const auto& source:particle_lights_) {
+            StableParticleLight* nearest=nullptr;float best=6.25f;
+            for(auto& track:stable_particle_lights_) {
+                if(track.matched)continue;
+                float distance=0;
+                for(unsigned axis=0;axis<3;++axis) {
+                    float delta=track.light.position[axis]-source.position[axis];distance+=delta*delta;
+                }
+                float radius=std::clamp(std::min(track.light.radius,source.radius)*.3f,.35f,2.5f);
+                if(distance<best && distance<radius*radius){best=distance;nearest=&track;}
+            }
+            if(!nearest) {
+                if(stable_particle_lights_.size()<128)stable_particle_lights_.push_back({source,1,0,true});
+                continue;
+            }
+            nearest->matched=true;nearest->missing=0;++nearest->observations;
+            // A single-frame muzzle flash is immediate. Repeated sources settle
+            // over roughly 120 ms, retaining broad flame flicker without strobing.
+            float blend=nearest->observations<3 ? 1.f : 1-std::exp(-dt/.12f);
+            auto& light=nearest->light;
+            for(unsigned axis=0;axis<3;++axis) {
+                light.position[axis]+=blend*(source.position[axis]-light.position[axis]);
+                light.color[axis]+=blend*(source.color[axis]-light.color[axis]);
+            }
+            light.radius+=blend*(source.radius-light.radius);
+            light.strength+=blend*(source.strength-light.strength);
+        }
+    }
+    for(auto& track:stable_particle_lights_)if(!track.matched) {
+        track.missing+=dt;
+        track.light.strength*=std::exp(-dt/.06f);
+    }
+    std::erase_if(stable_particle_lights_,[](const auto& track) {
+        return (!track.matched && track.observations<3) || track.missing>.15f || track.light.strength<.015f;
+    });
+}
+
+void D3D12Backend::CollectParticleLights(const State& s,const Assembled& a,uint32_t primitive,uint64_t key) {
+    if(!game::Opt().shader_preset||!game::Opt().shader_local_lights||primitive!=8||key!=0xB04C6549626342C1ull||
+       !s.rs[kRsZEnable]||SimpleState(s,kMZWriteEnable)||!SimpleState(s,kMBlendEnable)||
+       SimpleState(s,kMSrcBlend)!=0x302||SimpleState(s,kMDestBlend)!=1||
+       !OcclusionFits(bound_rt_,bound_ds_)||particle_projection_frame_!=presents_)return;
+    TextureDesc texture;
+    if(!s.textures[0]||!Describe(s.textures[0],texture)||texture.linear||texture.cube||texture.width>256||texture.height>256||
+       (texture.format!=0x0c&&texture.format!=0x0e&&texture.format!=0x0f))return;
+    auto it=textures_.find(texture.data);if(it==textures_.end())return;
+    uint64_t signature=it->second.sig^(uint64_t(texture.format)<<48)^(uint64_t(texture.width)<<32)^texture.height;
+    auto radiance=particle_radiance_.find(signature);
+    if(radiance==particle_radiance_.end()) {
+        std::vector<uint8_t> blocks;uint32_t pitch;
+        DecodeLevel(texture,0,0,static_cast<const uint8_t*>(kernel::HostPtr(texture.data)),nullptr,blocks,pitch);
+        if(particle_radiance_.size()>256)particle_radiance_.clear();
+        radiance=particle_radiance_.emplace(signature,d3d::ParticleRadiance(blocks,texture.width,texture.height,texture.format)).first;
+    }
+    if(radiance->second[3]<=0)return;
+    if(particle_lights_frame_!=presents_){particle_lights_.clear();particle_lights_frame_=presents_;}
+    const uint32_t count=a.index_count?a.index_count:a.draw_count;
+    // Assembler turns Xbox quads into two indexed triangles (six indices).
+    const uint32_t step=a.index_count?6:4;
+    for(uint32_t quad=0;quad+step<=count;quad+=step) {
+        float center[3]={},color[4]={};float lo[3]={INFINITY,INFINITY,INFINITY},hi[3]={-INFINITY,-INFINITY,-INFINITY};bool valid=true;
+        for(uint32_t corner=0;corner<step;++corner) {
+            float vertex[4],tint[4];
+            if(!d3d::LightVertex(a,quad+corner,0,vertex)||!d3d::LightVertex(a,quad+corner,3,tint)){valid=false;break;}
+            float projected[3];for(int axis=0;axis<3;++axis)projected[axis]=vertex[axis]*s.vsc[98][axis]+s.vsc[97][axis];
+            float raw=projected[2]/16777215.f;
+            float z=particle_projection_[0]/(raw-particle_projection_[1]);
+            if(!std::isfinite(z)||z<=.02f||z>150){valid=false;break;}
+            float view[3]={((projected[0]-s.viewport.x)/s.viewport.w*2-1-reflection_projection_[2])*reflection_projection_[0]*z,
+                (1-(projected[1]-s.viewport.y)/s.viewport.h*2-reflection_projection_[3])*reflection_projection_[1]*z,z};
+            for(int axis=0;axis<3;++axis) {
+                float world=0;for(int j=0;j<3;++j)world+=reflection_view_[axis*4+j]*(view[j]-reflection_view_[12+j]);
+                center[axis]+=world/step;lo[axis]=std::min(lo[axis],world);hi[axis]=std::max(hi[axis],world);
+            }
+            for(int channel=0;channel<4;++channel)color[channel]+=std::clamp(tint[channel],0.f,1.f)/step;
+        }
+        if(!valid)continue;
+        float size2=0;for(int axis=0;axis<3;++axis)size2+=(hi[axis]-lo[axis])*(hi[axis]-lo[axis]);
+        float size=std::sqrt(size2);if(size<.015f||size>20)continue;
+        ParticleLight emitter;
+        std::copy_n(center,3,emitter.position.data());
+        for(int channel=0;channel<3;++channel)emitter.color[channel]=color[channel]*radiance->second[channel];
+        emitter.radius=std::clamp(std::sqrt(size)*5.f,1.f,18.f);
+        emitter.strength=std::clamp(radiance->second[3]*color[3]*std::sqrt(size)*12.f,0.f,4.f);
+        if(emitter.strength<.015f)continue;
+        emitter.weight=emitter.strength;
+        bool merged=false;
+        for(auto& previous:particle_lights_) {
+            float distance=0;for(int axis=0;axis<3;++axis)distance+=(previous.position[axis]-center[axis])*(previous.position[axis]-center[axis]);
+            float merge_radius=std::clamp(std::min(previous.radius,emitter.radius)*.3f,.35f,2.5f);
+            if(distance>merge_radius*merge_radius)continue;
+            float weight=previous.weight+emitter.weight;
+            float blend=emitter.weight/std::max(weight,.0001f);
+            for(unsigned axis=0;axis<3;++axis) {
+                previous.position[axis]+=blend*(emitter.position[axis]-previous.position[axis]);
+                previous.color[axis]+=blend*(emitter.color[axis]-previous.color[axis]);
+            }
+            previous.radius+=blend*(emitter.radius-previous.radius);
+            previous.strength+=blend*(emitter.strength-previous.strength);
+            previous.weight=weight;
+            merged=true;break;
+        }
+        if(!merged&&particle_lights_.size()<128)particle_lights_.push_back(emitter);
+    }
+    if(cap_)fprintf(cap_,"Particle illumination: %zu clustered emitters, texture energy %.4f\n",particle_lights_.size(),radiance->second[3]);
+}
+
+void D3D12Backend::CollectBulb(const State& s,const Assembled& a,uint64_t key) {
+    if(!game::Opt().shader_preset||!game::Opt().shader_local_lights||
+       !OcclusionFits(bound_rt_,bound_ds_)||NearDepth(s)) return;
+    if(bulb_frame_!=presents_){raster_native_lights_.clear();bulb_frame_=presents_;}
+    for(unsigned slot=0;slot<s.lights.size();++slot) {
+        if(!(s.light_enable&(1u<<slot))||(s.lights[slot][0]!=1&&s.lights[slot][0]!=2)||raster_native_lights_.size()>=128)continue;
+        if(std::find(raster_native_lights_.begin(),raster_native_lights_.end(),s.lights[slot])==raster_native_lights_.end())
+            raster_native_lights_.push_back(s.lights[slot]);
+    }
+    if(key!=0xF3B3FC26771C0F72ull||!(a.regs&1))return;
+    TextureDesc texture;
+    if(!s.textures[0]||!Describe(s.textures[0],texture)||texture.linear||texture.cube) return;
+    auto name=map_texture_names_.find(HdTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(texture.data)),LevelSize(texture,0)));
+    if(name==map_texture_names_.end()||name->second!="Bulb") return;
+    uint32_t count=a.index_count?a.index_count:a.draw_count;
+    if(!count||count>256) return;
+    float lo[3]={INFINITY,INFINITY,INFINITY},hi[3]={-INFINITY,-INFINITY,-INFINITY};
+    for(uint32_t i=0;i<count;++i) {
+        uint32_t index=i;
+        if(a.index_count) {
+            if(!a.index_src)return;
+            if(a.index16){uint16_t value;std::memcpy(&value,static_cast<const uint8_t*>(a.index_src)+i*2,2);index=value;}
+            else std::memcpy(&index,static_cast<const uint8_t*>(a.index_src)+i*4,4);
+            int64_t adjusted=int64_t(index)+a.base_vertex;if(adjusted<0||adjusted>=a.vertex_count)return;index=uint32_t(adjusted);
+        }
+        float vertex[3];
+        if(!a.vertices.empty()) {
+            size_t at=size_t(index)*std::popcount(a.regs)*4;if(at+3>a.vertices.size())return;
+            std::copy_n(a.vertices.data()+at,3,vertex);
+        } else {
+            auto& e=a.elements[0];auto& b=a.buffers[e.buffer];
+            if(e.format!=DXGI_FORMAT_R32G32B32_FLOAT&&e.format!=DXGI_FORMAT_R32G32B32A32_FLOAT)return;
+            size_t at=size_t(index)*b.stride+e.offset;if(!b.src||at+12>b.bytes)return;
+            std::memcpy(vertex,b.src+at,12);
+        }
+        for(int axis=0;axis<3;++axis){if(!std::isfinite(vertex[axis]))return;lo[axis]=std::min(lo[axis],vertex[axis]);hi[axis]=std::max(hi[axis],vertex[axis]);}
+    }
+    float center[4]={0,0,0,1};
+    for(int axis=0;axis<3;++axis){if(hi[axis]-lo[axis]>2)return;center[axis]=(hi[axis]+lo[axis])*.5f;}
+    for(size_t lamp=0;lamp<bulb_positions_.size();++lamp) {
+        float distance=0;for(int axis=0;axis<3;++axis)distance+=(center[axis]-bulb_positions_[lamp][axis])*(center[axis]-bulb_positions_[lamp][axis]);
+        if(distance<.01f){bulb_seen_[lamp]=presents_;return;}
+    }
+    if(bulb_positions_.size()<128){bulb_positions_.push_back({center[0],center[1],center[2],1});bulb_seen_.push_back(presents_);}
+    else {auto oldest=std::min_element(bulb_seen_.begin(),bulb_seen_.end());size_t lamp=oldest-bulb_seen_.begin();
+        bulb_positions_[lamp]={center[0],center[1],center[2],1};*oldest=presents_;}
+    if(cap_)fprintf(cap_,"Bulb geometry center: %.5f %.5f %.5f\n",center[0],center[1],center[2]);
+}
+
+void D3D12Backend::DrawInternal(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
+    FinishShaderScene(s);
     PerfScope perf_draw{g_perf.draw};
     g_perf.draws++;
     if (cap_) CapStep(s.rt);
+#ifdef BLACK_ENABLE_DXR
+    FinishRayScene(s);
+#endif
     if (DepthCopy(s)) return;
     DrawEnd draw_end{ext_};
     if (ext_) ext_->BeginDraw(s);
@@ -3141,19 +4945,94 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if (sh.prog) EnsureProgramHash(s);
     sh.vkey = VertexKey(s, a, sh);
     EnsureVertexShader(s, a, sh);
+    CollectBulb(s,a,sh.vkey);
 
     // stage textures, then the pixel shader made for them
     DrawTextures stages;
     if (!BindStageTexturesAndTargets(s, stages)) return;
+    CollectParticleLights(s,a,prim,sh.vkey);
     PixelKey pk = MakePixelKey(s, stages.info);
     sh.near_depth = NearDepth(s);
     sh.pkey = Hash(&pk, sizeof(pk)) ^ (sh.near_depth ? kNearDepthSalt : 0);
+    if (sh.pkey == 0x92B2279A97F70C7Dull && !sh.near_depth &&
+        s.rs[kRsZEnable] && !SimpleState(s,kMZWriteEnable) &&
+        SimpleState(s,kMBlendEnable) && SimpleState(s,kMSrcBlend)==0x302 &&
+        SimpleState(s,kMDestBlend)==0x303 &&
+        (game::Opt().particle_fade || game::Opt().particle_opacity!=100) &&
+        PrepareParticleDepth(s,stages)) {
+        sh.soft_particle=true;
+        sh.pkey ^= 0xBE7098C401A2F615ull;
+        if(cap_) fprintf(cap_, "Soft particles: matching depth snapshot, fade=%u cm opacity=%u%%\n",
+            game::Opt().particle_fade,game::Opt().particle_opacity);
+    }
+    if(game::Opt().shader_preset && game::Opt().shader_reflections &&
+        (sh.pkey==0xDF9D1BE3F48F0523ull || sh.pkey==0x3FDC6D5C848E72D0ull) && !sh.near_depth &&
+        s.rs[kRsZEnable] && !SimpleState(s,kMZWriteEnable) &&
+        SimpleState(s,kMBlendEnable) && SimpleState(s,kMSrcBlend)==0x302 &&
+        SimpleState(s,kMDestBlend)==0x303 && PrepareWindowReflection(s,stages)) {
+        sh.window_ssr=true;sh.pkey^=0xCF6D9728B031A455ull;
+        if(cap_) fprintf(cap_,"Window SSR: pane derivatives and scene color/depth snapshot\n");
+    }
+    if(game::Opt().shader_preset && (game::Opt().water_waves || game::Opt().water_reflections) &&
+        sh.pkey==0x59717C0F1858DBA6ull && sh.vkey==0x2A9A80B7D87CF1BAull &&
+        !sh.near_depth && s.rs[kRsZEnable] && SimpleState(s,kMZWriteEnable) &&
+        SimpleState(s,kMSrcBlend)==1 && SimpleState(s,kMDestBlend)==0 &&
+        PrepareWindowReflection(s,stages,true)) {
+        if(water_surface_frame_!=presents_) {water_surface_meshes_.clear();water_surface_frame_=presents_;}
+        if (auto mesh=WaterMeshKey(a,s.rt.data)) water_surface_meshes_.insert(mesh);
+        sh.water_surface=true;sh.pkey^=0xD2F391843A760CB1ull;
+        if(cap_) fprintf(cap_,"Water surface: world-space wave normals and Fresnel SSR\n");
+    }
+    // The captured water path repeats these strips with a paletted wave-alpha
+    // modulation pass. Procedural water already supplies its shading and fog.
+    if(game::Opt().shader_preset && water_surface_frame_==presents_ &&
+        sh.pkey==0x480F8358D2F21D45ull &&
+        SimpleState(s,kMBlendEnable) && SimpleState(s,kMSrcBlend)==0x303 &&
+        SimpleState(s,kMDestBlend)==0x302 && SimpleState(s,kMZWriteEnable) &&
+        OcclusionFits(bound_rt_,bound_ds_)) {
+        TextureDesc modulation;
+        if(s.textures[0] && Describe(s.textures[0],modulation) && modulation.format==0x0b &&
+           modulation.width==64 && modulation.height==64 &&
+           water_surface_meshes_.contains(WaterMeshKey(a,s.rt.data))) {
+            if(cap_) fprintf(cap_,"Water surface: replaced native wave-alpha modulation\n");
+            return;
+        }
+    }
     EnsurePixelShader(pk, sh);
     if (!sh.vs_code || !sh.ps_code) return;
 
     // pipeline
     PsoKey k;
     BuildPipelineKey(s, a, sh.vh, sh.ph, k);
+    reflective_metal_ = sh.pkey == 0xBC3D1429AB63D226ull && k.zen && k.zwrite &&
+        (!k.blend || (k.src == 1 && k.dst == 0) || (k.src == 0x302 && k.dst == 0x303));
+#ifdef BLACK_ENABLE_DXR
+    // This pass also contains moon halos and horizon glows. Only replace draws
+    // whose map signature belongs to local geometry; preserve distant or unknown
+    // records. Keep the original pass when RT scattering did not render.
+    if (volumetric_frame_ == presents_ && draw_list_ == 3 && k.blend && k.src == 0x302 && k.dst == 1 &&
+        k.zen && !k.zwrite && !s.textures[0] && s.textures[1] && bound_rt_ &&
+        bound_rt_->gw * 4 == guest_w_ && bound_rt_->gh * 4 == guest_h_) {
+        TextureDesc fog;
+        auto materials = map_additives_.find(ray_mission_);
+        if (Describe(s.textures[1], fog) && fog.format == 0x0b && fog.width == 128 && fog.height == 128 &&
+            materials != map_additives_.end() &&
+            d3d::ReplaceLocalAdditive(materials->second, count, &s.vsc[21][0], &s.vsc[22][0], s.vsc[23][0])) {
+            if (cap_) fprintf(cap_, "%04u RT volumetric replaced authored shaft draw, list %u, vertices %u\n", cap_i_++, draw_list_, count);
+            static bool reported = false;
+            if (!reported) { LOGR("RT volumetric: replacing local additive meshes; distant and unknown draws retained"); reported = true; }
+            return;
+        }
+    }
+#endif
+    k.capture_rays = PrepareRayCapture(s, a, k, stages, sh.pkey) ? (CurrentFrame().ray_capture_stride == 64 ? 2 : 1) : 0;
+#ifdef BLACK_ENABLE_DXR
+    if (k.capture_rays && ray_glass_) {
+        // Compute composites the captured glass once, after tracing the scene.
+        k.wmask = 0;
+        if (cap_) fprintf(cap_, "RT glass receiver: %u vertices\n", count);
+    }
+#endif
     ID3D12PipelineState* pso = EnsurePipeline(k, sh.vs_code, sh.ps_code);
     if (!pso) return;
     cl_->SetPipelineState(pso);
@@ -3176,7 +5055,14 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     SetBlendFactorStencilRef(s, k);
 
     // geometry
+    if (k.capture_rays) {
+        Frame& f = CurrentFrame();
+        D3D12_STREAM_OUTPUT_BUFFER_VIEW output{f.ray_vertices->GetGPUVirtualAddress(),
+            f.ray_buffer_bytes, f.ray_count->GetGPUVirtualAddress()};
+        cl_->SOSetTargets(0, 1, &output);
+    }
     DrawGeometry(a);
+    if (k.capture_rays) cl_->SOSetTargets(0, 0, nullptr);
 }
 
 // a guest rect scaled to the target and clamped to it
@@ -3184,6 +5070,65 @@ D3D12_RECT ScaledRect(const Target& t, int x0, int y0, int x1, int y1) {
     float sc = float(t.w) / t.gw;
     return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sc), 0, t.h),
             std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sc), 0, t.h)};
+}
+
+void D3D12Backend::ReleasePausedScene() {
+    if (pause_background_) CurrentFrame().garbage.push_back(pause_background_);
+    if (pause_output_.res) CurrentFrame().garbage.push_back(pause_output_.res);
+    pause_background_.Reset();
+    if (pause_view_) free_rtv_.push_back(pause_output_.view);
+    pause_output_ = {};
+    pause_view_ = pause_active_ = pause_flash_ = false;
+    pause_canvas_frame_ = UINT64_MAX;
+    bound_rt_ = bound_ds_ = nullptr;
+#ifdef BLACK_ENABLE_FSR
+    fsr_history_valid_ = false;
+    fsr_camera_ = {};
+#endif
+}
+
+void D3D12Backend::PauseOverlay(const State& s, bool enabled) {
+    pause_flash_ = enabled;
+    if (!enabled || !pause_requested_) return;
+    if (!pause_active_) {
+        Target* scene = FindTarget(s.rt, false);
+#ifdef BLACK_ENABLE_FSR
+        if (fsr_present_frame_ == presents_ && s.rt.data == fsr_present_rt_) scene = &fsr_present_target_;
+#endif
+        if (!scene || !scene->res || free_rtv_.empty()) return;
+        D3D12_RESOURCE_STATES* state;
+        auto* source = Flat(*scene, state);
+        if (!source) return;
+        auto desc = source->GetDesc();
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+        ComPtr<ID3D12Resource> background, output;
+        if (FAILED(dev_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&background))) ||
+            FAILED(dev_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&output)))) return;
+        Transition(source, *state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        cl_->CopyResource(background.Get(), source);
+        pause_background_ = background;
+        pause_background_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
+        pause_output_ = {};
+        pause_output_.res = output; pause_output_.state = D3D12_RESOURCE_STATE_COPY_DEST;
+        pause_output_.fmt = scene->fmt; pause_output_.w = scene->w; pause_output_.h = scene->h;
+        pause_output_.gw = scene->gw; pause_output_.gh = scene->gh; pause_output_.range = scene->range;
+        pause_output_.view = free_rtv_.back(); free_rtv_.pop_back(); pause_view_ = true;
+        dev_->CreateRenderTargetView(output.Get(), nullptr, Cpu(rtv_heap_.Get(), pause_output_.view, rtv_inc_));
+        pause_active_ = true;
+#ifdef BLACK_ENABLE_DXR
+        ray_pending_ = false;
+#endif
+    }
+    // Refresh only the menu canvas; the captured scene is immutable until resume.
+    if (pause_canvas_frame_ == presents_) return;
+    pause_canvas_frame_ = presents_;
+    Transition(pause_background_.Get(), pause_background_state_, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Transition(pause_output_.res.Get(), pause_output_.state, D3D12_RESOURCE_STATE_COPY_DEST);
+    cl_->CopyResource(pause_output_.res.Get(), pause_background_.Get());
+    bound_rt_ = bound_ds_ = nullptr;
 }
 
 // rs: the rects buffer, reused across targets
@@ -3219,13 +5164,153 @@ void D3D12Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
 
 void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z,
                          uint32_t stencil) {
+    if (flags & kClearPauseScene) {
+        pause_requested_ = color != 0;
+        if (!pause_requested_ && pause_active_) ReleasePausedScene();
+        return;
+    }
+    if (flags & kClearFlashOverlay) { PauseOverlay(s, color != 0); return; }
+    if (pause_active_) return;
+    if (flags & kClearHud) {
+        if (cap_) fprintf(cap_, "%04u HUD %s rt %08X ds %08X\n", cap_i_++, color ? "begin" : "end", s.rt.data, s.zs.data);
+#ifdef BLACK_ENABLE_FSR
+        fsr_hud_open_ = color != 0;
+        if (color) fsr_after_hud_ = true;
+        if (color && fsr_test_enabled_ && fsr_camera_.frame == presents_ && fsr_dispatch_frame_ != presents_ &&
+            fsr_input_textures_.depth && fsr_input_textures_.motion) {
+            Target* target = FindTarget(s.rt, false);
+            if (target && target->w == fsr_camera_.width && target->h == fsr_camera_.height) {
+                cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+                TestFsrScene(*target);
+                fsr_dispatch_frame_ = presents_;
+                Begin(); // FSR owns descriptor heaps; restore them before capture blits too.
+                bound_rt_ = bound_ds_ = nullptr;
+                if (cap_ && fsr_test_enabled_ && fsr_test_output_) {
+                    // Keep the FSR input at its real render resolution. The
+                    // generic target capture shrinks to the guest's 640x480.
+                    D3D12_RESOURCE_STATES* input_state;
+                    if (auto* input = Flat(*target, input_state))
+                        CapSave({.res=input, .state=input_state, .fmt=target->fmt,
+                                 .w=target->w, .h=target->h, .mul=target->range}, "fsr_scene_input");
+                    if (fsr_input_textures_.depth) {
+                        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                        CapSave({.res=fsr_input_textures_.depth, .state=&state, .fmt=DXGI_FORMAT_R32_FLOAT,
+                                 .w=target->w, .h=target->h}, "fsr_depth");
+                        Transition(fsr_input_textures_.depth, state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    }
+                    if (auto* motion = fsr_input_textures_.motion) {
+                        // Two signed FP16 channels, packed rows, no color conversion.
+                        // Preserve subpixel vectors that an 8-bit image would lose.
+                        auto state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                        Transition(motion, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                        std::vector<uint8_t> bytes;
+                        if (ReadBack(motion, target->w, target->h, bytes)) {
+                            FILE* file = _wfopen((cap_dir_ / "fsr_motion_rg16f.bin").c_str(), L"wb");
+                            if (file) {
+                                fwrite(bytes.data(), 1, bytes.size(), file);
+                                fclose(file);
+                            }
+                        }
+                        Transition(motion, state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    }
+                    fprintf(cap_, "FSR inputs %ux%u jitter %.9g %.9g sharpness %u history %u; motion RG16F pixels, previous-minus-current\n",
+                        target->w, target->h, fsr_frame_jitter_[0], fsr_frame_jitter_[1], game::Opt().fsr_sharpness,
+                        unsigned(fsr_history_valid_));
+                    for (unsigned row = 0; row < 4; ++row)
+                        fprintf(cap_, "FSR reprojection[%u] %.9g %.9g %.9g %.9g\n", row,
+                            fsr_reprojection_[row*4], fsr_reprojection_[row*4+1], fsr_reprojection_[row*4+2], fsr_reprojection_[row*4+3]);
+                    auto& alpha = CurrentFrame();
+                    if (alpha.fsr_alpha_end == presents_ && alpha.fsr_reactive) {
+                        bool rays=alpha.fsr_ray_reactive_frame==presents_ && alpha.fsr_ray_reactive;
+                        CapSave({.res=rays ? alpha.fsr_ray_reactive.Get() : alpha.fsr_reactive.Get(),
+                                 .state=rays ? &alpha.fsr_ray_reactive_state : &alpha.fsr_reactive_state,
+                                 .fmt=DXGI_FORMAT_R8_UNORM, .w=target->w, .h=target->h}, "fsr_reactive");
+                        if(rays) CapSave({.res=alpha.fsr_reactive.Get(), .state=&alpha.fsr_reactive_state,
+                                 .fmt=DXGI_FORMAT_R8_UNORM, .w=target->w, .h=target->h}, "fsr_reactive_before_rt");
+                    }
+                    if (fsr_input_textures_.composition) {
+                        D3D12_RESOURCE_STATES state=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                        CapSave({.res=fsr_input_textures_.composition, .state=&state, .fmt=DXGI_FORMAT_R8_UNORM,
+                                 .w=target->w, .h=target->h}, "fsr_composition");
+                        Transition(fsr_input_textures_.composition, state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    }
+                    CapSave({.res = fsr_test_output_.Get(), .state = &fsr_test_output_state_,
+                             .fmt = DXGI_FORMAT_R16G16B16A16_FLOAT,
+                             .w = fsr_output_width_, .h = fsr_output_height_}, "fsr_scene_output");
+                }
+                if (fsr_present_requested_ && fsr_test_enabled_ && fsr_test_output_) {
+                    if (!fsr_present_view_ && !free_rtv_.empty()) {
+                        fsr_present_target_.view = free_rtv_.back(); free_rtv_.pop_back();
+                        fsr_present_view_ = true;
+                    }
+                    if (fsr_present_view_) {
+                        auto& output = fsr_present_target_;
+                        output.res = fsr_test_output_; output.state = fsr_test_output_state_;
+                        output.fmt = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                        output.w = fsr_output_width_; output.h = fsr_output_height_;
+                        output.gw = target->gw; output.gh = target->gh;
+                        output.range = target->range;
+                        dev_->CreateRenderTargetView(output.res.Get(), nullptr, Cpu(rtv_heap_.Get(), output.view, rtv_inc_));
+                        fsr_present_frame_ = presents_; fsr_present_rt_ = s.rt.data;
+                    }
+                }
+                if (cap_) fprintf(cap_, "%04u FSR scene before HUD\n", cap_i_++);
+            }
+        }
+#endif
+        return;
+    }
+    if (flags & kClearDrawList) {
+        if (cap_) fprintf(cap_, "%04u draw list %u -> %u rt %08X\n", cap_i_++, draw_list_, color, s.rt.data);
+#ifdef BLACK_ENABLE_FSR
+        if (draw_list_ == 2 && color != 2) CaptureFsrAlpha(s, true);
+        if (color == 2 && draw_list_ != 2) CaptureFsrAlpha(s, false);
+#endif
+#ifdef BLACK_ENABLE_DXR
+        // List 6 precedes the final blended environment surfaces. Some maps
+        // switch targets for an earlier effect pass before reaching this list.
+        if (draw_list_ == 6 && color != 6 && ray_pending_ && s.rt.data == ray_scene_state_.rt.data)
+            ray_late_ready_ = true;
+#endif
+        if(color==6) FinishShaderScene(s,true);
+        draw_list_ = color;
+        return;
+    }
+    if (flags & kClearFirstPerson) {
+        first_person_ = color != 0;
+        return;
+    }
     if (flags & kClearOcclusion) {
         if (count != kOcclusionRects || !rects) return;
         float p[4 * kOcclusionRects];
         std::memcpy(p, rects, sizeof(p));
+        if(game::Opt().shader_preset && p[37]==float(d3d::SceneCheckpoint::RayEffects) &&
+            OcclusionFits(FindTarget(s.rt,false),FindTarget(s.zs,true))) {
+            shader_scene_state_=s;
+            std::copy_n(p,shader_scene_projection_.size(),shader_scene_projection_.begin());
+            shader_scene_pending_=true;
+            return;
+        }
+#ifdef BLACK_ENABLE_DXR
+        if (RayMaterialCapture() && OcclusionFits(FindTarget(s.rt, false), FindTarget(s.zs, true))) {
+            ray_scene_state_ = s;
+            std::copy_n(p, ray_scene_projection_.size(), ray_scene_projection_.begin());
+            ray_pending_ = true;
+            ray_late_ready_ = false;
+            return;
+        }
+#endif
         Occlusion(s, p);
         return;
     }
+#ifdef BLACK_ENABLE_DXR
+    FinishRayScene(s);
+#endif
+#ifdef BLACK_ENABLE_FSR
+    if ((flags & kClearTarget) && s.rt.data == fsr_present_rt_ && fsr_present_frame_ == presents_)
+        fsr_present_frame_ = UINT64_MAX;
+#endif
+    FinishShaderScene(s);
     PerfScope perf_clear{g_perf.clear};
     if (cap_) {
         CapStep(s.rt);
@@ -3392,7 +5477,12 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
 
 void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects,
                         uint32_t dst_points) {
+    if (pause_active_ && !pause_flash_) return;
     PerfScope perf_copy{g_perf.copy};
+#ifdef BLACK_ENABLE_FSR
+    if (dst.data == fsr_present_rt_ && fsr_present_frame_ == presents_)
+        fsr_present_frame_ = UINT64_MAX;
+#endif
     Target* src_t = FindTarget(src, false);
     if (cap_) {
         const char* from = "memory";
@@ -3758,6 +5848,7 @@ void D3D12Backend::StartCapture() {
     cap_ = _wfopen((cap_dir_ / "frame.txt").c_str(), L"w");
     cap_i_ = cap_rt_ = 0;
     cap_seen_.clear();
+    cap_lights_.clear();
     cap_sh_.clear();
 }
 
@@ -3811,6 +5902,94 @@ void D3D12Backend::ResetFrame() {
         WaitFence(f.fence);
         g_perf.wait += PerfMs(perf_wait);
     }
+    if (f.raster_finished && f.raster_timings && raster_timestamp_frequency_) {
+        void* mapped = nullptr;
+        D3D12_RANGE read{0, 8 * sizeof(uint64_t)};
+        if (SUCCEEDED(f.raster_timings->Map(0, &read, &mapped))) {
+            const auto* timestamps = static_cast<const uint64_t*>(mapped);
+            double ms[4] = {-1,-1,-1,-1};
+            for (unsigned i=0;i<4;++i)
+                if ((f.raster_finished & (1u<<i)) && timestamps[i*2+1]>=timestamps[i*2])
+                    ms[i] = double(timestamps[i*2+1]-timestamps[i*2])*1000.0/raster_timestamp_frequency_;
+            D3D12_RANGE written{}; f.raster_timings->Unmap(0, &written);
+            LOGR("Raster GPU ms frame %llu: snapshot=%.3f shadow-map=%.3f surface=%.3f volumes=%.3f",
+                 (unsigned long long)f.raster_profile_frame, ms[0],ms[1],ms[2],ms[3]);
+            std::ofstream report(f.raster_capture_dir / "raster-timings.txt");
+            report << "Frame " << f.raster_profile_frame << " GPU milliseconds\n"
+                   << "Scene copy: " << ms[0] << "\nShadow map: " << ms[1]
+                   << "\nSurface effects: " << ms[2] << "\nVolumetrics: " << ms[3]
+                   << "\nCapture overhead can affect these timings. -1 means not recorded.\n";
+        }
+    }
+    f.raster_started = f.raster_finished = 0;
+#ifdef BLACK_ENABLE_FSR
+    if (f.fsr_finished && f.fsr_timings && fsr_timestamp_frequency_) {
+        void* mapped = nullptr;
+        D3D12_RANGE read{0, 8 * sizeof(uint64_t)};
+        if (SUCCEEDED(f.fsr_timings->Map(0, &read, &mapped))) {
+            const auto* timestamps = static_cast<const uint64_t*>(mapped);
+            double ms[4] = {-1,-1,-1,-1};
+            for (unsigned i=0;i<4;++i)
+                if ((f.fsr_finished & (1u<<i)) && timestamps[i*2+1]>=timestamps[i*2])
+                    ms[i] = double(timestamps[i*2+1]-timestamps[i*2])*1000.0/fsr_timestamp_frequency_;
+            D3D12_RANGE written{}; f.fsr_timings->Unmap(0, &written);
+            LOGR("FSR GPU ms frame %llu (%ux%u input): snapshot=%.3f reactive=%.3f inputs=%.3f upscale=%.3f",
+                 (unsigned long long)f.fsr_profile_frame, f.fsr_profile_width, f.fsr_profile_height, ms[0],ms[1],ms[2],ms[3]);
+        }
+    }
+    f.fsr_started = f.fsr_finished = 0;
+    fsr_after_hud_ = false;
+    fsr_hud_open_ = false;
+    fsr_present_frame_ = UINT64_MAX;
+    fsr_jitter_ = {};
+    static const bool jitter_requested = std::getenv("BLACK_FSR_JITTER") != nullptr;
+    if ((jitter_requested || fsr_quality_) && fsr_test_enabled_ && fsr_test_width_) {
+        if (!fsr_.Jitter(presents_, fsr_jitter_)) LOGR("FSR jitter: %s", fsr_.Error().c_str());
+        else if (presents_ % 120 == 0)
+            LOGR("FSR jitter frame %llu: %.6f %.6f (%u phases)", (unsigned long long)presents_,
+                 fsr_jitter_.x, fsr_jitter_.y, fsr_jitter_.phases);
+    }
+    if (f.fsr_readback_pending) {
+        void* mapped = nullptr; D3D12_RANGE read{0,16*256};
+        if (SUCCEEDED(f.fsr_readback->Map(0,&read,&mapped))) {
+            unsigned invalid = 0; float low = INFINITY, high = -INFINITY;
+            for (unsigned y=0;y<16;++y) for (unsigned x=0;x<16;++x) {
+                auto pixel = reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(mapped)+y*256+x*8);
+                for(unsigned c=0;c<3;++c) {
+                    uint16_t half=pixel[c]; unsigned exponent=(half>>10)&31;
+                    if(exponent==31){++invalid;continue;}
+                    float fraction=(half&1023)/1024.f;
+                    float value=exponent?std::ldexp(1+fraction,int(exponent)-15):std::ldexp(fraction,-14);
+                    if(half&0x8000)value=-value;
+                    low=std::min(low,value);high=std::max(high,value);
+                }
+            }
+            D3D12_RANGE written{};f.fsr_readback->Unmap(0,&written);
+            LOGR("FSR scene readback frame %llu: invalid=%u RGB range %.5f..%.5f",(unsigned long long)f.fsr_readback_frame,invalid,low,high);
+            if(invalid) { fsr_test_enabled_=false; game::g_fsr_active=false; }
+        }
+        f.fsr_readback_pending=false;
+    }
+#endif
+#ifdef BLACK_ENABLE_DXR
+    if (f.ray_readback_pending) {
+        void* data = nullptr;
+        D3D12_RANGE read{0, 8};
+        if (SUCCEEDED(f.ray_readback->Map(0, &read, &data))) {
+            uint64_t bytes = 0;
+            std::memcpy(&bytes, data, 8);
+            static bool reported = false;
+            if (!reported || f.ray_generation % 120 == 0) {
+                LOGR("DXR: GPU captured %llu triangles for frame %llu",
+                     (unsigned long long)(bytes / (3 * f.ray_capture_stride)), (unsigned long long)f.ray_generation);
+                reported = true;
+            }
+            D3D12_RANGE written{0, 0};
+            f.ray_readback->Unmap(0, &written);
+        }
+        f.ray_readback_pending = false;
+    }
+#endif
     f.alloc->Reset();
     f.garbage.clear();
     f.used = 0;
@@ -3865,10 +6044,24 @@ void LogPerf() {
 }
 
 void D3D12Backend::Present(const Surface& front) {
+#ifdef BLACK_ENABLE_DXR
+    // Never carry an unconsumed scene packet into a different frame.
+    ray_pending_ = false;
+#endif
     PerfScope perf_present{g_perf.present};
     if (cap_) {
+#ifdef BLACK_ENABLE_FSR
+        if (fsr_present_frame_ == presents_ && front.data == fsr_present_rt_)
+            CapSave(fsr_present_target_, "fsr_presented_hud", fsr_present_target_.range);
+#endif
         FinishCapture(front);
-    } else if (g_capture.exchange(false) && CaptureOn()) {
+    } else if ((g_capture.exchange(false) || [] (uint64_t frame) {
+        static const uint64_t requested = [] {
+            const char* value = std::getenv("BLACK_CAPTURE_FRAME");
+            return value ? std::strtoull(value, nullptr, 10) : 0ull;
+        }();
+        return requested && frame == requested;
+    }(presents_)) && CaptureOn()) {
         StartCapture();
     }
     UpdateHdrDisplay();
@@ -3880,6 +6073,13 @@ void D3D12Backend::Present(const Surface& front) {
     Transition(lut_.Get(), lut_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
     uint32_t bi = swap_->GetCurrentBackBufferIndex();
+#ifdef BLACK_ENABLE_FSR
+    if (fsr_present_frame_ == presents_ && front.data == fsr_present_rt_) {
+        t = &fsr_present_target_;
+        if (presents_ % 120 == 0) LOGR("FSR presentation: %ux%u with output-resolution HUD", t->w, t->h);
+    }
+#endif
+    if (pause_active_) t = &pause_output_;
     DrawFrame(t, bi);
     Submit(false);
     present_fence_[presents_ % (kFrames + 1)].store(fence_value_);
@@ -3901,6 +6101,10 @@ void D3D12Backend::Present(const Surface& front) {
 void D3D12Backend::ApplySettings() {
     if (texturedumper::Update()) ReleasePackTextures();
     float want = app::RenderScale(guest_h_);
+#ifdef BLACK_ENABLE_FSR
+    UpdateFsrQuality();
+    want = SceneRenderScale();
+#endif
     bool remake = ext_ && ext_->Settings();
     uint32_t msaa = game::Opt().msaa;
     if (std::fabs(want - scale_) > 1e-4f || remake || msaa != msaa_set_) {
@@ -4168,7 +6372,7 @@ void D3D12Backend::CapSave(Target& t, const char* name, float mul) {
     D3D12_RESOURCE_STATES* st;
     ID3D12Resource* r = Flat(t, st);
     if (!r) return;
-    DXGI_FORMAT fmt = t.depth ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : t.fmt;
+    DXGI_FORMAT fmt = t.depth ? SceneDepthSrvFormat() : t.fmt;
     CapSave({.res = r, .state = st, .fmt = fmt, .w = t.gw, .h = t.gh, .mul = mul}, name);
 }
 

@@ -16,6 +16,7 @@
 #include "app/app.h"
 #include "audio/output.h"
 #include "common/menu.h"
+#include "common/debug.h"
 #include "common/monitor.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
@@ -30,7 +31,7 @@ constexpr intptr_t kKeyWasDown = 1 << 30;  // WM_KEYDOWN lParam: a held key's re
 
 // the panel shows the system arrow, the game's menus their own cursor, play none
 HCURSOR WindowCursor() {
-    if (app::MenuOpen()) return LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
+    if (app::MenuOpen() || debug::panel) return LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
     if (input::CursorShown()) return static_cast<HCURSOR>(app::CursorImage());
     return nullptr;
 }
@@ -48,6 +49,17 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
             break;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
+            if (!(lp & kKeyWasDown) && !Capturing() && (wp == VK_F6 || wp == VK_F7)) {
+                if (wp == VK_F6) debug::ToggleFlight();
+                else debug::TogglePanel();
+                *result = 0;
+                return true;
+            }
+            if (wp == VK_ESCAPE && debug::panel) {
+                debug::TogglePanel();
+                *result = 0;
+                return true;
+            }
             if (!(lp & kKeyWasDown) && input::PanelKey(int(wp))) {
                 ToggleMenu();
                 *result = 0;
@@ -137,7 +149,7 @@ void Pad(int port, input::Pad& pad) {
     if (port == 0) pad.connected = true;
     if (Opt().invert_controller_x) pad.rx = int16_t(-1 - pad.rx);  // not plain negation: -32768 has no positive
     ApplyDeadZone(pad, Opt().controller_dead_zone);
-    if (app::MenuOpen()) pad = input::Pad{.connected = pad.connected};
+    if (app::MenuOpen() || debug::BlocksInput()) pad = input::Pad{.connected = pad.connected};
     else if (port == 0) input::Keyboard(pad);
 }
 
@@ -164,6 +176,11 @@ float ReadFloat(const toml::table& t, const char* key, float fallback) {
     return float(t[key].value_or(double(fallback)));
 }
 
+float ReadBoundedFloat(const toml::table& t, const char* key, float fallback, float lo, float hi) {
+    float value = ReadFloat(t, key, fallback);
+    return std::isfinite(value) ? std::clamp(value, lo, hi) : fallback;
+}
+
 bool g_settings_read = false;  // Load ran: there was a settings file
 
 // what the options list cannot hold
@@ -173,6 +190,14 @@ void Load(const void* table) {
     g_settings_read = true;
     app::Get().custom_textures = t["custom_textures"].value_or(kCustomTexturesDefault);
     o.monitor = t["monitor"].value_or(o.monitor);
+    o.fsr_provider = t["fsr_provider"].value_or(o.fsr_provider);
+    o.raytracing_sun_azimuth = ReadBoundedFloat(t, "raytracing_sun_azimuth", o.raytracing_sun_azimuth, -180, 180);
+    o.raytracing_sun_elevation = ReadBoundedFloat(t, "raytracing_sun_elevation", o.raytracing_sun_elevation, 0, 90);
+    o.raytracing_sun_angular_radius =
+        ReadBoundedFloat(t, "raytracing_sun_angular_radius", o.raytracing_sun_angular_radius, 0, 10);
+    o.raytracing_volume_intensity = ReadBoundedFloat(t, "raytracing_volume_intensity", o.raytracing_volume_intensity, 0, 16);
+    o.raytracing_volume_density = ReadBoundedFloat(t, "raytracing_volume_density", o.raytracing_volume_density, 0, 0.2f);
+    o.raytracing_volume_distance = ReadBoundedFloat(t, "raytracing_volume_distance", o.raytracing_volume_distance, 5, 200);
     o.mouse_sensitivity = ReadFloat(t, "mouse_sensitivity", o.mouse_sensitivity);
     // absent in files from before the split: the one sensitivity they had
     o.mouse_vertical_sensitivity = ReadFloat(t, "mouse_vertical_sensitivity", o.mouse_sensitivity);
@@ -209,6 +234,13 @@ void Save(void* table) {
     toml::table& t = *static_cast<toml::table*>(table);
     const Options& o = Opt();
     t.insert("monitor", o.monitor);
+    t.insert("fsr_provider", o.fsr_provider);
+    t.insert("raytracing_sun_azimuth", double(o.raytracing_sun_azimuth));
+    t.insert("raytracing_sun_elevation", double(o.raytracing_sun_elevation));
+    t.insert("raytracing_sun_angular_radius", double(o.raytracing_sun_angular_radius));
+    t.insert("raytracing_volume_intensity", double(o.raytracing_volume_intensity));
+    t.insert("raytracing_volume_density", double(o.raytracing_volume_density));
+    t.insert("raytracing_volume_distance", double(o.raytracing_volume_distance));
     t.insert("mouse_sensitivity", double(o.mouse_sensitivity));
     t.insert("mouse_vertical_sensitivity", double(o.mouse_vertical_sensitivity));
     t.insert("aim_horizontal_sensitivity", double(o.aim_horizontal_sensitivity));
@@ -263,11 +295,50 @@ const app::GameInfo app::kGame = {
                 {"hold_aim", &game::Opt().hold_aim, nullptr},
                 {"walk_speed", nullptr, &game::Opt().walk_speed},
                 {"fov", nullptr, &game::Opt().fov},
+                {"fsr_render_percent", nullptr, &game::Opt().fsr_render_percent},
+                {"fsr_sharpness", nullptr, &game::Opt().fsr_sharpness},
+                {"fsr_quality", nullptr, &game::Opt().fsr_quality},
                 {"msaa", nullptr, &game::Opt().msaa},
                 {"smaa", &game::Opt().smaa, nullptr},
                 {"pause_on_focus_loss", &game::Opt().pause_on_focus_loss, nullptr},
                 {"draw_distance", nullptr, &game::Opt().draw_distance},
                 {"ambient_occlusion", nullptr, &game::Opt().ambient_occlusion},
+                {"shader_preset", nullptr, &game::Opt().shader_preset},
+                {"shader_saturation", nullptr, &game::Opt().shader_saturation},
+                {"shader_shadows", nullptr, &game::Opt().shader_shadows},
+                {"shader_reflections", nullptr, &game::Opt().shader_reflections},
+                {"shader_bounce", nullptr, &game::Opt().shader_bounce},
+                {"shader_local_lights", nullptr, &game::Opt().shader_local_lights},
+                {"shader_local_fog", nullptr, &game::Opt().shader_local_fog},
+                {"shader_shafts", nullptr, &game::Opt().shader_shafts},
+                {"shader_shadow_resolution", nullptr, &game::Opt().shader_shadow_resolution},
+                {"shader_shadow_softness", nullptr, &game::Opt().shader_shadow_softness},
+                {"shader_shadow_distance", nullptr, &game::Opt().shader_shadow_distance},
+                {"shader_shadow_coverage", nullptr, &game::Opt().shader_shadow_coverage},
+                {"shader_volume_smoothing", nullptr, &game::Opt().shader_volume_smoothing},
+                {"shader_volume_steps", nullptr, &game::Opt().shader_volume_steps},
+                {"shader_volume_density", nullptr, &game::Opt().shader_volume_density},
+                {"shader_volume_distance", nullptr, &game::Opt().shader_volume_distance},
+                {"shader_reflection_steps", nullptr, &game::Opt().shader_reflection_steps},
+                {"shader_reflection_distance", nullptr, &game::Opt().shader_reflection_distance},
+                {"shader_bounce_radius", nullptr, &game::Opt().shader_bounce_radius},
+                {"shader_bounce_samples", nullptr, &game::Opt().shader_bounce_samples},
+                {"water_waves", nullptr, &game::Opt().water_waves},
+                {"water_speed", nullptr, &game::Opt().water_speed},
+                {"water_scale", nullptr, &game::Opt().water_scale},
+                {"water_reflections", nullptr, &game::Opt().water_reflections},
+                {"particle_fade", nullptr, &game::Opt().particle_fade},
+                {"particle_opacity", nullptr, &game::Opt().particle_opacity},
+                {"ao_strength", nullptr, &game::Opt().ao_strength},
+                {"ao_radius", nullptr, &game::Opt().ao_radius},
+                {"raytraced_ao", &game::Opt().raytraced_ao, nullptr},
+                {"raytraced_reflections", &game::Opt().raytraced_reflections, nullptr},
+                {"raytraced_shadows", &game::Opt().raytraced_shadows, nullptr},
+                {"raytraced_volumetrics", &game::Opt().raytraced_volumetrics, nullptr},
+                {"raytraced_gi", &game::Opt().raytraced_gi, nullptr},
+                {"raytracing_quality", nullptr, &game::Opt().raytracing_quality},
+                {"raytracing_sun_color", nullptr, &game::Opt().raytracing_sun_color},
+                {"raytracing_debug", nullptr, &game::Opt().raytracing_debug},
                 {"viewmodel_fov", nullptr, &game::Opt().viewmodel_fov},
                 {"audio_output", nullptr, &game::Opt().audio_output},
                 {"controller_hold_aim", &game::Opt().controller_hold_aim, nullptr},

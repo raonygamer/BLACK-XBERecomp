@@ -2,6 +2,8 @@
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <mutex>
+#include <vector>
 #include <string>
 
 #include "common/gyro.h"
@@ -24,6 +26,53 @@ struct Options {
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     bool reload_blur = true;
     uint32_t ambient_occlusion = 0;  // screen space, from the scene's depth: 0 off, 1 SSAO, 2 GTAO
+    uint32_t shader_preset = 0;  // 1: shaders, RT off; 2: shaders with optional RT effects
+    uint32_t shader_saturation = 100;
+    uint32_t shader_shadows = 100;
+    uint32_t shader_reflections = 100;
+    uint32_t shader_bounce = 100;
+    uint32_t shader_local_lights = 100;
+    uint32_t shader_local_fog = 100;
+    uint32_t shader_shafts = 100;  // shader effect strength: 0 disables the pass's work
+    uint32_t shader_shadow_resolution = 2048;
+    uint32_t shader_shadow_softness = 2;
+    uint32_t shader_shadow_distance = 96;
+    uint32_t shader_shadow_coverage = 35;
+    uint32_t shader_volume_smoothing = 1;
+    uint32_t shader_volume_steps = 32;
+    uint32_t shader_volume_density = 100;
+    uint32_t shader_volume_distance = 100;
+    uint32_t shader_reflection_steps = 24;
+    uint32_t shader_reflection_distance = 8;
+    uint32_t shader_bounce_radius = 3;
+    uint32_t shader_bounce_samples = 8;
+    uint32_t water_waves = 100;
+    uint32_t water_speed = 100;
+    uint32_t water_scale = 100;
+    uint32_t water_reflections = 100;
+    uint32_t particle_fade = 100; // intersection fade in centimeters; zero disables
+    uint32_t particle_opacity = 75; // supported alpha smoke/fog particle opacity
+    uint32_t ao_strength = 100;
+    uint32_t ao_radius = 100;
+    bool raytraced_ao = false;  // experimental DXR effects, independently switchable
+    bool raytraced_reflections = false;
+    bool raytraced_shadows = false;
+    bool raytraced_volumetrics = false;
+    bool raytraced_gi = false;
+    uint32_t raytracing_quality = 0;  // 0 half resolution / 4 AO rays, 1 half / 6 rays, 2 native / 8 rays
+    uint32_t raytracing_sun_color = 1;  // 0 neutral, 1 scene (warm sun / cool moon)
+    float raytracing_sun_azimuth = -141.34f;  // world-space direction, degrees
+    float raytracing_sun_elevation = 51.325f;
+    float raytracing_sun_angular_radius = 3.0f;  // degrees; 0 gives a hard shadow
+    float raytracing_volume_intensity = 3.0f;
+    float raytracing_volume_density = 0.012f;
+    float raytracing_volume_distance = 80.0f;
+    uint32_t raytracing_debug = 0;  // 0 composite, 1 AO, 2 shadow, 3 reflection, 4 volume, 5 GI,
+                                  // 6 normals, 7 reflection ray direction, 8 hit distance, 9 reflective material, 10 volume reconstruction coverage, 11 glass hit coverage
+    std::string fsr_provider;  // exact DLL provider name; empty selects its first provider
+    uint32_t fsr_render_percent = 0; // 0 follows preset; otherwise 25–100% per axis
+    uint32_t fsr_sharpness = 33; // 0–100, zero disables sharpening
+    uint32_t fsr_quality = 0;  // 0 off, 1 quality, 2 balanced, 3 performance
     uint32_t msaa = 0;  // samples a pixel of the scene, 0 off
     uint32_t draw_distance = 1;  // times the game's LOD and draw distances
     float mouse_sensitivity = 1.0f;  // horizontal
@@ -61,6 +110,19 @@ const std::string& BootLanguage();
 bool HasLanguages();  // language.cpp
 inline std::atomic<float> g_fps{0};  // from the host, for the game's own counter
 inline std::atomic<bool> g_hdr_display{false};  // the window's display has Windows HDR on, from the renderer
+inline std::atomic<bool> g_raytracing_available{false};  // DXR device and shaders initialized by the renderer
+inline std::atomic<bool> g_fsr_available{false};
+inline std::atomic<bool> g_fsr_active{false};
+inline std::mutex g_fsr_providers_mutex;
+inline std::vector<std::string> g_fsr_providers;
+inline std::vector<std::string> FsrProviders() {
+    std::lock_guard lock(g_fsr_providers_mutex);
+    return g_fsr_providers;
+}
+inline void PublishFsrProviders(std::vector<std::string> names) {
+    std::lock_guard lock(g_fsr_providers_mutex);
+    g_fsr_providers = std::move(names);
+}
 inline std::atomic<bool> g_hide_hud{false};  // the toggle HUD key: the gameplay HUD is not drawn
 inline std::atomic<bool> g_focus_paused{false};  // the game thread waits for the window's focus
 inline std::atomic<uint32_t> g_focus_pauses{0};  // focus pauses ended so far

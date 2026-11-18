@@ -28,3 +28,7 @@ black.toml
 
 # Local temporary folder
 .local
+
+# Python tooling caches
+__pycache__/
+*.pyc

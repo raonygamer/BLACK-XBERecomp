@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.25)
+project(texture_map_test LANGUAGES CXX)
+add_executable(texture_map_test texture_map_test.cpp)
+target_compile_features(texture_map_test PRIVATE cxx_std_17)
+target_include_directories(texture_map_test PRIVATE ../../src)
+enable_testing()
+add_test(NAME texture_map COMMAND texture_map_test)

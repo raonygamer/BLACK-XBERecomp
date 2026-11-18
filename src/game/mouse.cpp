@@ -9,11 +9,13 @@
 
 #include "common/gyro.h"
 #include "common/menu.h"
+#include "common/debug.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "game/flash.h"
 #include "game/layout.h"
+#include "d3d/occlusion.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -65,6 +67,7 @@ void UpdateSway(X86Context& ctx, float yaw, float pitch) {
 
 // esi the player's controller. The game adds the stick, clamps the pitch and wraps the yaw after this.
 void MouseLook(X86Context& ctx, uint8_t*) {
+    if (debug::BlocksInput()) return;
     float yaw = 0.0f;
     float pitch = 0.0f;
     float dx;
@@ -349,6 +352,13 @@ void Menu(X86Context& ctx, uint32_t ui) {
     const char* name = static_cast<const char*>(HostPtr(ui + kPageName));
     bool menu = IsMenuPage(name);
     input::SetMenu(menu);
+    static bool paused_scene = false;
+    uint32_t game_object = R32(kGame);
+    bool in_level = game_object && R32(game_object + kGameState) != game_object + kFrontEnd;
+    // Keep the snapshot while navigating pause subpages, release it on resume
+    // or when the native state returns to the front end.
+    paused_scene = in_level && menu && (paused_scene || _strnicmp(name, "Pause", 5) == 0);
+    d3d::PauseScene(paused_scene);
     int wheel = input::TakeWheel();
     Pointer p;
     bool pointer = menu && !game::OptionsCapturing() && input::Cursor(p.x, p.y, p.down);
