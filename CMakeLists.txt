@@ -27,7 +27,7 @@ list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/d3d12|g
 file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp)
 list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/game/")
 # gyro aiming and the compiler window read the controllers through SDL
-set_source_files_properties(src/common/gyro.cpp src/app/game_code.cpp
+set_source_files_properties(src/common/controller.cpp src/common/gyro.cpp src/app/game_code.cpp
                             PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 
 # partitions as config/game.toml sets them
@@ -67,7 +67,7 @@ add_custom_target(build_info
 # version.rc also embeds src/common/europe.patch
 set_source_files_properties(src/common/version.rc PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_CURRENT_SOURCE_DIR}/src/common"
-    OBJECT_DEPENDS "${BUILD_INFO};${CMAKE_CURRENT_SOURCE_DIR}/src/common/europe.patch")
+    OBJECT_DEPENDS "${BUILD_INFO};${CMAKE_CURRENT_SOURCE_DIR}/src/common/europe.patch;${CMAKE_CURRENT_SOURCE_DIR}/src/common/prompt_art.bin")
 target_sources(Black PRIVATE src/common/version.rc)
 add_dependencies(Black build_info)
 set_target_properties(Black PROPERTIES OUTPUT_NAME BLACK)

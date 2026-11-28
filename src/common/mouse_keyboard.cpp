@@ -1,5 +1,6 @@
 // the keyboard and mouse as the controller on port 0
 #include "common/mouse_keyboard.h"
+#include "common/controller.h"
 
 #include <algorithm>
 #include <array>
@@ -425,7 +426,7 @@ void SeenPad(const Pad& p) {
     auto pressed = [](uint8_t a) { return a > kAnalogPushed; };
     bool analog = std::any_of(std::begin(p.analog), std::end(p.analog), pressed);
     bool sticks = pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry);
-    if (p.buttons || analog || sticks) SetKeyboard(false);
+    if (p.buttons || analog || sticks || controller::AimPressure() > 0) SetKeyboard(false);
 }
 
 void SetMenu(bool menu) {
@@ -433,6 +434,7 @@ void SetMenu(bool menu) {
 }
 
 bool KeyboardActive() { return g_keyboard; }
+bool InMenu() { return g_menu.load(); }
 bool CursorShown() { return g_menu && g_keyboard; }
 
 bool Cursor(float& x, float& y, bool& down) {

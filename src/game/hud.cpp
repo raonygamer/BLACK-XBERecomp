@@ -152,7 +152,9 @@ void ScaleQuad(float* q, int axis, float scale) {
 // The film quad covers the frame, shown as wide as the output. A menu's film stays stretched, no wider than 16:9.
 // Filled, a film is made taller about the middle so it fills the screen, top and bottom cut; else narrowed to 4:3.
 // The EA intro is always 4:3: filling cuts its text
+bool DrawHudGlyphs(X86Context& ctx);
 X86_FUNC(sub_000D6C00) {
+    if (DrawHudGlyphs(ctx)) return;
     uint32_t quads = R32(ctx.esp + 8);
     if (g_film == Film::None && g_inset > 0) {
         SavedUv uv(ctx, quads * 2);

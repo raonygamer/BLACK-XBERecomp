@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "app/app.h"
+#include "common/controller.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/debug.h"
@@ -168,12 +169,50 @@ constexpr uint32_t kPlayerFireRequest = 0x32C;
 
 // The zoom of the aim grows or shrinks by a fixed share a frame
 void ZoomStep(X86Context& ctx, uint8_t*) {
-    float old = G<float>(R32(ctx.ecx + kWeaponOwner) + kPlayerZoom);
-    float now = ctx.xmm[0].f[0];
-    if (now == old || old <= 0) return;
-    bool out = !G<uint8_t>(ctx.ecx + 0x105) && old > 1;  // back towards 1
-    ctx.xmm[0].f[0] = out ? 1 + (old - 1) * std::pow((now - 1) / (old - 1), FrameShare())
-                          : old * std::pow(now / old, FrameShare());
+    uint32_t weapon = ctx.ecx;
+    uint32_t owner = R32(weapon + kWeaponOwner);
+    float old = G<float>(owner + kPlayerZoom);
+    float& next = ctx.xmm[0].f[0];
+    if (old <= 0) return;
+    bool aiming = G<uint8_t>(weapon + 0x105);
+    if (next != old) {
+        next = !aiming && old > 1
+            ? 1 + (old - 1) * std::pow((next - 1) / (old - 1), FrameShare())
+            : old * std::pow(next / old, FrameShare());
+    }
+    if (owner != R32(kWorld) + kWorldPlayer || R32(owner + kPlayerWeapon) != weapon) return;
+    int weapon_id = G<uint8_t>(weapon);
+    controller::Equipped(weapon_id);
+
+    float pressure = controller::AimPressure();
+    if (!aiming || pressure <= 0 || input::KeyboardActive()) return;
+    uint32_t data = R32(weapon + kWeaponData);
+    if (!data) return;
+    bool scoped = G<uint8_t>(data + 0xc0);
+    unsigned stage = G<uint8_t>(weapon + 0x102);
+    if (scoped && (!G<uint8_t>(weapon + 0x107) || (stage != 1 && stage != 2))) return;
+    if (weapon_id == controller::kWA2000 && scoped) {
+        // First-stage travel eases up to the native 2x lens. Crossing the
+        // midpoint break selects the 5x lens and its matching scope display.
+        bool high = pressure >= 0.5f;
+        G<uint8_t>(weapon + 0x102) = high ? 2 : 1;
+        float target = high ? G<float>(data + 0xb8)
+                            : 1 + 2 * pressure * (G<float>(data + kDataAimZoom) - 1);
+        if (old < target)
+            next = std::min(target, old * std::pow(1 + G<float>(data + 0xbc), FrameShare()));
+        else
+            next = std::max(target, old * std::pow(1 - G<float>(data + 0xbc), FrameShare()));
+        return;
+    }
+    if (pressure >= 1) return;
+    float full = G<float>(data + (scoped && stage == 2 ? 0xb8 : kDataAimZoom));
+    if (full <= 1) return;
+    float target = 1 + pressure * (full - 1);
+    if (old <= target) next = std::min(next, target);
+    else {
+        float release = 1 + (old - 1) * std::pow(1 - G<float>(0x295CB8), FrameShare());
+        next = std::max(target, std::min(next, release));
+    }
 }
 
 constexpr float kHalf = 3.14159265f / 360.0f;
@@ -367,7 +406,17 @@ X86_FUNC(sub_001EEFD0) {
     float& wait = G<float>(weapon + kWeaponWait);
     float rest = wait;
     float dt = Dt();
+    const uint32_t player = Player();
+    const bool equipped = R32(weapon + kWeaponOwner) == player && R32(player + kPlayerWeapon) == weapon;
+    const uint32_t primary = equipped ? R32(weapon + 0xf4) : 0;
+    const uint32_t secondary = equipped ? R32(weapon + 0xf8) : 0;
+    // The firing path at 0x1ef54d selects this mode record and loads its shot interval at 0x1efca3.
+    const uint16_t rounds = primary ? G<uint16_t>(primary + 0x18) : 0;
+    const uint32_t reserve = secondary ? R32(secondary + 0x14) : 0;
     __imp__sub_001EEFD0(ctx, base);
+    if ((primary && R32(weapon + 0xf4) == primary && G<uint16_t>(primary + 0x18) + 1 == rounds) ||
+        (secondary && reserve && R32(weapon + 0xf8) == secondary && R32(secondary + 0x14) == reserve - 1))
+        controller::Shot(G<uint8_t>(weapon), wait);
     uint32_t me = R32(weapon + kWeaponOwner);
     if (me == Player()) {
         if (R32(weapon + kWeaponState) != 1 || wait != rest) g_idle_early = false;
@@ -645,7 +694,8 @@ static bool SkipPressed() {
     bool down = input::LeftButton();
     for (int port = 0; port < 4; port++) {
         input::Pad pad = input::Poll(port);
-        down |= pad.analog[0] || (pad.buttons & 0x10);
+        down |= controller::SkipHeld(port);
+        if (port == 0 && input::KeyboardActive()) down |= pad.analog[0] || (pad.buttons & 0x10);
     }
     bool pressed = down && !held;
     held = down;

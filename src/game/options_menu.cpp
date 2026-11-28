@@ -11,11 +11,13 @@
 #include <vector>
 
 #include "common/menu.h"
+#include "common/controller.h"
 #include "common/mouse_keyboard.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/flash.h"
 #include "game/layout.h"
+#include "game/menu_icons.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -138,6 +140,7 @@ struct Page {
     float value_x = 0;  // the values' column, past the widest name
     std::vector<const Row*> rows;  // null restores the defaults
     int capture = 0;  // a key binding: 1 the keys come up, 2 the next key binds or Escape leaves, 3 they come up again
+    controller::Capture pad_capture;
     size_t bind = 0;  // its row
 };
 Page g_page;     // game thread
@@ -338,7 +341,7 @@ std::string NameText(const Row* row) { return app::Ui(row ? row->label : "RESTOR
 // what row i of the page shows as its value
 std::string ValueText(const Page& p, size_t i) {
     const Row* row = p.rows[i];
-    if ((p.capture == 1 || p.capture == 2) && p.bind == i) return app::Ui("PRESS A KEY");
+    if ((p.capture == 1 || p.capture == 2) && p.bind == i) return app::Ui(row->kind == app::rows::Kind::PadBind ? "PRESS A BUTTON" : "PRESS A KEY");
     if (!row || row->kind == app::rows::Kind::Heading) return " ";
     std::string value = app::rows::Value(*row);
     // key names as they are
@@ -488,6 +491,14 @@ void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, ui
 void UpdateCapture(uint32_t ui, uint32_t id) {
     Page& p = g_page;
     int vk = input::PressedKey();
+    const Row& row = *p.rows[p.bind];
+    if (row.kind == app::rows::Kind::PadBind) {
+        int physical = p.pad_capture.Poll(vk == kEscape);
+        if (physical >= 0) app::rows::SetPadBinding(row.id, physical);
+        if (p.pad_capture.done) p.capture = 0;
+        W32(ui + kMenuInput, 0);
+        return;
+    }
     if (p.capture == 2 && vk) {
         if (vk != kEscape) input::Bind(size_t(p.rows[p.bind]->id), vk);
         p.capture = 3;
@@ -536,6 +547,7 @@ void ApplyRowInput(size_t slot, uint32_t id, bool locked) {
         g_group = row;
         g_next = p.mode;
     } else if (id == kInputConfirm && row) {
+        p.pad_capture = {};
         p.capture = 1;
         p.bind = p.top + slot;
     } else if (id == kInputConfirm) {
@@ -559,7 +571,7 @@ void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clea
 }
 
 // the title, the rows' names and values
-void UpdateTexts(const Page& p) {
+void UpdateTexts(X86Context& ctx, const Page& p) {
     // a value lights up with its name: a clip's matrix, then its colours
     constexpr uint32_t kMatrixAndColours = 0x38;
     Write(g_fields[kTitle], app::Ui(g_group ? g_group->label : kCaptions[p.mode - 1]));
@@ -567,6 +579,15 @@ void UpdateTexts(const Page& p) {
         const Row* row = p.rows[p.top + i];
         Write(g_fields[kName + i], NameText(row));
         Write(g_fields[kValue + i], ValueText(p, p.top + i));
+        if (row && !(p.capture && p.bind == p.top+i)) {
+            const prompts::Icon* art = nullptr;
+            if (row->kind == app::rows::Kind::PadBind) art = prompts::Find(controller::Button(row->id).icon);
+            if (row->kind == app::rows::Kind::Bind) {
+                std::string key = app::rows::Value(*row);
+                if (key != "UNBOUND") art = prompts::Key(key.substr(0, key.find('/')));
+            }
+            if (art) game::PlaceMenuIcon(ctx, p.value[i], art, true);
+        }
         uint32_t from = flash::FirstChild(p.name[i]);
         uint32_t to = flash::FirstChild(p.value[i]);
         if (!from || !to) continue;
@@ -623,7 +644,7 @@ void Tick(X86Context& ctx, uint32_t ui) {
     } else if (slot < p.slots) {
         UpdateRow(ctx, ui, slot, id, clear);
     }
-    UpdateTexts(p);
+    UpdateTexts(ctx, p);
     if (slot >= p.slots) return;
     float right = std::max(p.host->bar.tick, Reach(ctx, p, focus));
     StretchBar(ctx, p, root, right);
@@ -636,6 +657,7 @@ void Tick(X86Context& ctx, uint32_t ui) {
 void OptionsMenu(X86Context& ctx, uint8_t*) {
     X86Context saved = ctx;
     Tick(ctx, ctx.ebp);
+    game::EndMenuIcons();
     ctx = saved;
 }
 

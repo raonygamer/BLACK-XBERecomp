@@ -16,12 +16,12 @@ constexpr uint32_t kProjection = 0x297720;  // camera to screen, written only by
 namespace game {
 bool RayEffectsRequested() {
     const auto& o = Opt();
-    if (o.shader_preset == 1) return false;
+    if (!o.AllowsRayTracing()) return false;
     return o.raytraced_ao || o.raytraced_reflections || o.raytraced_shadows ||
            o.raytraced_volumetrics || o.raytraced_gi || o.raytracing_debug;
 }
 void OcclusionAfterAlpha() {
-    if (RayEffectsRequested() || Opt().shader_preset)
+    if (RayEffectsRequested() || Opt().EnhancedShaders())
         d3d::Occlusion(&G<float>(kProjection), Opt().ambient_occlusion == 2, d3d::SceneCheckpoint::RayEffects);
     else if (d3d::TemporalInputsRequested())
         d3d::Occlusion(&G<float>(kProjection), false, d3d::SceneCheckpoint::TemporalOnly);
@@ -32,6 +32,6 @@ void AmbientOcclusion(X86Context&, uint8_t*) {
     if (game::RayEffectsRequested() && (game::Opt().shader_preset != 2 || game::Opt().raytraced_ao)) return;
     const auto& options = game::Opt();
     uint32_t mode = options.ambient_occlusion;
-    if (mode)
+    if (mode && options.shader_preset != game::kNativePreset)
         d3d::Occlusion(&G<float>(kProjection), mode == 2);
 }

@@ -8,12 +8,14 @@
 #include <cstring>
 
 #include "common/gyro.h"
+#include "common/controller.h"
 #include "common/menu.h"
 #include "common/debug.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "game/flash.h"
+#include "game/menu_icons.h"
 #include "game/layout.h"
 #include "d3d/occlusion.h"
 #include "xdk/hle.h"
@@ -113,6 +115,11 @@ constexpr uint32_t kHoldAimWeapon = 0x18;  // esp offset of the weapon at the ho
 // ebx the player's controller past the game's toggle aim, scopes and all.
 // A toggle on a weapon that cannot aim would stay on and aim the next weapon.
 void HoldAim(X86Context& ctx, uint8_t*) {
+    float pressure = controller::AimPressure();
+    if (!input::KeyboardActive() && pressure >= 0) {
+        G<uint8_t>(ctx.ebx + kControllerAimWanted) = pressure > 0 && CanAim(R32(ctx.esp + kHoldAimWeapon));
+        return;
+    }
     bool hold = input::KeyboardActive() ? game::Opt().hold_aim : game::Opt().controller_hold_aim;
     if (!hold && CanAim(R32(ctx.esp + kHoldAimWeapon))) return;
     G<uint8_t>(ctx.ebx + kControllerAimWanted) = G<uint8_t>(ctx.ebx + kControllerAimHeld);
@@ -144,7 +151,9 @@ uint32_t Page(uint32_t ui) {
 }
 
 // a clip's box on the stage; false when hidden or empty
-bool Box(X86Context& ctx, uint32_t clip, float box[4]) {
+} // namespace
+
+bool game::ClipBox(X86Context& ctx, uint32_t clip, float box[4], bool ignore_self) {
     static const uint32_t out = mem::AllocSystem(16);
     ctx.eax = out;
     ctx.ecx = clip;
@@ -154,7 +163,7 @@ bool Box(X86Context& ctx, uint32_t clip, float box[4]) {
     if (r[2] < r[0] || r[3] < r[1]) return false;
     float x[4] = {r[0], r[2], r[0], r[2]};
     float y[4] = {r[1], r[1], r[3], r[3]};
-    bool shown = R32(clip + flash::kClipFlags) & flash::kClipShown;
+    bool shown = ignore_self || R32(clip + flash::kClipFlags) & flash::kClipShown;
     int depth = 0;
     for (uint32_t parent = R32(clip + flash::kClipParent); parent && depth < 32; depth++) {
         float m[6];
@@ -174,9 +183,10 @@ bool Box(X86Context& ctx, uint32_t clip, float box[4]) {
     return shown;
 }
 
+namespace {
 bool Over(X86Context& ctx, uint32_t clip, float x, float y, float pad = 0.0f, float* across = nullptr) {
     float box[4];
-    if (!IsClip(clip) || !Box(ctx, clip, box)) return false;
+    if (!IsClip(clip) || !game::ClipBox(ctx, clip, box)) return false;
     if (across) *across = (x - box[0]) / std::max(box[2] - box[0], 1.0f);
     return x >= box[0] - pad && x <= box[2] + pad && y >= box[1] - pad && y <= box[3] + pad;
 }

@@ -23,7 +23,8 @@ set(SDL_GPU OFF CACHE BOOL "" FORCE)
 set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 # guest threads read the pads, which SDL's debug-only main thread checks reject
 set(SDL_ASSERTIONS release CACHE STRING "" FORCE)
-FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.16 GIT_SHALLOW TRUE)
+FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.16 GIT_SHALLOW TRUE
+    PATCH_COMMAND ${CMAKE_COMMAND} -DSDL_SOURCE=<SOURCE_DIR> -P ${CMAKE_CURRENT_LIST_DIR}/DualSenseTransport.cmake)
 FetchContent_MakeAvailable(zydis tomlplusplus imgui SDL3)
 
 # What the game needs to build its code on the player's PC (runtime/app/game_code.cpp), beside the executables: the

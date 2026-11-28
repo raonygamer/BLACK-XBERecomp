@@ -17,6 +17,8 @@ inline constexpr const char* kLanguages[] = {"int", "fra", "deu", "ita", "esp"};
 inline constexpr float kGameDeadZone = 0.2f;  // each stick axis: pad+0xCC, set at 0xC2857
 inline constexpr bool kCustomTexturesDefault = false;  // texture replacement, on in the SDK's settings
 
+inline constexpr uint32_t kNativePreset = 3;
+
 struct Options {
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     bool skip_intros = false;  // logos at boot and the film after pressing start
@@ -26,7 +28,9 @@ struct Options {
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     bool reload_blur = true;
     uint32_t ambient_occlusion = 0;  // screen space, from the scene's depth: 0 off, 1 SSAO, 2 GTAO
-    uint32_t shader_preset = 0;  // 1: shaders, RT off; 2: shaders with optional RT effects
+    uint32_t shader_preset = 0;  // 1: shaders, RT off; 2: shaders with optional RT effects; 3: native Xbox shading
+    bool EnhancedShaders() const { return shader_preset == 1 || shader_preset == 2; }
+    bool AllowsRayTracing() const { return shader_preset == 0 || shader_preset == 2; }
     uint32_t shader_saturation = 100;
     uint32_t shader_shadows = 100;
     uint32_t shader_reflections = 100;
@@ -98,6 +102,7 @@ struct Options {
     bool invert_controller_x = false;  // the Y axis is the game's own invert look
     float controller_dead_zone = 0.0f;  // 0 the game's own kGameDeadZone
     uint32_t rumble_intensity = 100;  // percent of the game's vibration
+    bool adaptive_triggers = true;
     gyro::Settings gyro;  // the controller's gyro turns the view, beside the right stick
     bool menu_animations = true;  // off: menu pages and the pause menu change without sliding in and out
     std::map<std::string, std::string> keys;  // action id to key names, absent is the default

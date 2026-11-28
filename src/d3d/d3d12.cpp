@@ -40,6 +40,7 @@
 #include "app/app.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/prompt_art.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/occlusion.h"
@@ -1489,6 +1490,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     }
 #endif
     CreateGammaLut();
+    prompts::PrepareUiAtlas();
     ImGui_ImplDX12_Init(dev_.Get(), kFrames, DXGI_FORMAT_B8G8R8A8_UNORM, ui_heap_.Get(),
                         ui_heap_->GetCPUDescriptorHandleForHeapStart(), ui_heap_->GetGPUDescriptorHandleForHeapStart());
     LoadSettings();
@@ -2540,13 +2542,13 @@ void D3D12Backend::Occlusion(const State& s, const float p[4 * kOcclusionRects])
 #ifdef BLACK_ENABLE_DXR
     bool traced = RayEffects(s, *rt, *ds, p);
     if (traced && game::Opt().raytracing_debug != 0) return;
-    if (traced && game::Opt().raytraced_ao && !game::Opt().shader_preset) return;
+    if (traced && game::Opt().raytraced_ao && !game::Opt().EnhancedShaders()) return;
 #endif
-    if (game::Opt().shader_preset && p[37] == float(d3d::SceneCheckpoint::RayEffects)) {
+    if (game::Opt().EnhancedShaders() && p[37] == float(d3d::SceneCheckpoint::RayEffects)) {
         ScreenEffects(s, *rt, *ds, p);
         return;
     }
-    if (!game::Opt().ambient_occlusion) return;
+    if (game::Opt().shader_preset == game::kNativePreset || !game::Opt().ambient_occlusion) return;
     const Viewport& v = s.viewport;
     D3D12_RECT rect = ViewRect(v, *rt);
     if (rect.right <= rect.left || rect.bottom <= rect.top || v.max_z <= v.min_z) return;
@@ -3635,7 +3637,7 @@ constexpr uint32_t kStencilReplace = 0x1E01;  // D3DSTENCILOP_REPLACE
 constexpr uint32_t kAlphaKillEnable = 4;      // D3DTALPHAKILL_ENABLE
 
 bool D3D12Backend::MarksOcclusion(const PsoKey& k) const {
-    bool active = game::Opt().shader_preset || (ao_frame_ != 0 && ao_frame_ == presents_);
+    bool active = game::Opt().EnhancedShaders() || (ao_frame_ != 0 && ao_frame_ == presents_);
 #ifdef BLACK_ENABLE_DXR
     active |= ray_effects_.Available() && RayTracingRequested();
 #endif
@@ -3657,7 +3659,7 @@ void KeyOcclusionMark(PsoKey& k) {
 #ifdef BLACK_ENABLE_DXR
     if (RayTracingRequested()) k.swmask |= kReflectionStencilBit | kMetalStencilBit;
 #endif
-    if (game::Opt().shader_preset) k.swmask |= kReflectionStencilBit | kMetalStencilBit | kFirstPersonStencilBit;
+    if (game::Opt().EnhancedShaders()) k.swmask |= kReflectionStencilBit | kMetalStencilBit | kFirstPersonStencilBit;
     k.sfail = kStencilKeep;
     k.szfail = kStencilKeep;
     k.spass = kStencilReplace;
@@ -4230,8 +4232,8 @@ void D3D12Backend::SetBlendFactorStencilRef(const State& s, const PsoKey& k) {
 #ifdef BLACK_ENABLE_FSR
         if (first_person_) ref |= kFirstPersonStencilBit;
 #endif
-        bool reflections = game::Opt().shader_preset != 0;
-        if (game::Opt().shader_preset && first_person_) ref |= kFirstPersonStencilBit;
+        bool reflections = game::Opt().EnhancedShaders();
+        if (game::Opt().EnhancedShaders() && first_person_) ref |= kFirstPersonStencilBit;
 #ifdef BLACK_ENABLE_DXR
         reflections |= RayTracingRequested();
 #endif
@@ -4309,7 +4311,7 @@ bool RayTracingRequested() {
     return false;
 #else
     const auto& o = game::Opt();
-    if (o.shader_preset == 1) return false;
+    if (!o.AllowsRayTracing()) return false;
     return o.raytraced_ao || o.raytraced_shadows || o.raytraced_reflections || o.raytraced_volumetrics || o.raytraced_gi || o.raytracing_debug != 0;
 #endif
 }
@@ -4319,7 +4321,7 @@ bool RayMaterialCapture() {
     return false;
 #else
     const auto& o = game::Opt();
-    if (o.shader_preset == 1) return false;
+    if (!o.AllowsRayTracing()) return false;
     return o.raytraced_reflections || o.raytracing_debug == 3 ||
         (o.raytracing_debug >= 7 && o.raytracing_debug <= 9) || o.raytracing_debug == 11;
 #endif
@@ -4328,9 +4330,9 @@ bool RayMaterialCapture() {
 bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const PsoKey& k, const DrawTextures& stages, uint64_t pixel_key) {
     ray_material_ = -1;
     ray_lightmap_ = -1;
-    ray_shading_ = game::Opt().shader_preset && pixel_key == 0xBC3D1429AB63D226ull ? 2.f : 0.f;
+    ray_shading_ = game::Opt().EnhancedShaders() && pixel_key == 0xBC3D1429AB63D226ull ? 2.f : 0.f;
     ray_glass_ = false;
-    bool capture = game::Opt().shader_preset && (game::Opt().shader_shadows || game::Opt().shader_shafts);
+    bool capture = game::Opt().EnhancedShaders() && (game::Opt().shader_shadows || game::Opt().shader_shafts);
 #ifdef BLACK_ENABLE_DXR
     capture |= game::g_raytracing_available.load() && ray_effects_.Available() && RayTracingRequested();
 #endif
@@ -4436,7 +4438,7 @@ bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const P
     // RT uses a fixed geometry-offset table. Raster shadows bind a texture per
     // range and do not share that limit. Texture changes can create many ranges
     // in foliage-heavy scenes even while the captured vertex count is small.
-    const bool raster_capture = game::Opt().shader_preset != 0 && !RayTracingRequested();
+    const bool raster_capture = game::Opt().EnhancedShaders() && !RayTracingRequested();
     if (!raster_capture && (f.ray_ranges.empty() ||
         f.ray_ranges.back().alpha != cutout || f.ray_ranges.back().glass != ray_glass_) &&
         f.ray_ranges.size() >= 256) return false;
@@ -4482,7 +4484,7 @@ bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const P
             LOGR("RT metal receiver: %llu vertices, base %.0f lightmap %.0f", (unsigned long long)n, ray_material_, ray_lightmap_);
         LOG_FIRST(2, "DXR: captured subtractive lightmap material");
     }
-    const int material = cutout && game::Opt().shader_preset ? int(ray_material_) : -1;
+    const int material = cutout && game::Opt().EnhancedShaders() ? int(ray_material_) : -1;
     if (!f.ray_ranges.empty() && f.ray_ranges.back().alpha == cutout &&
         f.ray_ranges.back().glass == ray_glass_ && f.ray_ranges.back().material == material)
         f.ray_ranges.back().count += uint32_t(n);
@@ -4806,7 +4808,7 @@ void D3D12Backend::FilterParticleLights() {
 }
 
 void D3D12Backend::CollectParticleLights(const State& s,const Assembled& a,uint32_t primitive,uint64_t key) {
-    if(!game::Opt().shader_preset||!game::Opt().shader_local_lights||primitive!=8||key!=0xB04C6549626342C1ull||
+    if(!game::Opt().EnhancedShaders()||!game::Opt().shader_local_lights||primitive!=8||key!=0xB04C6549626342C1ull||
        !s.rs[kRsZEnable]||SimpleState(s,kMZWriteEnable)||!SimpleState(s,kMBlendEnable)||
        SimpleState(s,kMSrcBlend)!=0x302||SimpleState(s,kMDestBlend)!=1||
        !OcclusionFits(bound_rt_,bound_ds_)||particle_projection_frame_!=presents_)return;
@@ -4876,7 +4878,7 @@ void D3D12Backend::CollectParticleLights(const State& s,const Assembled& a,uint3
 }
 
 void D3D12Backend::CollectBulb(const State& s,const Assembled& a,uint64_t key) {
-    if(!game::Opt().shader_preset||!game::Opt().shader_local_lights||
+    if(!game::Opt().EnhancedShaders()||!game::Opt().shader_local_lights||
        !OcclusionFits(bound_rt_,bound_ds_)||NearDepth(s)) return;
     if(bulb_frame_!=presents_){raster_native_lights_.clear();bulb_frame_=presents_;}
     for(unsigned slot=0;slot<s.lights.size();++slot) {
@@ -4954,7 +4956,7 @@ void D3D12Backend::DrawInternal(const State& s, uint32_t prim, uint32_t start, u
     PixelKey pk = MakePixelKey(s, stages.info);
     sh.near_depth = NearDepth(s);
     sh.pkey = Hash(&pk, sizeof(pk)) ^ (sh.near_depth ? kNearDepthSalt : 0);
-    if (sh.pkey == 0x92B2279A97F70C7Dull && !sh.near_depth &&
+    if (game::Opt().shader_preset != game::kNativePreset && sh.pkey == 0x92B2279A97F70C7Dull && !sh.near_depth &&
         s.rs[kRsZEnable] && !SimpleState(s,kMZWriteEnable) &&
         SimpleState(s,kMBlendEnable) && SimpleState(s,kMSrcBlend)==0x302 &&
         SimpleState(s,kMDestBlend)==0x303 &&
@@ -4965,7 +4967,7 @@ void D3D12Backend::DrawInternal(const State& s, uint32_t prim, uint32_t start, u
         if(cap_) fprintf(cap_, "Soft particles: matching depth snapshot, fade=%u cm opacity=%u%%\n",
             game::Opt().particle_fade,game::Opt().particle_opacity);
     }
-    if(game::Opt().shader_preset && game::Opt().shader_reflections &&
+    if(game::Opt().EnhancedShaders() && game::Opt().shader_reflections &&
         (sh.pkey==0xDF9D1BE3F48F0523ull || sh.pkey==0x3FDC6D5C848E72D0ull) && !sh.near_depth &&
         s.rs[kRsZEnable] && !SimpleState(s,kMZWriteEnable) &&
         SimpleState(s,kMBlendEnable) && SimpleState(s,kMSrcBlend)==0x302 &&
@@ -4973,7 +4975,7 @@ void D3D12Backend::DrawInternal(const State& s, uint32_t prim, uint32_t start, u
         sh.window_ssr=true;sh.pkey^=0xCF6D9728B031A455ull;
         if(cap_) fprintf(cap_,"Window SSR: pane derivatives and scene color/depth snapshot\n");
     }
-    if(game::Opt().shader_preset && (game::Opt().water_waves || game::Opt().water_reflections) &&
+    if(game::Opt().EnhancedShaders() && (game::Opt().water_waves || game::Opt().water_reflections) &&
         sh.pkey==0x59717C0F1858DBA6ull && sh.vkey==0x2A9A80B7D87CF1BAull &&
         !sh.near_depth && s.rs[kRsZEnable] && SimpleState(s,kMZWriteEnable) &&
         SimpleState(s,kMSrcBlend)==1 && SimpleState(s,kMDestBlend)==0 &&
@@ -4985,7 +4987,7 @@ void D3D12Backend::DrawInternal(const State& s, uint32_t prim, uint32_t start, u
     }
     // The captured water path repeats these strips with a paletted wave-alpha
     // modulation pass. Procedural water already supplies its shading and fog.
-    if(game::Opt().shader_preset && water_surface_frame_==presents_ &&
+    if(game::Opt().EnhancedShaders() && water_surface_frame_==presents_ &&
         sh.pkey==0x480F8358D2F21D45ull &&
         SimpleState(s,kMBlendEnable) && SimpleState(s,kMSrcBlend)==0x303 &&
         SimpleState(s,kMDestBlend)==0x302 && SimpleState(s,kMZWriteEnable) &&
@@ -5284,7 +5286,7 @@ void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
         if (count != kOcclusionRects || !rects) return;
         float p[4 * kOcclusionRects];
         std::memcpy(p, rects, sizeof(p));
-        if(game::Opt().shader_preset && p[37]==float(d3d::SceneCheckpoint::RayEffects) &&
+        if(game::Opt().EnhancedShaders() && p[37]==float(d3d::SceneCheckpoint::RayEffects) &&
             OcclusionFits(FindTarget(s.rt,false),FindTarget(s.zs,true))) {
             shader_scene_state_=s;
             std::copy_n(p,shader_scene_projection_.size(),shader_scene_projection_.begin());

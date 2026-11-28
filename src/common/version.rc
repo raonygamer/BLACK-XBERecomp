@@ -20,3 +20,4 @@ BEGIN
 END
 
 EUROPE RCDATA "europe.patch"
+PROMPTART RCDATA "prompt_art.bin"

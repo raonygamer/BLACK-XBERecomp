@@ -1,0 +1,118 @@
+// Inline prompt artwork in the game's 2D font renderer. Keep its pen, colour, shadow and batching.
+#include <array>
+#include "common/prompt_art.h"
+#include "game/layout.h"
+
+using namespace kernel;
+namespace {
+const prompts::Icon* Current(const X86Context& ctx) {
+    return prompts::FromCode(G<uint16_t>(R32(ctx.ebp + 0x0c)));
+}
+// An ordinary font glyph supplies advance and baseline; only its texture region changes.
+uint32_t Placeholder(uint32_t font) {
+    uint32_t glyph = R32(font + layout::kFontGlyphs + 'W' * 4);
+    uint32_t last = R32(font + layout::kFontLastGlyph);
+    while (glyph && glyph != last && G<uint16_t>(glyph + layout::kGlyphCode) != 'W') glyph += layout::kGlyphSize;
+    return glyph;
+}
+
+uint32_t Atlas() {
+    // 16 columns of 64-pixel cells in a 1024x1024 BGRA texture, Xbox Morton order.
+    static_assert(std::size(prompts::icons) <= 256);
+    static uint32_t atlas = [] {
+        uint32_t pixels = mem::AllocContiguous(1024*1024*4, 0, 0xffffffff, 4096);
+        uint32_t header = mem::AllocSystem(32);
+        if (!pixels || !header) return 0u;
+        uint32_t interleave[1024]{};
+        for (int i = 0; i < 1024; ++i)
+            for (int bit = 0; bit < 10; ++bit) interleave[i] |= ((i >> bit) & 1) << (bit*2);
+        auto* dst = static_cast<uint32_t*>(HostPtr(pixels));
+        std::fill_n(dst, 1024*1024, 0x00ffffff);
+        uint8_t alpha[64*64];
+        for (size_t i = 0; i < std::size(prompts::icons); ++i) {
+            prompts::ReadAlpha(prompts::icons[i], 1, alpha, 64);
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 64; ++x)
+                    dst[interleave[(i%16)*64+x] | (interleave[(i/16)*64+y]<<1)] =
+                        (uint32_t(alpha[y*64+x]) << 24) | 0xffffff;
+        }
+        W32(header, 0x40001);
+        W32(header + 4, mem::PhysicalFromVirtual(pixels));
+        W32(header + 12, 0x0aa10620);
+        return header;
+    }();
+    return atlas;
+}
+}
+void PromptGlyphMetrics(X86Context& ctx, uint8_t*) {
+    if (Current(ctx)) if (auto glyph = Placeholder(ctx.ebx)) ctx.esi = glyph;
+}
+void PromptGlyphTexture(X86Context& ctx, uint8_t*) {
+    if (Current(ctx)) if (auto texture = Atlas()) ctx.edi = texture;
+}
+void PromptGlyphUV(X86Context& ctx, uint8_t*) {
+    auto icon = Current(ctx);
+    if (!icon || !Atlas()) return;
+    int index = int(icon - prompts::icons);
+    float u = float((index % 16)*64)/1024;
+    float v = float((index / 16)*64)/1024;
+    G<float>(ctx.ebp-0x98) = u;
+    G<float>(ctx.ebp-0x94) = v;
+    G<float>(ctx.ebp-0x90) = u + 64.0f/1024;
+    G<float>(ctx.ebp-0x8c) = v + 64.0f/1024;
+}
+
+// The pickup renderer caches two UV corners per glyph for its shadow and colour
+// passes. Mark the completed quad in that cache, after all visibility tests.
+void HudGlyphUV(X86Context& ctx, uint8_t*) {
+    auto icon = prompts::FromCode(G<uint16_t>(R32(ctx.ebp - 8)));
+    if (icon && Atlas()) G<float>(ctx.ebx - 8) = -2.0f - float(icon - prompts::icons);
+}
+
+bool DrawHudGlyphs(X86Context& ctx) {
+    constexpr uint32_t points = 0x2edb00, coords = 0x2eeae0;
+    if (ctx.eax != points || R32(ctx.esp + 12) != coords || R32(ctx.esp) == 0xfffffff0) return false;
+    uint32_t count = R32(ctx.esp + 8);
+    uint32_t offset = R32(ctx.esp + 4);
+    uint32_t font = R32(0x56ef30);
+    auto draw = [&](uint32_t first, uint32_t length) {
+        if (!length) return;
+        X86Context call = ctx;
+        call.eax = points + first * 16;
+        CallGuest(call, 0xd6c00, {offset, length, coords + first * 16});
+    };
+    auto bind = [&](uint32_t texture) {
+        X86Context call = ctx;
+        if (R32(0x2f3710)) CallGuest(call, 0xd4c50, {});
+        W32(0x56ef30, texture);
+        CallGuest(call, 0x29ef0, {});
+    };
+    uint32_t cursor = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        auto& uv = G<std::array<float, 4>>(coords + i * 16);
+        if (!(uv[0] <= -2 && uv[0] > -2 - float(std::size(prompts::icons)))) continue;
+        unsigned index = unsigned(-2 - uv[0]);
+        auto saved = uv;
+        draw(cursor, i - cursor);
+        bind(Atlas());
+        float u = float(index % 16) / 16, v = float(index / 16) / 16;
+        constexpr float side = 1.0f / 16;
+        uv = {u, v, u + side, v + side};
+        // The missing-character slot is tall and narrow. Centre the square art
+        // on its baseline box, allowing for the padding built into PromptFont.
+        auto& xy = G<std::array<float, 4>>(points + i * 16);
+        auto original = xy;
+        float half = (xy[3] - xy[1]) * 0.625f;
+        float x = (xy[0] + xy[2]) * 0.5f, y = (xy[1] + xy[3]) * 0.5f;
+        xy = {x - half, y - half, x + half, y + half};
+        draw(i, 1);
+        xy = original;
+        uv = saved;
+        bind(font);
+        cursor = i + 1;
+    }
+    if (!cursor) return false;
+    draw(cursor, count - cursor);
+    ctx.esp += 4;
+    return true;
+}

@@ -24,6 +24,11 @@
 #include <imgui.h>
 
 #include "app/app.h"
+#include "common/controller.h"
+#include "common/prompt_art.h"
+#include "common/prompt_ui.h"
+#include "common/aspect.h"
+#include "game/menu_icons.h"
 #include "audio/output.h"
 #include "common/gyro.h"
 #include "common/menu.h"
@@ -198,7 +203,14 @@ void FillItem() {
 }
 
 // label left, arrows and value right, the row is the only nav stop
-int OptionRow(const char* label, const char* value) {
+bool DrawPrompt(std::string_view name, ImVec2 pos, float size) {
+    auto icon = prompts::Find(name);
+    if (!icon) return false;
+    prompts::DrawUiIcon(*icon, ImGui::GetWindowDrawList(), pos, size);
+    return true;
+}
+
+int OptionRow(const char* label, const char* value, const char* icon = nullptr) {
     const ImGuiStyle& style = ImGui::GetStyle();
     RowBox box = MeasureRow();
     ImGui::PushID(label);
@@ -215,8 +227,13 @@ int OptionRow(const char* label, const char* value) {
     ImGui::SetCursorPos(ImVec2(block_x, box.row_y));
     if (ImGui::ArrowButton("##dec", ImGuiDir_Left)) step = -1;
     float value_x = block_x + box.row_h + style.ItemSpacing.x;
-    float pad = (box.value_w - ImGui::CalcTextSize(value).x) * 0.5f;
+    float iconWidth = icon ? box.row_h + style.ItemSpacing.x : 0;
+    float pad = (box.value_w - iconWidth - ImGui::CalcTextSize(value).x) * 0.5f;
     ImGui::SetCursorPos(ImVec2(value_x + std::max(pad, 0.0f), box.row_y));
+    if (icon) {
+        DrawPrompt(icon, ImGui::GetCursorScreenPos(), box.row_h);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + iconWidth);
+    }
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(value);
     ImGui::SetCursorPos(ImVec2(value_x + box.value_w + style.ItemSpacing.x, box.row_y));
@@ -250,7 +267,7 @@ enum RowId { kDisplayMode, kResolution, kRenderResolution, kMaxFps, kVsync, kFps
              kControllerVertical, kPadAimHorizontal, kPadAimVertical, kInvertPadX, kTextureReplacement,
              kTextureDumping, kDumpFormat, kDeadZone, kRaytracedAo, kRaytracedReflections, kRaytracedShadows,
              kRaytracingQuality, kRaytracedVolumetrics, kSunColor, kSunAzimuth, kSunElevation, kSunRadius,
-             kRaytracedGi, kRaytracingDebug, kVolumeIntensity, kVolumeDensity, kVolumeDistance, kFsrQuality, kFsrProvider, kFsrScale, kFsrSharpness, kShaderPreset, kShaderSaturation, kShaderShadows, kShaderReflections, kShaderBounce, kShaderLocalLights, kShaderLocalFog, kShaderShafts, kShadowResolution, kShadowSoftness, kShadowDistance, kShadowCoverage, kShaderVolumeSteps, kShaderVolumeDensity, kShaderVolumeDistance, kReflectionSteps, kReflectionDistance, kBounceRadius, kBounceSamples, kAoStrength, kAoRadiusControl, kParticleFade, kParticleOpacity, kVolumeSmoothing, kWaterWaves, kWaterSpeed, kWaterScale, kWaterReflections };
+             kRaytracedGi, kRaytracingDebug, kVolumeIntensity, kVolumeDensity, kVolumeDistance, kFsrQuality, kFsrProvider, kFsrScale, kFsrSharpness, kShaderPreset, kShaderSaturation, kShaderShadows, kShaderReflections, kShaderBounce, kShaderLocalLights, kShaderLocalFog, kShaderShafts, kShadowResolution, kShadowSoftness, kShadowDistance, kShadowCoverage, kShaderVolumeSteps, kShaderVolumeDensity, kShaderVolumeDistance, kReflectionSteps, kReflectionDistance, kBounceRadius, kBounceSamples, kAoStrength, kAoRadiusControl, kParticleFade, kParticleOpacity, kVolumeSmoothing, kWaterWaves, kWaterSpeed, kWaterScale, kWaterReflections, kAdaptiveTriggers, kTriggerWeapon, kTriggerAim, kTriggerFire, kTriggerRecoil, kTriggerDuration, kAimMode, kFireMode, kAimPoint, kFirePoint, kFollowResistance };
 
 using rows::Kind;
 using rows::Row;
@@ -366,6 +383,35 @@ constexpr Row kControllerRows[] = {
     {Kind::Value, kAimAssist, "AIM ASSIST"},
     {Kind::Value, kDeadZone, "DEADZONE"},
     {Kind::Value, kRumbleIntensity, "RUMBLE INTENSITY"},
+    {Kind::Heading, -1, "ADAPTIVE TRIGGERS"},
+    {Kind::Value, kAdaptiveTriggers, "ENABLE TRIGGER EFFECTS"},
+    {Kind::Value, kTriggerWeapon, "WEAPON"},
+    {Kind::Value, kAimMode, "AIM TRIGGER MODE"},
+    {Kind::Value, kAimPoint, "AIM ACTIVATION POINT"},
+    {Kind::Value, kTriggerAim, "AIM RESISTANCE"},
+    {Kind::Value, kFireMode, "FIRE TRIGGER MODE"},
+    {Kind::Value, kFirePoint, "FIRE ACTIVATION POINT"},
+    {Kind::Value, kFollowResistance, "WAIT FOR TRIGGER RESISTANCE"},
+    {Kind::Value, kTriggerFire, "FIRE RESISTANCE"},
+    {Kind::Value, kTriggerRecoil, "RECOIL STRENGTH"},
+    {Kind::Value, kTriggerDuration, "PULSE (% OF SHOT INTERVAL)"},
+    {Kind::Heading, -1, "BUTTON BINDINGS"},
+    {Kind::PadBind, 0, "RELOAD"},
+    {Kind::PadBind, 1, "MELEE"},
+    {Kind::PadBind, 2, "INTERACT"},
+    {Kind::PadBind, 3, "TOGGLE SUPPRESSOR"},
+    {Kind::PadBind, 4, "BLACK BUTTON"},
+    {Kind::PadBind, 5, "NEXT MUSIC TRACK"},
+    {Kind::PadBind, 6, "THROW GRENADE"},
+    {Kind::PadBind, 7, "FIRE"},
+    {Kind::PadBind, 8, "FIRING MODE / SCOPE ZOOM"},
+    {Kind::PadBind, 9, "HEALTH PACK"},
+    {Kind::PadBind, 10, "CHANGE WEAPON DOWN"},
+    {Kind::PadBind, 11, "CHANGE WEAPON UP"},
+    {Kind::PadBind, 12, "PAUSE MENU"},
+    {Kind::PadBind, 13, "OBJECTIVES"},
+    {Kind::PadBind, 14, "CROUCH"},
+    {Kind::PadBind, 15, "AIM"},
     {Kind::Heading, -1, "GYRO"},
     {Kind::Value, kGyroAiming, "GYRO AIMING"},
     {Kind::Value, kGyroSensitivity, "GYRO SENSITIVITY"},
@@ -399,6 +445,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kTextureDumping: return &s.dump_textures;
         case kInvertPadX: return &o.invert_controller_x;
         case kHoldAim: return &o.hold_aim;
+        case kAdaptiveTriggers: return &o.adaptive_triggers;
         case kControllerHoldAim: return &o.controller_hold_aim;
         case kGyroAiming: return &o.gyro.enabled;
         case kAimAssist: return &o.aim_assist;
@@ -418,13 +465,16 @@ bool RaytracingRow(int id) {
 
 // Unavailable output features remain saved, but cannot be changed in the menu.
 bool Greyed(int id) {
-    return ((id == kShaderSaturation || id == kShaderShadows || id == kShaderReflections ||
+    return (game::Opt().shader_preset == game::kNativePreset &&
+            (id == kAmbientOcclusion || id == kAoStrength || id == kAoRadiusControl ||
+             id == kParticleFade || id == kParticleOpacity || (id >= kWaterWaves && id <= kWaterReflections))) ||
+           ((id == kShaderSaturation || id == kShaderShadows || id == kShaderReflections ||
              id == kShaderBounce || id == kShaderLocalLights || id == kShaderLocalFog || id == kShaderShafts || id == kVolumeSmoothing ||
-             (id >= kShadowResolution && id <= kBounceSamples)) && !game::Opt().shader_preset) ||
+             (id >= kShadowResolution && id <= kBounceSamples)) && !game::Opt().EnhancedShaders()) ||
            ((id == kFsrQuality || id == kFsrProvider || id == kFsrScale || id == kFsrSharpness) && !game::g_fsr_available) ||
            (id == kRenderResolution && game::g_fsr_active) ||
            (id == kHdrOutput && !game::g_hdr_display) ||
-           (RaytracingRow(id) && (!game::g_raytracing_available || game::Opt().shader_preset == 1));
+           (RaytracingRow(id) && (!game::g_raytracing_available || !game::Opt().AllowsRayTracing()));
 }
 
 std::string g_display_monitor;  // the held monitor, beside the held display settings
@@ -689,15 +739,16 @@ bool StepGraphicsRow(int id, int step, Settings& s, char (&text)[64]) {
             std::snprintf(text,sizeof(text),"%u%%",o.water_reflections);
             return true;
         case kShaderPreset: {
-            constexpr uint32_t modes[] = {0, 1, 2};
+            constexpr uint32_t modes[] = {0, 1, 2, game::kNativePreset};
+            constexpr const char* names[] = {"CUSTOM / RAY TRACING", "SHADERS (RT OFF)", "HYBRID (CHOOSE RT EFFECTS)", "NATIVE"};
             auto previous=o.shader_preset;
             auto selected = StepTable(modes, o.shader_preset, step);
             if(step && o.shader_preset==2 && previous!=2) {
                 o.raytraced_ao=o.raytraced_shadows=o.raytraced_reflections=o.raytraced_volumetrics=o.raytraced_gi=false;
                 o.raytracing_debug=0;
             }
-            if (step && o.shader_preset) o.ambient_occlusion = 2;
-            std::snprintf(text, sizeof(text), "%s", selected==2 ? "HYBRID (CHOOSE RT EFFECTS)" : selected ? "SHADERS (RT OFF)" : "CUSTOM / RAY TRACING");
+            if (step && o.EnhancedShaders()) o.ambient_occlusion = 2;
+            std::snprintf(text, sizeof(text), "%s", names[selected]);
             return true;
         }
         case kShaderShadows:
@@ -827,6 +878,49 @@ void StepInputRow(int id, int step, char (&text)[64]) {
         else StepSensitivity(*sensitivity, step, text);
         return;
     }
+    static int weapon = 0;
+    if (id == kTriggerWeapon) {
+        weapon = StepIndex(weapon, step, controller::weapon_count);
+        std::snprintf(text, sizeof(text), "%s", controller::weapons[weapon].label);
+        return;
+    }
+    if (id == kAimMode || id == kFireMode) {
+        auto profile = controller::Profile(weapon);
+        constexpr const char* aim[] = {"LINEAR", "MIDPOINT DETENT", "CONSTANT", "OFF"};
+        constexpr const char* fire[] = {"KICKBACK", "VIBRATION", "RESISTANCE", "OFF"};
+        int mode = StepIndex(id == kAimMode ? int(profile.aim_mode) : int(profile.fire_mode), step, 4);
+        if (step) {
+            if (id == kAimMode) profile.aim_mode = controller::AimMode(mode);
+            else profile.fire_mode = controller::FireMode(mode);
+            controller::SetProfile(weapon, profile);
+        }
+        std::snprintf(text, sizeof(text), "%s", id == kAimMode ? aim[mode] : fire[mode]);
+        return;
+    }
+    if (id == kAimPoint || id == kFirePoint || id == kFollowResistance) {
+        auto profile = controller::Profile(weapon);
+        if (id == kFollowResistance) {
+            if (step) profile.follow_resistance = !profile.follow_resistance;
+            std::snprintf(text, sizeof(text), "%s", OnOff(profile.follow_resistance));
+        } else {
+            int& point = id == kAimPoint ? profile.aim_point : profile.fire_point;
+            if (step) point = std::clamp(point + step, 0, 100);
+            std::snprintf(text, sizeof(text), "%d%%", point);
+        }
+        if (step) controller::SetProfile(weapon, profile);
+        return;
+    }
+    if (id >= kTriggerAim && id <= kTriggerDuration) {
+        auto profile = controller::Profile(weapon);
+        int* fields[] = {&profile.aim, &profile.fire, &profile.recoil, &profile.duration};
+        int& value = *fields[id - kTriggerAim];
+        if (step) {
+            value = std::clamp(value + 5 * step, 0, 100);
+            controller::SetProfile(weapon, profile);
+        }
+        std::snprintf(text, sizeof(text), "%d%%", value);
+        return;
+    }
     switch (id) {
         case kDeadZone: {
             float zone = o.controller_dead_zone > 0.0f ? o.controller_dead_zone : game::kGameDeadZone;
@@ -924,6 +1018,7 @@ void CopyKeyboardValues(game::Options& to, const game::Options& from) {
 }
 
 void CopyControllerValues(game::Options& to, const game::Options& from) {
+    to.adaptive_triggers = from.adaptive_triggers;
     to.controller_hold_aim = from.controller_hold_aim;
     to.aim_assist = from.aim_assist;
     to.controller_sensitivity = from.controller_sensitivity;
@@ -939,6 +1034,8 @@ void CopyControllerValues(game::Options& to, const game::Options& from) {
 void RestoreDefaults(int page) {
     game::Options& o = game::Opt();
     if (page == kControllerPage) {
+        controller::ResetProfiles();
+        controller::Load(controller::kDefault);
         CopyControllerValues(o, game::Options{});
         Save();
         return;
@@ -1033,9 +1130,16 @@ int BindRow(const char* label, const std::vector<std::string>& keys, int capturi
         std::string value = keys[i];
         if (capturing == i) value = Ui("PRESS A KEY");
         else if (value == kUnbound) value = Ui(kUnbound);
-        float pad = (box_w - ImGui::CalcTextSize(value.c_str()).x) * 0.5f;
+        bool icon = capturing != i && !keys[i].empty() && keys[i] != kUnbound;
+        float iconWidth = icon ? row.row_h + style.ItemSpacing.x : 0;
+        float pad = (box_w - iconWidth - ImGui::CalcTextSize(value.c_str()).x) * 0.5f;
         ImGui::SetCursorPos(ImVec2(x + std::max(pad, 0.0f), row.row_y));
         ImGui::AlignTextToFramePadding();
+        if (icon) {
+            if (!DrawPrompt("K:" + keys[i], ImGui::GetCursorScreenPos(), row.row_h))
+                DrawPrompt("K:KEY", ImGui::GetCursorScreenPos(), row.row_h);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + iconWidth);
+        }
         if (capturing == i) ImGui::PushStyleColor(ImGuiCol_Text, kHeading);
         ImGui::TextUnformatted(value.c_str());
         if (capturing == i) ImGui::PopStyleColor();
@@ -1061,7 +1165,9 @@ void PollCapture() {
 }
 
 // not under a bind or on the button that just bound
-bool CaptureFree() { return g_capture < 0 && ImGui::GetFrameCount() > g_capture_done + 1; }
+std::atomic<int> g_pad_action{-1};
+controller::Capture g_pad_capture;
+bool CaptureFree() { return g_pad_action < 0 && g_capture < 0 && ImGui::GetFrameCount() > g_capture_done + 1; }
 
 void ValueRow(const Row& r) {
     bool held = g_display_held && DisplayRow(r.id);
@@ -1085,13 +1191,42 @@ void KeyRow(const Row& r) {
     g_capture_armed = false;
 }
 
+void PadBindingRow(const Row& row) {
+    auto box = MeasureRow();
+    auto prompt = controller::Button(row.id);
+    ImGui::PushID(row.label);
+    bool selected = ImGui::Selectable("##bind", g_pad_action == row.id, 0, {box.row_w, box.row_h});
+    if (selected && CaptureFree()) {
+        g_pad_capture = {};
+        g_pad_action = row.id;
+    }
+    RowLabel(box, row.label);
+    ImGui::SetCursorPos({box.row_x + box.row_w - box.block_w + box.row_h, box.row_y});
+    if (g_pad_action == row.id) {
+        ImGui::TextUnformatted(Ui("PRESS A BUTTON").c_str());
+    } else {
+        DrawPrompt(prompt.icon, ImGui::GetCursorScreenPos(), box.row_h);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + box.row_h + ImGui::GetStyle().ItemSpacing.x);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(prompt.label);
+    }
+    EndRow(box);
+    ImGui::PopID();
+}
+
 void DrawRows(int page) {
+    if (page == kKeyboardPage || page == kControllerPage) {
+        float size = ImGui::GetFrameHeight() * 1.6f;
+        DrawPrompt(page == kKeyboardPage ? "mouse-keyboard" : controller::DeviceIcon(), ImGui::GetCursorScreenPos(), size);
+        ImGui::Dummy({size, size});
+    }
     size_t count = 0;
     const Row* list = rows::Page(page, &count);
     for (size_t i = 0; i < count; i++) {
         const Row& r = list[i];
         if (r.kind == Kind::Heading) Section(r.label);
         else if (r.kind == Kind::Value) ValueRow(r);
+        else if (r.kind == Kind::PadBind) PadBindingRow(r);
         else KeyRow(r);
     }
 }
@@ -1146,7 +1281,9 @@ void DrawFooter(float em) {
     ImGui::Separator();
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
     const char* hint = "";
-    if (g_capture >= 0) hint = "Press a key or mouse button to bind, Escape cancels";
+    if (g_pad_action >= 0) hint = "Press a controller button or trigger. Escape cancels.";
+    else if (g_page == kControllerPage) hint = "Select an action, then press the button you want.";
+    else if (g_capture >= 0) hint = "Press a key or mouse button to bind, Escape cancels";
     else if (g_page == kKeyboardPage && g_hovered_box >= 0) hint = "Right click or Delete clears the key";
     ImGui::TextUnformatted(Ui(hint, false).c_str());
     ImGui::PopStyleColor();
@@ -1175,6 +1312,16 @@ void DrawPanel() {
     constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar;
     if (ImGui::Begin("##settings", nullptr, kFlags)) {
+        bool listening = g_pad_action >= 0;
+        if (listening) {
+            int physical = g_pad_capture.Poll(GetAsyncKeyState(VK_ESCAPE) < 0);
+            if (physical >= 0) rows::SetPadBinding(g_pad_action, physical);
+            if (g_pad_capture.done) {
+                g_pad_action = -1;
+                g_capture_done = ImGui::GetFrameCount();
+            }
+        }
+        ImGui::BeginDisabled(listening);
         DrawTitle();
         DrawTabs();
         float footer = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing() + em;
@@ -1183,6 +1330,7 @@ void DrawPanel() {
         DrawRows(g_page);
         ImGui::EndChild();
         DrawFooter(em);
+        ImGui::EndDisabled();
     }
     ImGui::End();
     ImGui::PopStyleVar(4);
@@ -1210,7 +1358,13 @@ const rows::Row* rows::Page(int page, size_t* count) {
 }
 
 std::string rows::Value(const Row& row, int step) {
+    if (row.kind == Kind::PadBind) return controller::Button(row.id).label;
     return row.kind == Kind::Bind ? KeyText(input::Binding(size_t(row.id))) : RowText(row.id, step);
+}
+
+void rows::SetPadBinding(int action, int physical) {
+    controller::Bind(action, physical);
+    Save();
 }
 
 void rows::Defaults(int page) { RestoreDefaults(page); }
@@ -1219,7 +1373,7 @@ bool rows::Enabled(const Row& row) { return row.kind != Kind::Value || !Greyed(r
 
 bool MenuOpen() { return g_open.load(std::memory_order_relaxed); }
 
-bool Capturing() { return g_capture >= 0; }
+bool Capturing() { return g_pad_action >= 0 || g_capture >= 0; }
 
 void ToggleTextureReplacement() {
     Get().custom_textures = !Get().custom_textures;
@@ -1228,6 +1382,7 @@ void ToggleTextureReplacement() {
 
 void ToggleMenu() {
     bool open = !MenuOpen();
+    g_pad_action = -1;
     g_open.store(open, std::memory_order_relaxed);
     g_capture = -1;
     g_display_held = false;
@@ -1235,6 +1390,19 @@ void ToggleMenu() {
 }
 
 void DrawUi(double fps) {
+    controller::Update(game::Opt().adaptive_triggers && !MenuOpen() && !input::InMenu() &&
+                       !game::g_focus_paused && !input::KeyboardActive());
+    if (input::InMenu() && !MenuOpen()) {
+        ImVec2 screen = ImGui::GetIO().DisplaySize;
+        float width = std::min(screen.x, screen.y * game::Aspect());
+        float height = width / game::Aspect();
+        for (const auto& icon : game::MenuIcons()) {
+            float size = icon.height * height;
+            ImVec2 at{(screen.x-width)*0.5f + icon.x*width + (icon.width*width-size)*0.5f,
+                      (screen.y-height)*0.5f + icon.y*height};
+            prompts::DrawUiIcon(*icon.art, ImGui::GetBackgroundDrawList(), at, size);
+        }
+    }
     debug::Draw();
     game::g_fps = float(fps);
     ImGuiIO& io = ImGui::GetIO();

@@ -17,7 +17,7 @@ void* CursorImage();
 // the panel's rows, for the game's own options menu
 namespace rows {
 
-enum class Kind { Heading, Value, Bind };
+enum class Kind { Heading, Value, Bind, PadBind };
 struct Row {
     Kind kind;
     int id;  // a bind row's input action
@@ -25,6 +25,7 @@ struct Row {
 };
 const Row* Page(int page, size_t* count);         // 0 the settings, 1 mouse and keyboard, 2 controller
 std::string Value(const Row& row, int step = 0);  // what the row shows, stepped first when step is not zero
+void SetPadBinding(int action, int physical);
 void Defaults(int page);
 // false for a row shown greyed that takes no change: HDR output without an HDR display
 bool Enabled(const Row& row);

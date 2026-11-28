@@ -14,6 +14,7 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "common/controller.h"
 #include "audio/output.h"
 #include "common/menu.h"
 #include "common/debug.h"
@@ -145,7 +146,12 @@ void ApplyDeadZone(input::Pad& pad, float zone) {
 
 void Pad(int port, input::Pad& pad) {
     UpdateTriggerRest(port, pad);
-    input::SeenPad(pad);
+    controller::ReadMenuButtons(port, pad);
+    const auto physical = pad;
+    bool gameplay = !input::InMenu();
+    controller::ApplyTriggerPoints(port, pad, gameplay);
+    input::SeenPad(physical);
+    if (pad.connected && gameplay) controller::Remap(pad);
     if (port == 0) pad.connected = true;
     if (Opt().invert_controller_x) pad.rx = int16_t(-1 - pad.rx);  // not plain negation: -32768 has no positive
     ApplyDeadZone(pad, Opt().controller_dead_zone);
@@ -210,6 +216,22 @@ void Load(const void* table) {
     o.controller_aim_vertical_sensitivity =
         ReadFloat(t, "controller_aim_vertical_sensitivity", o.controller_aim_vertical_sensitivity);
     o.controller_dead_zone = ReadFloat(t, "controller_dead_zone", o.controller_dead_zone);
+    controller::Load(t["controller_layout"].value_or(std::string(controller::kDefault)));
+    o.adaptive_triggers = t["adaptive_triggers"].value_or(true);
+    for (int i = 0; i < controller::weapon_count; ++i) {
+        const auto& weapon = controller::weapons[i];
+        auto settings = t["weapon_triggers"][weapon.key];
+        auto percent = [&](const char* key, int fallback) {
+            return std::clamp(settings[key].value_or(fallback), 0, 100);
+        };
+        auto defaults = weapon.defaults;
+        controller::SetProfile(i, {percent("aim", defaults.aim), percent("fire", defaults.fire),
+            percent("recoil", defaults.recoil), percent("duration", defaults.duration),
+            percent("aim_point", defaults.aim_point), percent("fire_point", defaults.fire_point),
+            controller::AimMode(std::clamp(settings["aim_mode"].value_or(int(defaults.aim_mode)), 0, 3)),
+            controller::FireMode(std::clamp(settings["fire_mode"].value_or(int(defaults.fire_mode)), 0, 3)),
+            settings["follow_resistance"].value_or(defaults.follow_resistance)});
+    }
     o.gyro.sensitivity = float(t["gyro_sensitivity"].value_or(double(o.gyro.sensitivity)));
     std::string language = t["language"].value_or(o.language);
     bool known = std::find(std::begin(kLanguages), std::end(kLanguages), language) != std::end(kLanguages);
@@ -250,6 +272,17 @@ void Save(void* table) {
     t.insert("controller_aim_horizontal_sensitivity", double(o.controller_aim_horizontal_sensitivity));
     t.insert("controller_aim_vertical_sensitivity", double(o.controller_aim_vertical_sensitivity));
     t.insert("controller_dead_zone", double(o.controller_dead_zone));
+    t.insert("controller_layout", controller::Layout());
+    t.insert("adaptive_triggers", o.adaptive_triggers);
+    toml::table profiles;
+    for (int i = 0; i < controller::weapon_count; ++i) {
+        auto p = controller::Profile(i);
+        profiles.insert(controller::weapons[i].key, toml::table{
+            {"aim", p.aim}, {"fire", p.fire}, {"recoil", p.recoil}, {"duration", p.duration},
+            {"aim_point", p.aim_point}, {"fire_point", p.fire_point}, {"follow_resistance", p.follow_resistance},
+            {"aim_mode", int(p.aim_mode)}, {"fire_mode", int(p.fire_mode)}});
+    }
+    t.insert("weapon_triggers", std::move(profiles));
     t.insert("gyro_sensitivity", double(o.gyro.sensitivity));
     t.insert("language", o.language);
     toml::table keys;
