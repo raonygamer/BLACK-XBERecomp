@@ -239,11 +239,12 @@ void Follow(const Page& p) {
                                     240.f-scale*(bounds[1]+bounds[3])*.5f, scale);
         }
         const float right = 300.f;
-        // Duplicates retain the alpha from the first frame of the source button's fade.
+        // Main fades the whole browser. The stock button has a later, separate row reveal.
         auto place = [&](uint32_t clip, float x, float y, float scale) {
             if (!clip) return;
             std::memcpy(HostPtr(clip + flash::kClipColours), HostPtr(p.lead + flash::kClipColours),
                         flash::kColoursSize);
+            if (!p.Fade.leaving()) G<float>(clip + flash::kClipColours) = 1.f;
             mods::ModBrowser::Place(clip, x, y, scale);
         };
         for (size_t i = 0; i < p.slots; ++i) {
@@ -626,6 +627,8 @@ const Host* FindHost(const char* name) {
     return nullptr;
 }
 
+void UpdateModBrowser(X86Context& ctx, Page& page, size_t slot);
+
 // the page's clips made again: the stock buttons and ours, or the rows of the mode asked for
 void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, uint32_t menu) {
     Page& p = g_page;
@@ -643,6 +646,7 @@ void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, ui
     }
     p.failed = !(p.mode ? Rows(ctx, root, holder, menu) : Entries(ctx, root, holder));
     if (p.mode == kModsMode && !p.failed) {
+        UpdateModBrowser(ctx, p, 0);
         p.BrowserMain = Member(ctx, root, "Main");
         s_OpeningFromMain = 0;
         const auto now = mods::MenuFade::Clock::now();
@@ -949,6 +953,19 @@ void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
     }
     if (p.mode == kModsMode && p.first && !p.failed) {
         if (main != p.BrowserMain) return;
+        if (!p.Fade.leaving() && p.host->flashes) {
+            // TextAnim creates new title and row flashes as its timeline advances.
+            // The Mods rows and detail fields are the only duplicates owned by this holder.
+            auto holder = Member(ctx, main, p.host->holder);
+            if (holder && Member(ctx, holder, "RC_N0") == p.first) {
+                G<float>(holder + flash::kClipColours) = 1.f;
+                for (auto part = flash::FirstChild(holder); part; part = R32(part + flash::kClipNext)) {
+                    if (std::ranges::find(p.name, part) == std::end(p.name) &&
+                        std::ranges::find(p.value, part) == std::end(p.value) &&
+                        std::ranges::find(p.BrowserClips, part) == std::end(p.BrowserClips)) Hide(part);
+                }
+            }
+        }
         G<float>(main + flash::kClipColours) = p.Fade.opacity(mods::MenuFade::Clock::now());
         auto bar = Member(ctx, main, "ButtonSelector");
         for (auto part = flash::FirstChild(bar); part; part = R32(part + flash::kClipNext))
@@ -965,7 +982,10 @@ void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
 void OptionsMenu(X86Context& ctx, uint8_t*) {
     X86Context saved = ctx;
     Tick(ctx, ctx.ebp);
-    const float opacity = g_page.BrowserMain ? g_page.Fade.opacity(mods::MenuFade::Clock::now()) : 1.f;
+    // Icon art is submitted outside Flash and must also stay hidden while the incoming movie is masked.
+    const bool pendingBrowser = g_next == kModsMode && s_OpeningFromMain &&
+        Member(ctx, flash::Level(flash::kMenuLevel), "Main") != s_OpeningFromMain;
+    const float opacity = pendingBrowser ? 0.f : g_page.BrowserMain ? g_page.Fade.opacity(mods::MenuFade::Clock::now()) : 1.f;
     game::EndMenuIcons(opacity);
     ctx = saved;
 }
