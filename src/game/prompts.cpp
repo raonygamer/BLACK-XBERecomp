@@ -21,6 +21,7 @@
 using namespace kernel;
 
 namespace game {
+int ModBrowserLegend(uint32_t clip);
 uint32_t OptionsText(uint32_t id);  // options_menu.cpp
 uint32_t SaveName(uint32_t id);  // profile_messages.cpp
 bool Translated();  // language.cpp
@@ -115,7 +116,8 @@ void Prompts(X86Context& ctx, uint32_t clip, bool keyboard, int depth) {
             if (depth < 8) Prompts(ctx, child, keyboard, depth + 1);
             continue;
         }
-        if (!mods::Service("input.prompts.1")) {
+        const int browserButton = game::ModBrowserLegend(child);
+        if (browserButton < 0 && !mods::Service("input.prompts.1")) {
             bool shown = R32(icon + flash::kClipFlags) & flash::kClipShown;
             if (shown == keyboard) {
                 W32(icon + flash::kClipFlags, R32(icon + flash::kClipFlags) ^ flash::kClipShown);
@@ -124,10 +126,10 @@ void Prompts(X86Context& ctx, uint32_t clip, bool keyboard, int depth) {
             }
             continue;
         }
-        int button = Legend(child, text);
+        int button = browserButton >= 0 ? browserButton : Legend(child, text);
         if (button < 0) continue;
         const prompts::Icon* art = keyboard
-            ? prompts::Key(button == 1 ? "ESCAPE" : button == 8 ? "LURD" : "ENTER")
+            ? prompts::Key(button == 1 ? (browserButton == 1 ? "BACKSPACE" : "ESCAPE") : button == 8 ? "LURD" : "ENTER")
             : prompts::Find(button == 8 ? "xbox-dpad-ud" : controller::PhysicalButton(button).icon);
         auto flags = R32(icon + flash::kClipFlags);
         if (game::PlaceMenuIcon(ctx, icon, art)) W32(icon + flash::kClipFlags, flags & ~flash::kClipShown);
