@@ -15,6 +15,7 @@
 #include "common/debug.h"
 #include "core/input.h"
 #include "game/layout.h"
+#include "game/layouts/FilmPlayer.hpp"
 #include "game/test_mission.h"
 #include "d3d/occlusion.h"
 #include "xdk/d3d8.h"
@@ -714,34 +715,23 @@ static bool SkipPressed() {
     return pressed;
 }
 
-// film player: +0 the movie
-constexpr uint32_t kFilmName = 0x84;
-constexpr uint32_t kFilmFlags = 0x198;
-constexpr uint32_t kFilmState = 0x1A8;
-constexpr uint32_t kFilmStop = 0x1B9;
-constexpr uint32_t kFilmPlaying = 0x1C;  // the last state
-// movie
-constexpr uint32_t kMovieFrameLength = 0x54;
-constexpr uint32_t kMovieClockStep = 0x5C;
-
-// The film player, one for every film: a film ends on a press unless the film table marks it as menu background,
-// the logos (LO_) and the film after pressing start (02_) as they begin when intros are skipped
-void SkipVideo(X86Context&, uint8_t*) {
-    bool pressed = SkipPressed();
-    uint32_t game_object = R32(kGame);
-    uint32_t player = game_object + kFrontEnd + kFilmPlayer;
-    uint32_t film = R32(game_object + kCurrentFilm);
-    uint32_t state = R32(player + kFilmState);
+// The next guest instruction takes &frontend.Player from EBP. Queue the
+// request on that exact player so its tick owns stop, teardown and callbacks.
+void SkipVideo(X86Context& ctx, uint8_t*) {
+    const bool pressed = SkipPressed();
+    auto& frontend = *static_cast<retail::FilmFrontend*>(HostPtr(ctx.ebp));
+    auto& player = frontend.Player;
+    auto film = frontend.FilmIndex;
     bool background = film < kFilms && G<uint8_t>(kFilmTable + film * kFilmEntry + kFilmBehindMenu);
-    if (pressed) LOGI("film %u: press in state %X, flags %X", film, state, R32(player + kFilmFlags));
-    // a film keeps the frame time of its start: its frame length, and its clock's step
-    if (uint32_t movie = R32(player); movie && state >= 4 && state <= kFilmPlaying) {
-        G<float>(movie + kMovieFrameLength) = G<float>(kGameFrameTime);
-        G<float>(movie + kMovieClockStep) = G<float>(game_object + kGameClockStep);
+    if (pressed) LOGI("film %u: press in state %X, flags %X", film, player.State, player.Flags);
+    if (player.Movie && player.State >= 4 && player.State <= player.Playing) {
+        auto& movie = *static_cast<retail::FilmMovie*>(HostPtr(player.Movie.address()));
+        movie.FrameLength = G<float>(kGameFrameTime);
+        movie.ClockStep = G<float>(R32(kGame) + kGameClockStep);
     }
-    if (background || state < 2 || state > kFilmPlaying) return;
-    std::string name = ReadCString(player + kFilmName, 8);
-    bool intro = name.rfind("LO_", 0) == 0 || name.rfind("02_", 0) == 0;
+    if (background || player.State < 2 || player.State > player.Playing) return;
+    const std::string_view name(player.Name, sizeof(player.Name));
+    const bool intro = name.starts_with("LO_") || name.starts_with("02_");
     if (pressed || game::TestMissionEnabled() || (game::Opt().skip_intros && intro))
-        G<uint8_t>(player + kFilmStop) = 1;
+        player.StopRequested = 1;
 }

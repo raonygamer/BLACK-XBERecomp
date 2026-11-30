@@ -34,12 +34,19 @@ function(blackout_add_package name)
         install(FILES "${folder}/${entry}" DESTINATION "mods/${name}/${directory}" COMPONENT BlackoutPackages)
     endforeach()
     add_dependencies(${module} recompile_Black)
-    set(archive "${CMAKE_BINARY_DIR}/${name}.bmod")
+    file(READ "${folder}/mod.json" manifest)
+    string(JSON id GET "${manifest}" id)
+    string(JSON version GET "${manifest}" version)
+    if(NOT id MATCHES "^[a-z0-9][a-z0-9-]*$" OR NOT version MATCHES "^[0-9][0-9A-Za-z.+-]*$")
+        message(FATAL_ERROR "Invalid archive ID or version in ${CMAKE_CURRENT_SOURCE_DIR}/mod.json")
+    endif()
+    set(archive "${CMAKE_BINARY_DIR}/${id}@${version}.bmod")
     add_custom_command(OUTPUT "${archive}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/pack.py" "${archive}" mod.json mod.dll ${payload}
         DEPENDS ${module} ${inputs} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/pack.py" "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
         WORKING_DIRECTORY "${folder}" VERBATIM)
     add_custom_target(${name} ALL DEPENDS "${archive}")
+    set_property(TARGET ${name} PROPERTY BLACKOUT_ARCHIVE "${archive}")
     set_property(TARGET ${name} PROPERTY BLACKOUT_ASSETS "${payload}")
     add_dependencies(Black ${name})
     install(FILES "$<TARGET_FILE:${module}>" "${folder}/mod.json"

@@ -1,4 +1,5 @@
 #include "game/MenuOpeningGeometry.hpp"
+#include "game/MenuSweepAxis.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -9,19 +10,23 @@ namespace {
 using Matrix = std::array<float, 6>;
 constexpr Matrix kIdentity{1, 0, 0, 1, 0, 0};
 
-// Read local artwork bounds with the Flash player's own bounds walker.
-MenuBounds LocalBounds(X86Context& ctx, uint32_t clip) {
+MenuBounds PlacedBounds(X86Context& ctx, uint32_t clip) {
     static const uint32_t result = mem::AllocSystem(sizeof(MenuBounds));
+    ctx.eax = result;
+    ctx.ecx = clip;
+    CallGuest(ctx, 0xE9310, {});
+    MenuBounds bounds;
+    std::memcpy(&bounds, HostPtr(result), sizeof(bounds));
+    return bounds;
+}
+
+MenuBounds LocalBounds(X86Context& ctx, uint32_t clip) {
     auto matrix = HostPtr(clip + flash::kClipMatrix);
     Matrix saved;
     std::memcpy(saved.data(), matrix, sizeof(saved));
     std::memcpy(matrix, kIdentity.data(), sizeof(saved));
-    ctx.eax = result;
-    ctx.ecx = clip;
-    CallGuest(ctx, 0xE9310, {});
+    auto bounds = PlacedBounds(ctx, clip);
     std::memcpy(matrix, saved.data(), sizeof(saved));
-    MenuBounds bounds;
-    std::memcpy(&bounds, HostPtr(result), sizeof(bounds));
     return bounds;
 }
 
@@ -121,8 +126,6 @@ void MenuOpeningGeometry::update(X86Context& ctx, uint32_t holder, std::span<con
             std::array<Track, 2> tracks;
             tracks[0].Depth = depth;
             tracks[1].Depth = depth + 2;
-            tracks[0].Artwork = LocalBounds(ctx, part);
-            tracks[1].Artwork = LocalBounds(ctx, other);
             tracks[0].Character = R32(R32(part + flash::kClipData) + flash::kDataCharacter);
             tracks[1].Character = R32(R32(other + flash::kClipData) + flash::kDataCharacter);
             Placements(holder, UINT32_MAX, [&](unsigned f, int layer, const float* m) {
@@ -162,10 +165,16 @@ void MenuOpeningGeometry::update(X86Context& ctx, uint32_t holder, std::span<con
         if (showSweep) G<uint32_t>(part + flash::kClipFlags) |= flash::kClipShown;
         auto b = track.Extent;
         auto point = track.Positions[std::min<size_t>(frame, track.Positions.size()-1)];
-        // Constrain the painted ends of each stroke, including its rotation and pivot.
-        auto ink = TransformBounds(track.Artwork, static_cast<const float*>(HostPtr(part + flash::kClipMatrix)));
-        G<float>(part + flash::kClipX) = std::lerp(list.Left-ink.Left, list.Right-ink.Right, (point.X-b.Left)/(b.Right-b.Left));
-        G<float>(part + flash::kClipY) = std::lerp(list.Top-ink.Top, list.Bottom-ink.Bottom, (point.Y-b.Top)/(b.Bottom-b.Top));
+        const auto ink = PlacedBounds(ctx, part);
+        if (!ink.valid()) continue;
+        const auto first = track.Positions.front();
+        const auto last = track.Positions.back();
+        const MenuSweepAxis horizontal{first.X, last.X, b.Left, b.Right};
+        const MenuSweepAxis vertical{first.Y, last.Y, b.Top, b.Bottom};
+        auto& x = G<float>(part + flash::kClipX);
+        auto& y = G<float>(part + flash::kClipY);
+        x = horizontal.place(point.X, list.Left, list.Right, ink.Left-x, ink.Right-x);
+        y = vertical.place(point.Y, list.Top, list.Bottom, ink.Top-y, ink.Bottom-y);
     }
 }
 

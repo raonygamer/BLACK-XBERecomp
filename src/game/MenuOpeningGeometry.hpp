@@ -19,7 +19,7 @@ private:
     struct Track {
         int Depth = -1;
         uint32_t Character = 0;
-        MenuBounds Extent{}, Artwork{};
+        MenuBounds Extent{};
         std::vector<Point> Positions;
     };
     uint32_t m_LastSearchFrame = UINT32_MAX;
