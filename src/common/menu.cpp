@@ -1445,7 +1445,7 @@ void DrawUi(double fps) {
             float size = icon.height * height;
             ImVec2 at{(screen.x-width)*0.5f + icon.x*width + (icon.width*width-size)*0.5f,
                       (screen.y-height)*0.5f + icon.y*height};
-            prompts::DrawUiIcon(*icon.art, ImGui::GetBackgroundDrawList(), at, size);
+            prompts::DrawUiIcon(*icon.art, ImGui::GetBackgroundDrawList(), at, size, icon.Opacity);
         }
     }
     debug::Draw();

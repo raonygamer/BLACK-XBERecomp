@@ -30,7 +30,8 @@ bool PlaceMenuIcon(X86Context& ctx, uint32_t clip, const prompts::Icon* art, boo
     pending.push_back({art, (x + inset)*sx, y*sy, size*sx, size*sy});
     return true;
 }
-void EndMenuIcons() {
+void EndMenuIcons(float opacity) {
+    for (auto& icon : pending) icon.Opacity = opacity;
     std::lock_guard guard(lock);
     visible.swap(pending);
 }

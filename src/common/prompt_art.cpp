@@ -69,12 +69,12 @@ void PrepareUiAtlas() {
             ReadAlpha(icons[i], level, alpha + rect->Y*width + rect->X, width);
         }
 }
-void DrawUiIcon(const Icon& icon, ImDrawList* list, ImVec2 at, float size) {
+void DrawUiIcon(const Icon& icon, ImDrawList* list, ImVec2 at, float size, float opacity) {
     auto* atlas = ImGui::GetIO().Fonts;
     int level = size <= 42 ? 0 : size <= 85 ? 1 : 2;
     auto rect = atlas->GetCustomRectByIndex(rectangles[&icon-icons][level]);
     ImVec2 lo, hi;
     atlas->CalcCustomRectUV(rect,&lo,&hi);
-    list->AddImage(atlas->TexID, at, {at.x+size, at.y+size}, lo, hi);
+    list->AddImage(atlas->TexID, at, {at.x+size, at.y+size}, lo, hi, IM_COL32(255, 255, 255, int(opacity * 255.f)));
 }
 }

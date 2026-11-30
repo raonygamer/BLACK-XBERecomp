@@ -9,6 +9,8 @@
 #include <deque>
 #include <sstream>
 #include "mods/menu/ModBrowser.hpp"
+#include "mods/menu/MenuFade.hpp"
+#include "common/options.h"
 #include <iterator>
 #include <string>
 #include <vector>
@@ -151,6 +153,9 @@ struct Page {
     float natural_column = 0;
     float value_x = 0;  // the values' column, past the widest name
     mods::ModBrowser Browser;
+    mods::MenuFade Fade;
+    uint32_t BrowserMain = 0;
+    bool BackSent = false;
     uint32_t BrowserClips[kBrowserFields]{};
     uint32_t Backdrop = 0;
     float BackdropBounds[4]{};
@@ -166,6 +171,7 @@ struct Page {
 };
 bool g_restore_black_ops = false;
 Page g_page;     // game thread
+uint32_t s_OpeningFromMain = 0;
 int g_next = 0;  // the mode of the page being loaded
 int g_last = 0;  // the mode before it, whose button takes the focus back
 const Row* g_group = nullptr;  // the settings' category shown, null for the list of them
@@ -636,6 +642,16 @@ void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, ui
         p.mode = g_last;
     }
     p.failed = !(p.mode ? Rows(ctx, root, holder, menu) : Entries(ctx, root, holder));
+    if (p.mode == kModsMode && !p.failed) {
+        p.BrowserMain = Member(ctx, root, "Main");
+        s_OpeningFromMain = 0;
+        const auto now = mods::MenuFade::Clock::now();
+        p.Fade.enter(game::Opt().menu_animations, now);
+        G<float>(p.BrowserMain + flash::kClipColours) = p.Fade.opacity(now);
+    }
+    if (p.mode == kModsMode && p.failed) {
+        if (auto main = Member(ctx, root, "Main")) G<float>(main + flash::kClipColours) = 1.f;
+    }
     const char* shown = p.mode == kBlackOpsMode ? "BLACK OPS" : p.mode ? kCaptions[p.mode - 1] : "buttons";
     LOGI("options menu: %s, %s%s", host.page, shown, p.failed ? ", failed" : "");
     if (!p.failed && !p.mode && g_last) Focus(ctx, p.entry[g_last - 1]);
@@ -861,15 +877,36 @@ void Tick(X86Context& ctx, uint32_t ui) {
         if (!leaving) Build(ctx, *host, root, holder, menu);
         return;
     }
+    if (leaving) {
+        if (p.mode == kModsMode) p.Fade.leave(mods::MenuFade::Clock::now());
+        else if (going == 1) p = {};
+        return;
+    }
     Follow(p);
-    if (going == 1) p = {};
-    if (leaving) return;
     uint32_t id = InputTaken(ui) ? R32(ui + kMenuInput) : 0;
+    if (p.mode == kModsMode) {
+        const auto now = mods::MenuFade::Clock::now();
+        if (id == kInputBack && !p.Browser.Actions) p.Fade.leave(now);
+        G<float>(p.BrowserMain + flash::kClipColours) = p.Fade.opacity(now);
+        if (p.Fade.leaving()) {
+            if (!p.BackSent) {
+                auto button = Member(ctx, menu, "mFocusButton");
+                size_t slot = std::find(p.name, p.name + p.slots, button) - p.name;
+                UpdateModBrowser(ctx, p, slot);
+            }
+            // Give the stock script one Back after the outgoing page has become transparent.
+            const bool dispatch = !p.BackSent && InputTaken(ui) && p.Fade.opacity(now) == 0.f;
+            W32(ui + kMenuInput, dispatch ? kInputBack : kNoInput);
+            p.BackSent |= dispatch;
+            return;
+        }
+    }
     uint32_t focus = Member(ctx, menu, "mFocusButton");
     if (!p.mode) {
         const uint32_t* at = std::find(std::begin(p.entry), std::end(p.entry), focus);
         if (id == kInputConfirm && at != std::end(p.entry)) {
             g_next = int(at - p.entry) + 1;
+            if (g_next == kModsMode) s_OpeningFromMain = Member(ctx, root, "Main");
             g_group = nullptr;
         }
         return;
@@ -905,7 +942,14 @@ void Tick(X86Context& ctx, uint32_t ui) {
 
 void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
     Page& p = g_page;
+    // The next Options movie can render before Rows has replaced its stock buttons.
+    if (g_next == kModsMode && s_OpeningFromMain && main != s_OpeningFromMain && game::Opt().menu_animations) {
+        G<float>(main + flash::kClipColours) = 0.f;
+        return;
+    }
     if (p.mode == kModsMode && p.first && !p.failed) {
+        if (main != p.BrowserMain) return;
+        G<float>(main + flash::kClipColours) = p.Fade.opacity(mods::MenuFade::Clock::now());
         auto bar = Member(ctx, main, "ButtonSelector");
         for (auto part = flash::FirstChild(bar); part; part = R32(part + flash::kClipNext))
             if (flash::Depth(part) != kBarBox) Hide(part);
@@ -921,7 +965,8 @@ void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
 void OptionsMenu(X86Context& ctx, uint8_t*) {
     X86Context saved = ctx;
     Tick(ctx, ctx.ebp);
-    game::EndMenuIcons();
+    const float opacity = g_page.BrowserMain ? g_page.Fade.opacity(mods::MenuFade::Clock::now()) : 1.f;
+    game::EndMenuIcons(opacity);
     ctx = saved;
 }
 
