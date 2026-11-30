@@ -5,13 +5,13 @@
 namespace mods {
 namespace {
 struct GuestCRT {
-    static constexpr std::uint32_t s_Allocate = 0x000A1E2F;
-    static constexpr std::uint32_t s_Reallocate = 0x000A394A;
-    static constexpr std::uint32_t s_Free = 0x000A3791;
-    static constexpr std::uint32_t s_ProcessHeap = 0x00566154;
+    static constexpr std::uint32_t Allocate = 0x000A1E2F;
+    static constexpr std::uint32_t Reallocate = 0x000A394A;
+    static constexpr std::uint32_t Free = 0x000A3791;
+    static constexpr std::uint32_t ProcessHeap = 0x00566154;
 
     static bool ready() {
-        return mem::Base() && mem::IsCommitted(s_ProcessHeap) && kernel::R32(s_ProcessHeap);
+        return mem::Base() && mem::IsCommitted(ProcessHeap) && kernel::R32(ProcessHeap);
     }
 };
 
@@ -37,7 +37,7 @@ std::uint32_t CallHeap(std::uint32_t routine, Args... args) {
             ~RestoreContext() { Live = Saved; }
         } restore{ctx, ctx};
         auto result = kernel::CallGuest(ctx, routine, {args...});
-        return routine == GuestCRT::s_Free ? 1 : result;
+        return routine == GuestCRT::Free ? 1 : result;
     };
     if (kernel::Current()) return call();
     try { return Worker().submit(GuestHeapWorker::Request(call)); }
@@ -45,10 +45,10 @@ std::uint32_t CallHeap(std::uint32_t routine, Args... args) {
 }
 }
 
-std::uint32_t AllocateGuest(std::uint32_t bytes) { return CallHeap(GuestCRT::s_Allocate, bytes); }
+std::uint32_t AllocateGuest(std::uint32_t bytes) { return CallHeap(GuestCRT::Allocate, bytes); }
 std::uint32_t ReallocateGuest(std::uint32_t address, std::uint32_t bytes) {
-    return CallHeap(GuestCRT::s_Reallocate, address, bytes);
+    return CallHeap(GuestCRT::Reallocate, address, bytes);
 }
-bool FreeGuest(std::uint32_t address) { return !address || CallHeap(GuestCRT::s_Free, address); }
+bool FreeGuest(std::uint32_t address) { return !address || CallHeap(GuestCRT::Free, address); }
 void StopGuestHeap() { Worker().stop(); }
 }
