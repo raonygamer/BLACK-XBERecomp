@@ -51,3 +51,20 @@ Enumerate `Symbols` or call `FindSymbol`. Guest addresses and `sub_XXXXXXXX` nam
 Use `PublishService` to expose an interface and `AcquireService` to obtain a lease on it. Release each lease with `ReleaseService` when finished. `LoadedVersion` accepts a UUID or a named ID.
 
 Events cover enable, before-disable, frame, gameplay and level transitions, focus transitions, changes to other mods, and shutdown. Stop work and release references during teardown. The host withdraws hooks and services and waits for outstanding calls and leases before final unload. Clients must respect the threading and lifetime rules of the service they acquire.
+
+## Guest pointers and heap storage
+
+Include `<blackout/GAllocator.hpp>` and call `blackout::BindGuestMemory(*api)` once in `BlackoutLoad`, before publishing services. It returns false on hosts that do not expose the guest memory extension. Existing API v2 mods retain the same table prefix.
+
+`GPointer<T>` occupies four bytes, including in guest structure definitions. Use nested `GPointer` fields for guest pointer-to-pointer layouts. `address()` returns the Xbox address and `resolve()` returns the corresponding native pointer. Null resolves to null. Dereference, arrow, indexing, comparisons, increment, decrement and element-wise arithmetic work like pointers within a live allocation. Resolution does not check whether the guest has mapped or freed the address.
+
+```cpp
+// In a guest-thread callback, after binding the API.
+auto words = blackout::GAllocator::allocate<std::uint32_t>(4);
+if (words) {
+    words[2] = 42;
+    blackout::GAllocator::free(words);
+}
+```
+
+`allocate(bytes)` returns a `GPointer<void>`. The typed overload takes an element count and returns raw storage with the guest CRT's alignment. The caller manages object construction and destruction if needed. Allocate and free from callbacks running on a guest thread with an initialized process heap. Allocation returns null when unavailable or out of memory. Freeing null succeeds. Freeing a non-null pointer off-thread returns false and leaves ownership with the caller. Only pass the base address of a live block from this allocator or the same guest CRT.

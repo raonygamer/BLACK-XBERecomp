@@ -14,6 +14,7 @@
 #include "mods/lifecycle/ModPreferences.hpp"
 #include "mods/manifest/DependencyOrder.hpp"
 #include "mods/manifest/ModIndex.hpp"
+#include "mods/memory/GuestHeap.hpp"
 #include "app/app.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
@@ -377,7 +378,7 @@ void Load() {
                 [](void* owner, bool enabled) { if (Authorized(owner)) SetEnabled(s_Caller->Info.UUID, enabled); },
                 [](const char* name) { return s_Services.acquireForMod(name, s_Caller); },
                 [](blackout::ServiceLease lease) { s_Services.release(lease); },
-                [](const char* message) { if (message) LOGR("Mods: %s", message); }};
+                [](const char* message) { if (message) LOGR("Mods: %s", message); }, AllocateGuest, FreeGuest};
         }
         s_Ready = true;
         Reconcile();

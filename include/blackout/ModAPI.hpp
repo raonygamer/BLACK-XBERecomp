@@ -46,6 +46,8 @@ struct ModAPI {
     ServiceLease (*AcquireService)(const char*);
     void (*ReleaseService)(ServiceLease);
     void (*Log)(const char*);
+    std::uint32_t (*AllocateGuest)(std::uint32_t);
+    bool (*FreeGuest)(std::uint32_t);
 };
 using LoadFunction = bool (*)(const ModAPI*, const char*);
 using EventFunction = void (*)(const EventInfo*);
