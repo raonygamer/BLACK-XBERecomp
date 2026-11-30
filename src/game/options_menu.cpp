@@ -380,15 +380,16 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
             if (!clip || !Show(ctx, kBrowser + i, clip)) return false;
             p.BrowserClips[i] = clip;
         }
+        auto main = Member(ctx, root, "Main");
+        auto selector = Member(ctx, main, "ButtonSelector");
         auto clearChrome = [&](uint32_t container, uint32_t keep) {
             for (auto part = flash::FirstChild(container); part; part = R32(part + flash::kClipNext)) {
-                if (part == keep || std::ranges::find(p.name, part) != std::end(p.name) ||
+                if (part == keep || part == selector || std::ranges::find(p.name, part) != std::end(p.name) ||
                     std::ranges::find(p.value, part) != std::end(p.value) ||
                     std::ranges::find(p.BrowserClips, part) != std::end(p.BrowserClips)) continue;
                 Hide(part);
             }
         };
-        auto main = Member(ctx, root, "Main");
         if (holder != main) clearChrome(main, holder);
         clearChrome(holder, 0);
     }
@@ -759,7 +760,7 @@ void UpdateModBrowser(Page& page, size_t slot) {
     for (size_t i = 0; i < page.slots; ++i) {
         auto index = page.top + i;
         std::string name = index < page.Mods.size() ? page.Mods[index].Name : "NO MODS INSTALLED";
-        Write(g_fields[kName + i], (slot == i ? "> " : "  ") + name);
+        Write(g_fields[kName + i], name);
         Write(g_fields[kValue + i], ValueText(page, index));
     }
     if (slot >= page.slots || page.top + slot >= page.Mods.size()) return;
@@ -829,6 +830,9 @@ void Tick(X86Context& ctx, uint32_t ui) {
         UpdateRow(ctx, ui, slot, id, clear);
     }
     if (p.mode == kModsMode) {
+        // The authored selector tracks the focused native button. Its right tick ends after the status column.
+        const float listWidth = 300.f - (28.f - G<float>(kStageX)) - 18.f;
+        StretchBar(ctx, p, root, listWidth);
         UpdateModBrowser(p, slot);
         return;
     }
