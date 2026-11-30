@@ -1031,7 +1031,7 @@ void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
         if (!p.Fade.leaving() && p.host->flashes) {
             auto holder = Member(ctx,main,p.host->holder);
             const float listWidth = 300.f - (40.f-G<float>(kStageX)) - 18.f;
-            p.Reveal.update(ctx,holder,true,{p.name,p.slots},9,1.f+(listWidth-p.host->bar.tick)/240.f);
+            p.Reveal.update(ctx,holder,true,{p.name,p.slots},9,(listWidth-kBarLeft)/(p.host->bar.tick-kBarLeft),true);
         }
         G<float>(main + flash::kClipColours) = p.Fade.opacity(mods::MenuFade::Clock::now());
         for (auto part = flash::FirstChild(bar); part; part = R32(part + flash::kClipNext))
@@ -1044,7 +1044,7 @@ void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
     auto root = flash::Level(flash::kMenuLevel);
     if (p.host && p.first && !p.failed && Member(ctx,holder,p.mode ? "RC_N0" : "RC_E0")==p.first) {
         auto rows = p.mode ? std::vector<uint32_t>(p.name,p.name+p.slots) : game::MenuRows(ctx,root,holder);
-        float scale = p.flash_right ? 1.f+(p.flash_right-p.host->bar.tick)/240.f : 1.f;
+        float scale = p.flash_right ? (p.flash_right-kBarLeft)/(p.host->bar.tick-kBarLeft) : 1.f;
         p.Reveal.update(ctx,holder,textAnim,rows,p.host->flashes ? 9 : -1,scale);
     } else if (mods::Service("frontend.timing.1")) {
         static game::RowReveal s_NativeReveal;

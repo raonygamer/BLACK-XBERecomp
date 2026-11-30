@@ -49,7 +49,7 @@ std::vector<uint32_t> MenuRows(X86Context& ctx, uint32_t root, uint32_t holder) 
     return rows;
 }
 void RowReveal::update(X86Context& ctx, uint32_t holder, bool textAnim, std::span<const uint32_t> rows,
-                       int sourceDepth, float widthScale) {
+                       int sourceDepth, float widthScale, bool showSweep) {
     if (!holder || !Character(holder) || rows.empty()) return;
     auto frame=R32(R32(holder+flash::kClipData)+flash::kDataFrame);
     if (holder!=m_Holder || frame<m_LastFrame) {
@@ -57,6 +57,7 @@ void RowReveal::update(X86Context& ctx, uint32_t holder, bool textAnim, std::spa
         m_Holder=holder;
     }
     m_LastFrame=frame;
+    m_Geometry.update(ctx, holder, rows, widthScale, showSweep);
     if (!m_Character) {
         uint32_t source=0;
         if (sourceDepth>=0) source=flash::ChildAtDepth(holder,sourceDepth);
@@ -70,18 +71,15 @@ void RowReveal::update(X86Context& ctx, uint32_t holder, bool textAnim, std::spa
         if (!flash::Set(ctx,holder,"RC_RevealSource",source)) return;
         m_Character=Character(source);
         m_FirstFrame=frame-age;
-        // Generated rows can begin at a different stage position than the stock source.
-        m_OffsetX=8.8f; m_OffsetY=-.7f;
-        if (sourceDepth!=9) {
-            auto nearest=*std::ranges::min_element(rows,{},[&](uint32_t row){return std::abs(RowY(row)-RowY(source));});
-            m_OffsetX=G<float>(source+flash::kClipX)-G<float>(nearest+flash::kClipX);
-            m_OffsetY=RowY(source)-RowY(nearest);
-        }
     }
     // Each authored square is replaced by the copies over the actual button rows.
-    for (auto part=flash::FirstChild(holder);part;part=R32(part+flash::kClipNext))
-        if (flash::Depth(part)<16384 && Character(part)==m_Character) ShowClip(part,false);
     const unsigned elapsed=frame-m_FirstFrame;
+    for (auto part=flash::FirstChild(holder);part;part=R32(part+flash::kClipNext)) {
+        if (flash::Depth(part) >= 16384) continue;
+        // Some pages use several rectangle characters for the same row effect.
+        if (Character(part) == m_Character || (elapsed < 20 && LooksLikeRowFlash(ctx, part, rows)))
+            ShowClip(part, false);
+    }
     const size_t spread=std::min<size_t>(9,3*(rows.size()-1));
     for (size_t i = rows.size(); i < m_Copies.size(); ++i)
         if (m_Copies[i]) ShowClip(m_Copies[i], false);
@@ -102,9 +100,7 @@ void RowReveal::update(X86Context& ctx, uint32_t holder, bool textAnim, std::spa
             if (!part) continue;
         }
         ShowClip(part,true);
-        G<float>(part+flash::kClipScaleX)=widthScale;
-        G<float>(part+flash::kClipX)=G<float>(rows[i]+flash::kClipX)+m_OffsetX+(1-widthScale)*-7.7f;
-        G<float>(part+flash::kClipY)=RowY(rows[i])+m_OffsetY;
+        m_Geometry.alignFlash(ctx, part, rows[i], widthScale);
     }
 }
 }

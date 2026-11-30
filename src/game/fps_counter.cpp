@@ -9,6 +9,7 @@
 #include "common/aspect.h"
 #include "common/options.h"
 #include "game/flash.h"
+#include "game/menu_icons.h"
 #include "game/layout.h"
 #include <blackout/CaptionRenderer.hpp>
 #include "mods/lifecycle/ModManager.hpp"
@@ -160,6 +161,16 @@ std::optional<float> LegendSlide(const TitlePage& page) {
 
 }  // namespace
 
+namespace {
+std::optional<float> s_TitleSlide;
+const TitlePage* s_TitlePage = nullptr;
+}
+
+void game::SampleTitleWatermark() {
+    s_TitlePage = CurrentTitlePage();
+    s_TitleSlide = s_TitlePage ? LegendSlide(*s_TitlePage) : std::nullopt;
+}
+
 // D3DVIEWPORT8
 constexpr uint32_t kViewportWidth = 8;
 constexpr uint32_t kViewportHeight = 12;
@@ -172,7 +183,7 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
     float h = float(R32(viewport + kViewportHeight));
     bool fps = game::Opt().fps_counter;
     const TitlePage* title = CurrentTitlePage();
-    std::optional<float> slide = title ? LegendSlide(*title) : std::nullopt;
+    std::optional<float> slide = title && title == s_TitlePage ? s_TitleSlide : std::nullopt;
     bool watermark = slide.has_value();
     auto renderer = mods::Service<blackout::CaptionRenderer>(blackout::CaptionService);
     bool captions = renderer && game::Opt().subtitles && renderer->Prepare(game::Opt().subtitle_enemies);
