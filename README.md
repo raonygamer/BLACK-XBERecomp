@@ -15,7 +15,7 @@ This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/Xbox
 
 ## Native mods
 
-Blackout discovers mods under `mods/<folder>/` beside `BLACK.exe`. Manage them from the native MODS menu. Official packages are enabled by default on a fresh install. To build the official mods, clone their repositories beside this checkout or set `BLACKOUT_PACKAGES_DIR` to their parent directory. The game also builds on its own.
+Blackout discovers mods under `mods/<folder>/` beside `BLACK.exe`. Use IMPORT in the native MODS menu to install a single `.bmod` or a `.bpack` containing several `.bmod` files. Each `.bmod` is a ZIP with `mod.json` and `mod.dll` at its root, alongside any assets. Restart the game to discover imported packages or apply changes to official mods. Official packages are enabled by default on a fresh install. To build the official mods, clone their repositories beside this checkout or set `BLACKOUT_PACKAGES_DIR` to their parent directory. The game also builds on its own.
 
 The package repositories are `blackout-core`, `blackout-ui`, `blackout-graphics`, `blackout-input`, `blackout-interface`, `blackout-gameplay`, and `blackout-development`. Blackout UI requires Blackout Core. The [mod author guide](docs/native-mods.md) covers the manifest, dependency ranges and native hook API.
 

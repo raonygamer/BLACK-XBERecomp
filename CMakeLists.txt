@@ -83,8 +83,10 @@ FetchContent_Declare(safetyhook GIT_REPOSITORY https://github.com/cursey/safetyh
                      GIT_TAG c3f3f306a0f12d1811c0b713ad2ed2a8ddc6cf55)
 FetchContent_Declare(semver GIT_REPOSITORY https://github.com/z4kn4fein/cpp-semver.git
                      GIT_TAG 48ba35ebe3588906d623739e760de2b3529e97af)
-FetchContent_MakeAvailable(safetyhook semver)
-target_link_libraries(Black PRIVATE safetyhook semver)
+FetchContent_Declare(miniz GIT_REPOSITORY https://github.com/richgel999/miniz.git
+                     GIT_TAG d10b03cc73475af673df40f06e5cefd1d5f940d9)
+FetchContent_MakeAvailable(safetyhook semver miniz)
+target_link_libraries(Black PRIVATE safetyhook semver miniz comdlg32)
 target_include_directories(Black PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}")
 set_source_files_properties(src/mods/manifest/Manifest.cpp PROPERTIES INCLUDE_DIRECTORIES "${tomlplusplus_SOURCE_DIR}/vendor")
 
@@ -108,6 +110,7 @@ endforeach()
 install(FILES "${mod_sdk}/include/blackout/RasterShaders.hpp" "${mod_sdk}/include/blackout/CaptionRenderer.hpp" "${mod_sdk}/include/blackout/ControlHUD.hpp"
     "${mod_sdk}/include/blackout/ModAPI.hpp" "${mod_sdk}/include/blackout/Context.hpp"
     DESTINATION mod-sdk/include/blackout COMPONENT BlackoutPackages)
+install(FILES "${miniz_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME miniz.txt COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/licenses/SafetyHook.txt" "${mod_sdk}/licenses/cpp-semver.txt"
     DESTINATION mod-sdk/licenses COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)

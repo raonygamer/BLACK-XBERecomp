@@ -30,6 +30,7 @@ void Unbind(size_t action);
 // Delete went down in the game window since the last call, the menus' key for clearing a binding
 bool TakeDeletePress();
 bool ModToggleHeld();
+bool ModImportHeld();
 void ResetBindings();
 void LoadBindings();     // after the settings load
 int PressedKey();        // a bindable key or mouse button held now, 0 for none

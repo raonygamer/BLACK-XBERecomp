@@ -414,7 +414,8 @@ std::vector<ModInfo> List() {
         ModInfo row{id, m.Name, m.VersionText, m.Author, m.Description, mod.Status, m.Activation, mod.Enabled, m.ID, {}};
         row.RequiresRestart = m.RequiresRestart;
         if (mod.Enabled) row.DisableBlocker = DisableBlocker(id);
-        if (s_Activation.effective(id, mod.Enabled) != mod.Enabled)
+        row.PendingRestart = s_Activation.effective(id, mod.Enabled) != mod.Enabled;
+        if (row.PendingRestart)
             row.Status = mod.Enabled ? "Restart to enable" : "Restart to disable";
         for (auto& dep : m.Dependencies) {
             auto it = s_Mods.find(dep.Reference);

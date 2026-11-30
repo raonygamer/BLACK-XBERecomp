@@ -10,6 +10,7 @@ struct ModInfo {
     std::vector<std::string> Dependencies;
     std::string DisableBlocker;
     bool RequiresRestart = false;
+    bool PendingRestart = false;
 };
 void Load();
 void Tick(bool gameplay, bool focused, int level);

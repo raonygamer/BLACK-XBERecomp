@@ -47,14 +47,13 @@ constexpr float kPitch = 25.0f;  // between the stock buttons
 struct TitleMenu {
     const char* page;
     const char* last_clip;  // in Main.TextAnim, ours goes under it
-    int last_flash_depth;
     const char* first;      // the ring's first and last button objects
     const char* last;
 };
 // as the game loads them (0x1F8BF2, 0x1F8C04); longest name first, they are compared by prefix
 constexpr TitleMenu kTitleMenus[] = {
-    {"blacktitlemenu2", "options_text", 7, "startButton", "optionsButton"},
-    {"blacktitlemenu", "operatorprofile_text", 11, "continueButton", "profileButton"},
+    {"blacktitlemenu2", "options_text", "startButton", "optionsButton"},
+    {"blacktitlemenu", "operatorprofile_text", "continueButton", "profileButton"},
 };
 
 // FEAudio's id for each PAudio id, by the clip that plays it: Select, Open, Error, Change, Close, Back
@@ -106,23 +105,6 @@ void Follow(uint32_t button, uint32_t lead) {
     G<float>(button + flash::kClipX) = G<float>(lead + flash::kClipX);
     G<float>(button + flash::kClipY) = G<float>(lead + flash::kClipY) + kPitch;
     std::memcpy(HostPtr(button + flash::kClipColours), HostPtr(lead + flash::kClipColours), flash::kColoursSize);
-}
-
-// The stock row flashes start three frames apart. Duplicate the last fade at
-// that offset and place it one row lower, above the dynamically added label.
-void FlashQuit(X86Context& ctx, uint32_t holder, const TitleMenu& title) {
-    if (!mods::Service("frontend.timing.1")) return;
-    uint32_t source = flash::ChildAtDepth(holder, title.last_flash_depth);
-    if (flash::Type(source) != kSprite) return;
-    uint32_t data = R32(source + kClipData);
-    if (R32(data + flash::kDataFrame) != 3 || Member(ctx, holder, "QuitFlash")) return;
-    if (!flash::Set(ctx, holder, "QuitFlashSource", source)) return;
-    ctx.eax = flash::Text("_level4.Main.TextAnim.QuitFlashSource");
-    CallGuest(ctx, flash::kCall, {flash::Text("duplicateMovieClip"), 0, 2, flash::Text("QuitFlash"), flash::Text("101")});
-    if (uint32_t copy = Member(ctx, holder, "QuitFlash")) {
-        G<float>(copy + flash::kClipX) = G<float>(source + flash::kClipX);
-        G<float>(copy + flash::kClipY) = G<float>(source + flash::kClipY) + kPitch;
-    }
 }
 
 // the button joins the ring and asks the question; back asks it too
@@ -220,15 +202,6 @@ void Tick(X86Context& ctx, uint32_t ui) {
 }
 
 }  // namespace
-
-void LayoutQuitFlash(X86Context& ctx, uint32_t main) {
-    uint32_t ui = R32(kUi);
-    if (!ui) return;
-    auto title = FindTitleMenu(static_cast<const char*>(HostPtr(ui + kPageName)));
-    if (!title) return;
-    uint32_t holder = Member(ctx, main, "TextAnim");
-    if (Member(ctx, holder, kButtonName)) FlashQuit(ctx, holder, *title);
-}
 
 // ebp the front end, after the cursor's input and before the Flash player runs the page's script
 void ExitMenu(X86Context& ctx, uint8_t*) {

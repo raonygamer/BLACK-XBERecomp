@@ -134,7 +134,6 @@ static void AlignMenuRails(X86Context& ctx, uint32_t main) {
 }
 
 void LayoutOptionsFlashes(X86Context& ctx, uint32_t main);
-void LayoutQuitFlash(X86Context& ctx, uint32_t main);
 
 // Frame scripts have placed their clips. Apply the layout before this frame is drawn.
 X86_EXTERN_FUNC(__imp__sub_00112520);
@@ -145,5 +144,4 @@ X86_FUNC(sub_00112520) {
     if (!main) return;
     if (mods::Service("frontend.timing.1")) AlignMenuRails(lookup, main);
     LayoutOptionsFlashes(lookup, main);
-    if (mods::Service("frontend.timing.1")) LayoutQuitFlash(lookup, main);
 }

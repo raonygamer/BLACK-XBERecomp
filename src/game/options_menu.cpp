@@ -10,6 +10,8 @@
 #include <sstream>
 #include "mods/menu/ModBrowser.hpp"
 #include "mods/menu/MenuFade.hpp"
+#include "mods/import/PackageImporter.hpp"
+#include "app/app.h"
 #include "common/options.h"
 #include <iterator>
 #include <string>
@@ -22,6 +24,7 @@
 #include "core/log.h"
 #include "game/black_ops.h"
 #include "game/flash.h"
+#include "game/RowReveal.hpp"
 #include "game/layout.h"
 #include "game/menu_icons.h"
 #include "xdk/hle.h"
@@ -65,12 +68,6 @@ constexpr int kBarScan = 11;
 constexpr float kBarLeft = -5.0f;  // the box's left end and the left tick
 constexpr float kTickGap = 10.0f;  // past the end of the widest value
 constexpr float kNameGap = 12.0f;  // between the widest name and the values
-
-// TextAnim's flashes on the stock rows as the page opens, by depth: an 8 wide square scaled 30 about x 112.3
-constexpr int kFlashFirst = 9;
-constexpr int kFlashLast = 21;
-constexpr float kFlashLeft = -7.7f;
-constexpr float kFlashWidth = 240.0f;
 
 // the rows' font, as the name entry's caret measures it
 constexpr uint32_t kFindFont = 0x13CD0;   // stdcall (game object, name): a font
@@ -132,7 +129,7 @@ struct Field {
     uint32_t text;
     uint32_t data;
 };
-enum { kTitle, kEntry, kName = kEntry + kEntries, kValue = kName + kSlots, kBrowser = kValue + kSlots, kBrowserFields = 15, kFields = kBrowser + kBrowserFields };
+enum { kTitle, kEntry, kName = kEntry + kEntries, kValue = kName + kSlots, kBrowser = kValue + kSlots, kBrowserFields = 18, kFields = kBrowser + kBrowserFields };
 constexpr uint32_t kFieldSize = 64;
 Field g_fields[kFields];
 
@@ -144,7 +141,7 @@ struct Page {
     uint32_t lead = 0;   // the stock clip ours keep their places from
     uint32_t entry[kEntries] = {};
     uint32_t prompt[kPrompts] = {};
-    uint32_t flash[kSlots] = {};
+    game::RowReveal Reveal;
     uint32_t name[kSlots] = {};
     uint32_t value[kSlots] = {};
     size_t slots = 0;
@@ -161,6 +158,8 @@ struct Page {
     float BackdropBounds[4]{};
     size_t ActionSlot = 0;
     bool ToggleHeld = true;
+    bool ImportHeld = true;
+    std::string ImportMessage;
     std::deque<std::string> ModLabels;
     std::deque<Row> ModRows;
     std::vector<mods::ModInfo> Mods;
@@ -170,6 +169,7 @@ struct Page {
     size_t bind = 0;  // its row
 };
 bool g_restore_black_ops = false;
+bool s_ImportedPackages = false;
 Page g_page;     // game thread
 uint32_t s_OpeningFromMain = 0;
 int g_next = 0;  // the mode of the page being loaded
@@ -258,7 +258,15 @@ void Follow(const Page& p, uint32_t selector = 0, uint32_t focus = 0) {
         place(p.BrowserClips[11], right+25.f, 336.f, 1.f);
         place(p.BrowserClips[12], right, 393.f, .9f);
         place(p.BrowserClips[13], right, 421.f, .9f);
-        place(p.BrowserClips[14], right, 365.f, .9f);
+        place(p.BrowserClips[14], right+25.f, 365.f, .9f);
+        place(p.BrowserClips[15], left+25.f, 393.f, .9f);
+        place(p.BrowserClips[16], left, 454.f, .75f);
+        place(p.BrowserClips[17], left, 420.f, .75f);
+        // Flash colour transforms store alpha, red, green and blue multipliers.
+        auto warning = p.BrowserClips[16] + flash::kClipColours;
+        G<float>(warning+4) = 2.3f;
+        G<float>(warning+8) = 1.55f;
+        G<float>(warning+12) = .3f;
         return;
     }
     auto follow = [&p](uint32_t clip, float x, float y) {
@@ -398,8 +406,8 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
             char name[16];
             std::snprintf(name, sizeof(name), "RC_MOD%d", i);
             uint32_t clip = 0;
-            if (i >= 12) {
-                const char* promptName = i == 12 ? "ConfirmPrompt" : i == 13 ? "BackPrompt" : "SelectPrompt";
+            if (i == 12 || i == 13) {
+                const char* promptName = i == 12 ? "ConfirmPrompt" : "BackPrompt";
                 clip = Member(ctx, main, promptName);
                 if (clip && !Show(ctx, kBrowser+i, Member(ctx, clip, "Text"))) clip = 0;
             }
@@ -570,50 +578,6 @@ void StretchBar(X86Context& ctx, const Page& p, uint32_t root, float right) {
     }
 }
 
-// TextAnim places its first flash on frame 46 and staggers the stock rows three frames apart.
-// Reuse that sprite's own fade timeline for each row that this page actually displays.
-void LayoutFlashes(X86Context& ctx, Page& p, uint32_t holder, float right) {
-    constexpr unsigned first_frame = 46, stagger = 3, fade_frames = 10;
-    unsigned frame = R32(R32(holder + flash::kClipData) + flash::kDataFrame);
-    if (frame < first_frame || frame >= first_frame + stagger*(kSlots-1) + fade_frames) return;
-    uint32_t first = 0;
-    for (uint32_t part = flash::FirstChild(holder); part; part = R32(part + flash::kClipNext)) {
-        int depth = flash::Depth(part);
-        if (depth == kFlashFirst) first = part;
-        if (depth > kFlashFirst && depth <= kFlashLast) Hide(part);
-    }
-    if (!first) return;
-    if (!p.flash[0]) {
-        p.flash[0] = first;
-        Set(ctx, holder, "RC_FlashSource", first);
-    }
-    const auto& h = *p.host;
-    const size_t stock = std::count_if(std::begin(h.stock), std::end(h.stock), [](const char* name) { return name != nullptr; });
-    const size_t count = p.mode ? p.slots : stock + kEntries;
-    const float scale = 1 + (right - h.bar.tick) / kFlashWidth;
-    for (size_t i = 0; i < count; ++i) {
-        const size_t start = first_frame + stagger*i;
-        if (frame < start) break;
-        uint32_t& part = p.flash[i];
-        if (!part) {
-            // Fast-forwarding an intro may already have passed this row's ten-frame flash.
-            if (frame >= start + fade_frames) continue;
-            char name[16], depth[12];
-            std::snprintf(name, sizeof(name), "RC_F%u", unsigned(i));
-            std::snprintf(depth, sizeof(depth), "%u", unsigned(kDepth + 2*kSlots + i));
-            ctx.eax = Text("_level4.Main.TextAnim.RC_FlashSource");
-            CallGuest(ctx, flash::kCall, {Text("duplicateMovieClip"), 0, 2, Text(name), Text(depth)});
-            part = Member(ctx, holder, name);
-            if (!part) continue;
-        }
-        uint32_t row = p.mode ? p.name[i] : i < stock ? Member(ctx, holder, h.stock[i]) : p.entry[i-stock];
-        if (!row) continue;
-        G<float>(part + flash::kClipScaleX) = scale;
-        G<float>(part + flash::kClipX) = G<float>(row + flash::kClipX) + 8.8f + (1-scale)*kFlashLeft;
-        G<float>(part + flash::kClipY) = G<float>(row + flash::kClipY) - 0.7f;
-    }
-}
-
 // Delete on a binding row
 void Clear(X86Context& ctx, const Row* row) {
     if (!row || row->kind != app::rows::Kind::Bind) return;
@@ -740,6 +704,25 @@ void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clea
         bool held = input::ModToggleHeld();
         bool quick = held && !page.ToggleHeld;
         page.ToggleHeld = held;
+        const bool importing = input::ModImportHeld();
+        const bool openPicker = importing && !page.ImportHeld && InputTaken(ui);
+        page.ImportHeld = importing;
+        if (openPicker) {
+            W32(ui + kMenuInput, 0);
+            try {
+                auto path = mods::ChoosePackage();
+                if (!path.empty()) {
+                    unsigned count = mods::ImportPackage(path, app::ExeDir() / "mods");
+                    page.ImportMessage = std::to_string(count) + (count == 1 ? " MOD IMPORTED" : " MODS IMPORTED");
+                    s_ImportedPackages = true;
+                    Sound(ctx);
+                }
+            } catch (const std::exception& error) {
+                page.ImportMessage = error.what();
+                LOGE("Mods: import failed: %s", error.what());
+            }
+            return;
+        }
         if (page.Mods.empty()) return;
         auto& mod = page.Mods[page.top + slot];
         page.Browser.focus(mod.UUID);
@@ -822,6 +805,10 @@ void UpdateModBrowser(X86Context& ctx, Page& page, size_t slot) {
         game::PlaceMenuIcon(ctx, clip, art, true);
     };
     write(0, app::Ui("MODS"));
+    legend(15, "IMPORT", "I", 2);
+    bool pending = s_ImportedPackages || std::ranges::any_of(page.Mods, &mods::ModInfo::PendingRestart);
+    write(16, pending ? app::Ui("Some mod changes require a restart") : "");
+    write(17, page.ImportMessage);
     legend(13, "BACK", "BACKSPACE", 1);
     legend(14, page.Browser.Actions && page.Browser.canScroll() ? "SCROLL" : "SELECT", "LURD", 8);
     for (size_t i = 0; i < page.slots; ++i) {
@@ -971,15 +958,29 @@ void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
                 }
             }
         }
+        if (!p.Fade.leaving() && p.host->flashes) {
+            auto holder = Member(ctx,main,p.host->holder);
+            const float listWidth = 300.f - (40.f-G<float>(kStageX)) - 18.f;
+            p.Reveal.update(ctx,holder,true,{p.name,p.slots},9,1.f+(listWidth-p.host->bar.tick)/240.f);
+        }
         G<float>(main + flash::kClipColours) = p.Fade.opacity(mods::MenuFade::Clock::now());
         for (auto part = flash::FirstChild(bar); part; part = R32(part + flash::kClipNext))
             if (flash::Depth(part) != kBarBox) Hide(part);
         return;
     }
-    if (!p.first || !p.host || !p.host->flashes || p.failed) return;
-    auto holder = Member(ctx, main, p.host->holder);
-    if (Member(ctx, holder, p.mode ? "RC_N0" : "RC_E0") != p.first) return;
-    LayoutFlashes(ctx, p, holder, p.flash_right ? p.flash_right : p.host->bar.tick);
+    auto holder = Member(ctx,main,"TextAnim");
+    const bool textAnim = holder != 0;
+    if (!holder) holder = main;
+    auto root = flash::Level(flash::kMenuLevel);
+    if (p.host && p.first && !p.failed && Member(ctx,holder,p.mode ? "RC_N0" : "RC_E0")==p.first) {
+        auto rows = p.mode ? std::vector<uint32_t>(p.name,p.name+p.slots) : game::MenuRows(ctx,root,holder);
+        float scale = p.flash_right ? 1.f+(p.flash_right-p.host->bar.tick)/240.f : 1.f;
+        p.Reveal.update(ctx,holder,textAnim,rows,p.host->flashes ? 9 : -1,scale);
+    } else if (mods::Service("frontend.timing.1")) {
+        static game::RowReveal s_NativeReveal;
+        auto rows = game::MenuRows(ctx,root,holder);
+        s_NativeReveal.update(ctx,holder,textAnim,rows,-1,1.f);
+    }
 }
 
 // ebp the front end, after the cursor's input and before the Flash player runs the page's script
