@@ -18,15 +18,23 @@ struct EventInfo {
     const char* ModID;
 };
 using GuestFunction = void (*)(X86Context*, std::uint8_t*);
+template<class T> class GPointer;
+template<class Signature> class GFunction;
 struct Symbol {
     const char* Name;
     std::uint32_t GuestAddress, IsFunction;
+    template<class T = void> GPointer<T> toPointer() const;
+    template<class Signature> GFunction<Signature> toFunction() const;
 };
 struct ServiceLease {
     const void* Interface;
     void* Token;
 };
 using Handle = std::uint64_t;
+struct GuestCallResult {
+    std::uint64_t Integer;
+    double Floating;
+};
 struct ModAPI {
     std::uint32_t Version, Size;
     const char* ImageSHA1;
@@ -48,6 +56,77 @@ struct ModAPI {
     void (*Log)(const char*);
     std::uint32_t (*AllocateGuest)(std::uint32_t);
     bool (*FreeGuest)(std::uint32_t);
+    std::uint32_t (*ReallocateGuest)(std::uint32_t, std::uint32_t);
+    bool (*InvokeGuest)(std::uint32_t, const std::uint32_t*, std::size_t, GuestCallResult*);
+    Handle (*RegisterFunctionAlias)(void* owner, const char* alias, const char* targetName);
+    Handle (*RegisterSymbol)(void* owner, const char* name, const char* mangledName, std::uint32_t address);
+
+    const Symbol* findSymbol(const char* name) const {
+        return FindSymbol(name);
+    }
+    GuestFunction resolveFunction(std::uint32_t address) const {
+        return ResolveFunction(address);
+    }
+    int readGuest(std::uint32_t address, void* output, std::size_t size) const {
+        return ReadGuest(address, output, size);
+    }
+    const char* loadedVersion(const char* id) const {
+        return LoadedVersion(id);
+    }
+    Handle registerHook(std::uint32_t address, GuestFunction replacement, GuestFunction* original) const {
+        return RegisterHook(Owner, address, replacement, original);
+    }
+    Handle patchGuest(std::uint32_t address, const void* expected, const void* bytes, std::size_t size) const {
+        return PatchGuest(Owner, address, expected, bytes, size);
+    }
+    bool unregister(Handle handle) const {
+        return Unregister(Owner, handle);
+    }
+    bool publishService(const char* name, const void* service) const {
+        return PublishService(Owner, name, service);
+    }
+    void requestEnabled(bool enabled) const {
+        RequestEnabled(Owner, enabled);
+    }
+    ServiceLease acquireService(const char* name) const {
+        return AcquireService(name);
+    }
+    void releaseService(ServiceLease lease) const {
+        ReleaseService(lease);
+    }
+    void log(const char* message) const {
+        Log(message);
+    }
+    std::uint32_t allocateGuest(std::uint32_t bytes) const {
+        return AllocateGuest(bytes);
+    }
+    bool freeGuest(std::uint32_t address) const {
+        return FreeGuest(address);
+    }
+    std::uint32_t reallocateGuest(std::uint32_t address, std::uint32_t bytes) const {
+        return ReallocateGuest(address, bytes);
+    }
+    bool invokeGuest(std::uint32_t address, const std::uint32_t* words, std::size_t count, GuestCallResult* result) const {
+        return InvokeGuest(address, words, count, result);
+    }
+    Handle registerFunctionAlias(const char* alias, const char* targetName) const {
+        if (Size < offsetof(ModAPI, RegisterFunctionAlias) + sizeof(RegisterFunctionAlias) || !RegisterFunctionAlias) return 0;
+        return RegisterFunctionAlias(Owner, alias, targetName);
+    }
+    Handle registerSymbol(const char* name, const char* mangledName, std::uint32_t address) const {
+        if (Size < offsetof(ModAPI, RegisterSymbol) + sizeof(RegisterSymbol) || !RegisterSymbol) return 0;
+        return RegisterSymbol(Owner, name, mangledName, address);
+    }
+    Handle registerSymbol(const char* name, const char* mangledName, const char* targetName) const {
+        const auto* target = targetName ? findSymbol(targetName) : nullptr;
+        return target && target->IsFunction ? registerSymbol(name, mangledName, target->GuestAddress) : 0;
+    }
+    Handle registerSymbol(const char* name, const char* targetName) const {
+        return registerFunctionAlias(name, targetName);
+    }
+    Handle registerSymbol(const char* name, std::uint32_t address) const {
+        return registerSymbol(name, nullptr, address);
+    }
 };
 using LoadFunction = bool (*)(const ModAPI*, const char*);
 using EventFunction = void (*)(const EventInfo*);

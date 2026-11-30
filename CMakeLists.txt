@@ -105,12 +105,13 @@ configure_file("${semver_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/cpp-semver.tx
 configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
 configure_file(include/blackout/ModAPI.hpp "${mod_sdk}/include/blackout/ModAPI.hpp" COPYONLY)
 
-foreach(header CaptionRenderer ControlHUD RasterShaders GPointer GAllocator)
+foreach(header CaptionRenderer ControlHUD RasterShaders GPointer GAllocator GFunction Padding)
     configure_file("include/blackout/${header}.hpp" "${mod_sdk}/include/blackout/${header}.hpp" COPYONLY)
 endforeach()
 install(FILES "${mod_sdk}/include/blackout/RasterShaders.hpp" "${mod_sdk}/include/blackout/CaptionRenderer.hpp" "${mod_sdk}/include/blackout/ControlHUD.hpp"
     "${mod_sdk}/include/blackout/ModAPI.hpp" "${mod_sdk}/include/blackout/Context.hpp"
     "${mod_sdk}/include/blackout/GPointer.hpp" "${mod_sdk}/include/blackout/GAllocator.hpp"
+    "${mod_sdk}/include/blackout/GFunction.hpp" "${mod_sdk}/include/blackout/Padding.hpp"
     DESTINATION mod-sdk/include/blackout COMPONENT BlackoutPackages)
 install(FILES "${miniz_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME miniz.txt COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/licenses/SafetyHook.txt" "${mod_sdk}/licenses/cpp-semver.txt"
@@ -134,7 +135,7 @@ function(blackout_add_package name)
     install(FILES "$<TARGET_FILE:${name}>" "${CMAKE_CURRENT_SOURCE_DIR}/mod.json"
         DESTINATION "mods/${name}" COMPONENT BlackoutPackages)
 endfunction()
-foreach(group core ui graphics input interface gameplay development)
+foreach(group symbols core ui graphics input interface gameplay development)
     set(package "blackout-${group}")
     if(EXISTS "${BLACKOUT_PACKAGES_DIR}/${package}/CMakeLists.txt")
         add_subdirectory("${BLACKOUT_PACKAGES_DIR}/${package}" "packages/${package}")

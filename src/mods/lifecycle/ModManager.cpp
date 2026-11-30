@@ -1,4 +1,5 @@
 #include "mods/services/ServiceRegistry.hpp"
+#include "mods/symbols/FunctionAliases.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -15,6 +16,7 @@
 #include "mods/manifest/DependencyOrder.hpp"
 #include "mods/manifest/ModIndex.hpp"
 #include "mods/memory/GuestHeap.hpp"
+#include "mods/memory/GuestCall.hpp"
 #include "app/app.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
@@ -66,6 +68,7 @@ thread_local Mod* s_Caller{};
 blackout::Handle s_NextHandle = 1;
 std::recursive_mutex s_Lifecycle;
 ServiceRegistry s_Services;
+FunctionAliases s_FunctionAliases;
 blackout::EventInfo s_Context{blackout::Event::Frame, false, true, -1, nullptr};
 bool s_Ready{}, s_Shutdown{}, s_Dirty = true;
 struct CallerScope {
@@ -134,6 +137,25 @@ int ReadGuest(uint32_t address, void* out, size_t size) {
 
 bool Authorized(void* owner) { return s_Caller && s_Caller == owner && !s_Caller->Retiring; }
 
+const blackout::Symbol* FindPublicSymbol(const char* name) {
+    if (!name) return nullptr;
+    auto it = std::lower_bound(s_PublicSymbols.begin(), s_PublicSymbols.end(), name,
+        [](const auto& symbol, const char* key) { return std::strcmp(symbol.Name, key) < 0; });
+    if (it != s_PublicSymbols.end() && std::strcmp(it->Name, name) == 0) return &*it;
+    return s_FunctionAliases.find(name);
+}
+
+blackout::Handle RegisterSymbol(void* owner, const char* name, const char* mangledName, uint32_t address) {
+    if (!Authorized(owner) || !s_Functions.contains(address) || FindSymbol(name) || FindSymbol(mangledName)) return 0;
+    auto handle = s_NextHandle++;
+    return s_FunctionAliases.add(owner, handle, name, address, mangledName) ? handle : 0;
+}
+
+blackout::Handle RegisterFunctionAlias(void* owner, const char* alias, const char* targetName) {
+    auto target = FindPublicSymbol(targetName);
+    return target && target->IsFunction ? RegisterSymbol(owner, alias, nullptr, target->GuestAddress) : 0;
+}
+
 blackout::Handle RegisterHook(void* owner, uint32_t address, blackout::GuestFunction replacement, blackout::GuestFunction* original) {
     if (!Authorized(owner) || !replacement || !original) return 0;
     auto target = s_Functions.find(address);
@@ -173,7 +195,7 @@ bool Unregister(void* owner, blackout::Handle handle) {
             std::memcpy(dest, patch.Before.data(), patch.Before.size());
         return true;
     }
-    return false;
+    return s_FunctionAliases.remove(owner, handle);
 }
 
 bool PublishService(void* owner, const char* name, const void* value) {
@@ -203,6 +225,7 @@ void Retire(Mod& mod) {
     bool wasLoaded = mod.Loaded.exchange(false);
     if (wasLoaded) Send(mod, blackout::Event::BeforeDisable);
     s_Services.removeOwner(&mod);
+    s_FunctionAliases.removeOwner(&mod);
     CallerScope scope(mod);
     while (!mod.Hooks.empty()) Unregister(&mod, mod.Hooks.begin()->first);
     mod.Status = "Unloading";
@@ -369,16 +392,14 @@ void Load() {
             s_PublicSymbols.push_back({symbol.name, symbol.guest_address, symbol.is_function});
         for (auto& [id, mod] : s_Mods) {
             mod.API = {blackout::APIVersion, sizeof(mod.API), kImageSha1, s_PublicSymbols.data(), s_PublicSymbols.size(),
-                [](const char* name) -> const blackout::Symbol* {
-                    if (!name) return nullptr;
-                    auto it = std::lower_bound(s_PublicSymbols.begin(), s_PublicSymbols.end(), name,
-                        [](const auto& symbol, const char* key) { return std::strcmp(symbol.Name, key) < 0; });
-                    return it != s_PublicSymbols.end() && std::strcmp(it->Name, name) == 0 ? &*it : nullptr;
-                }, ResolveFunction, ReadGuest, LoadedVersion, mem::Base(), &mod, RegisterHook, PatchGuest, Unregister, PublishService,
+                FindPublicSymbol, ResolveFunction, ReadGuest, LoadedVersion, mem::Base(), &mod, RegisterHook, PatchGuest, Unregister, PublishService,
                 [](void* owner, bool enabled) { if (Authorized(owner)) SetEnabled(s_Caller->Info.UUID, enabled); },
                 [](const char* name) { return s_Services.acquireForMod(name, s_Caller); },
                 [](blackout::ServiceLease lease) { s_Services.release(lease); },
-                [](const char* message) { if (message) LOGR("Mods: %s", message); }, AllocateGuest, FreeGuest};
+                [](const char* message) { if (message) LOGR("Mods: %s", message); }, AllocateGuest, FreeGuest, ReallocateGuest,
+                [](uint32_t address, const uint32_t* words, size_t count, blackout::GuestCallResult* result) {
+                    return InvokeGuest(ResolveFunction(address), words, count, result);
+                }, RegisterFunctionAlias, RegisterSymbol};
         }
         s_Ready = true;
         Reconcile();
@@ -443,9 +464,11 @@ void Tick(bool gameplay, bool focused, int level) {
     Broadcast(blackout::Event::Frame);
 }
 void Shutdown() {
-    std::lock_guard lock(s_Lifecycle);
+    std::unique_lock lock(s_Lifecycle);
     if (!s_Ready || std::exchange(s_Shutdown, true)) return;
     Broadcast(blackout::Event::Shutdown);
     Reconcile();
+    lock.unlock();
+    StopGuestHeap();
 }
 }

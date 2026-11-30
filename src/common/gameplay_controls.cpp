@@ -58,6 +58,6 @@ void DrawGameplayControls(const controller::TriggerGauges& gauges, bool keyboard
         const auto& gauge = gauges[i];
         canvas.Gauges[i] = {gauge.travel, gauge.actuation, gauge.pressed, gauge.kickback, gauge.resistance};
     }
-    provider->Draw(canvas);
+    provider->draw(canvas);
 }
 }

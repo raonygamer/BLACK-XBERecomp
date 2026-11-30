@@ -11,7 +11,7 @@ inline const ModAPI* s_GuestAPI = nullptr;
 
 // Bind once in BlackoutLoad before publishing services or starting worker threads.
 inline bool BindGuestMemory(const ModAPI& api) {
-    if (api.Version != APIVersion || api.Size < sizeof(ModAPI) || !api.GuestBase) return false;
+    if (api.Version != APIVersion || api.Size < offsetof(ModAPI, RegisterFunctionAlias) || !api.GuestBase) return false;
     detail::s_GuestAPI = &api;
     return true;
 }
@@ -67,4 +67,9 @@ private:
     std::uint32_t m_Address = 0;
 };
 static_assert(sizeof(GPointer<void>) == 4 && std::is_trivially_copyable_v<GPointer<void>>);
+
+template<class T>
+GPointer<T> Symbol::toPointer() const {
+    return GPointer<T>(GuestAddress);
+}
 }

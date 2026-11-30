@@ -186,7 +186,7 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
     std::optional<float> slide = title && title == s_TitlePage ? s_TitleSlide : std::nullopt;
     bool watermark = slide.has_value();
     auto renderer = mods::Service<blackout::CaptionRenderer>(blackout::CaptionService);
-    bool captions = renderer && game::Opt().subtitles && renderer->Prepare(game::Opt().subtitle_enemies);
+    bool captions = renderer && game::Opt().subtitles && renderer->prepare(game::Opt().subtitle_enemies);
     if (!(fps || watermark || captions) || !font || !(h > 0 && w > 0)) return;
     View view{h / 480, w / h / game::Aspect()};
     float& width = G<float>(font + kFontScale);
@@ -204,7 +204,7 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
     if (captions) {
         NativeCanvas canvas{ctx, font, view};
         auto& options = game::Opt();
-        renderer->Draw({&canvas, output_width, options.subtitle_scale, options.subtitle_emphasis,
+        renderer->draw({&canvas, output_width, options.subtitle_scale, options.subtitle_emphasis,
                         options.subtitle_background, MeasureCaption, DrawCaptionText, DrawCaptionRect});
     }
     width = game_width;
