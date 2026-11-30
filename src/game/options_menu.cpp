@@ -152,6 +152,7 @@ struct Page {
     float value_x = 0;  // the values' column, past the widest name
     mods::ModBrowser Browser;
     uint32_t BrowserClips[kBrowserFields]{};
+    size_t ActionSlot = 0;
     bool ToggleHeld = true;
     std::deque<std::string> ModLabels;
     std::deque<Row> ModRows;
@@ -405,6 +406,10 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
                               : Set(ctx, p.name[i], "actionSelectFunction", nothing);
         if (!set) return false;
         if (i) Link(ctx, p.name[i - 1], p.name[i]);
+    }
+    if (p.mode == kModsMode && !p.Mods.empty()) {
+        auto action = p.BrowserClips[11];
+        if (!Button(ctx, action, like) || !Set(ctx, action, "actionSelectFunction", nothing)) return false;
     }
     for (const char* stock : h.stock)
         if (stock) Hide(Member(ctx, holder, stock));
@@ -689,10 +694,13 @@ void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clea
         if (quick || (id == kInputConfirm && page.Browser.Actions)) {
             if (mods::SetEnabled(mod.UUID, !mod.Enabled)) Sound(ctx);
         } else if (id == kInputConfirm) {
+            page.ActionSlot = slot;
             page.Browser.Actions = true;
+            Focus(ctx, page.BrowserClips[11]);
             Sound(ctx);
         } else if (id == kInputBack && page.Browser.Actions) {
             page.Browser.resetActions();
+            Focus(ctx, page.name[slot]);
             Sound(ctx);
         } else if (page.Browser.Actions && (id == kInputDown || id == kInputUp)) {
             page.Browser.scroll(id == kInputDown);
@@ -824,6 +832,7 @@ void Tick(X86Context& ctx, uint32_t ui) {
         return;
     }
     size_t slot = size_t(std::find(p.name, p.name + p.slots, focus) - p.name);
+    if (p.mode == kModsMode && p.Browser.Actions && focus == p.BrowserClips[11]) slot = p.ActionSlot;
     if (p.capture) {
         UpdateCapture(ui, id);
     } else if (slot < p.slots) {
@@ -832,7 +841,11 @@ void Tick(X86Context& ctx, uint32_t ui) {
     if (p.mode == kModsMode) {
         // The authored selector tracks the focused native button. Its right tick ends after the status column.
         const float listWidth = 300.f - (28.f - G<float>(kStageX)) - 18.f;
-        StretchBar(ctx, p, root, listWidth);
+        StretchBar(ctx, p, root, p.Browser.Actions ? 160.f : listWidth);
+        if (!p.Browser.Actions) {
+            focus = Member(ctx, menu, "mFocusButton");
+            slot = size_t(std::find(p.name, p.name + p.slots, focus) - p.name);
+        }
         UpdateModBrowser(p, slot);
         return;
     }
