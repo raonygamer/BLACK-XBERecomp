@@ -226,7 +226,7 @@ void Hide(uint32_t clip) {
 }
 
 // ours keep their places from a stock clip, which the page slides and fades in: x, y, then its colours
-void Follow(const Page& p) {
+void Follow(const Page& p, uint32_t selector = 0, uint32_t focus = 0) {
     const Host& h = *p.host;
     if (p.mode == kModsMode) {
         const float inset = G<float>(kStageX);
@@ -246,6 +246,7 @@ void Follow(const Page& p) {
                         flash::kColoursSize);
             if (!p.Fade.leaving()) G<float>(clip + flash::kClipColours) = 1.f;
             mods::ModBrowser::Place(clip, x, y, scale);
+            if (selector && clip == focus) mods::ModBrowser::Place(selector, x, y, scale);
         };
         for (size_t i = 0; i < p.slots; ++i) {
             place(p.name[i], left, 108.f + 27.f*i, 1.f);
@@ -953,11 +954,15 @@ void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
     }
     if (p.mode == kModsMode && p.first && !p.failed) {
         if (main != p.BrowserMain) return;
-        if (!p.Fade.leaving() && p.host->flashes) {
-            // TextAnim creates new title and row flashes as its timeline advances.
-            // The Mods rows and detail fields are the only duplicates owned by this holder.
-            auto holder = Member(ctx, main, p.host->holder);
-            if (holder && Member(ctx, holder, "RC_N0") == p.first) {
+        auto bar = Member(ctx, main, "ButtonSelector");
+        if (!p.Fade.leaving()) {
+            auto holder = p.host->holder ? Member(ctx, main, p.host->holder) : main;
+            if (!holder || Member(ctx, holder, "RC_N0") != p.first) return;
+            // The Options timeline moves the parent clips after the input tick has placed the rows.
+            // Resolve stage positions against the frame that will actually be drawn.
+            auto menu = Member(ctx, flash::Level(flash::kMenuLevel), "MyMenu");
+            Follow(p, bar, Member(ctx, menu, "mFocusButton"));
+            if (p.host->flashes) {
                 G<float>(holder + flash::kClipColours) = 1.f;
                 for (auto part = flash::FirstChild(holder); part; part = R32(part + flash::kClipNext)) {
                     if (std::ranges::find(p.name, part) == std::end(p.name) &&
@@ -967,7 +972,6 @@ void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
             }
         }
         G<float>(main + flash::kClipColours) = p.Fade.opacity(mods::MenuFade::Clock::now());
-        auto bar = Member(ctx, main, "ButtonSelector");
         for (auto part = flash::FirstChild(bar); part; part = R32(part + flash::kClipNext))
             if (flash::Depth(part) != kBarBox) Hide(part);
         return;
