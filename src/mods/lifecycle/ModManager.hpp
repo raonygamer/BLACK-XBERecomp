@@ -8,6 +8,8 @@ struct ModInfo {
     bool Enabled;
     std::string ID;
     std::vector<std::string> Dependencies;
+    std::string DisableBlocker;
+    bool RequiresRestart = false;
 };
 void Load();
 void Tick(bool gameplay, bool focused, int level);

@@ -8,7 +8,7 @@
 #include <cstring>
 #include <deque>
 #include <sstream>
-#include "mods/lifecycle/ModManager.hpp"
+#include "mods/menu/ModBrowser.hpp"
 #include <iterator>
 #include <string>
 #include <vector>
@@ -130,7 +130,7 @@ struct Field {
     uint32_t text;
     uint32_t data;
 };
-enum { kTitle, kEntry, kName = kEntry + kEntries, kValue = kName + kSlots, kFields = kValue + kSlots };
+enum { kTitle, kEntry, kName = kEntry + kEntries, kValue = kName + kSlots, kBrowser = kValue + kSlots, kBrowserFields = 14, kFields = kBrowser + kBrowserFields };
 constexpr uint32_t kFieldSize = 64;
 Field g_fields[kFields];
 
@@ -150,6 +150,9 @@ struct Page {
     float flash_right = 0;
     float natural_column = 0;
     float value_x = 0;  // the values' column, past the widest name
+    mods::ModBrowser Browser;
+    uint32_t BrowserClips[kBrowserFields]{};
+    bool ToggleHeld = true;
     std::deque<std::string> ModLabels;
     std::deque<Row> ModRows;
     std::vector<mods::ModInfo> Mods;
@@ -158,7 +161,6 @@ struct Page {
     controller::Capture pad_capture;
     size_t bind = 0;  // its row
 };
-std::string s_SelectedMod;
 bool g_restore_black_ops = false;
 Page g_page;     // game thread
 int g_next = 0;  // the mode of the page being loaded
@@ -217,6 +219,21 @@ void Hide(uint32_t clip) {
 // ours keep their places from a stock clip, which the page slides and fades in: x, y, then its colours
 void Follow(const Page& p) {
     const Host& h = *p.host;
+    if (p.mode == kModsMode) {
+        const float left = 28.f - G<float>(kStageX);
+        const float right = 300.f;
+        for (size_t i = 0; i < p.slots; ++i) {
+            mods::ModBrowser::Place(p.name[i], left, 96.f + 36.f*i, 1.f);
+            mods::ModBrowser::Place(p.value[i], right - 80.f, 96.f + 36.f*i, .78f);
+        }
+        mods::ModBrowser::Place(p.BrowserClips[0], left, 31.f, 1.45f);
+        for (size_t i = 0; i < mods::ModBrowser::DetailLines; ++i)
+            mods::ModBrowser::Place(p.BrowserClips[1+i], right, 96.f + i*25.f, i ? .9f : 1.1f);
+        mods::ModBrowser::Place(p.BrowserClips[11], right, 363.f, 1.f);
+        mods::ModBrowser::Place(p.BrowserClips[12], left, 434.f, .85f);
+        mods::ModBrowser::Place(p.BrowserClips[13], right, 434.f, .85f);
+        return;
+    }
     auto follow = [&p](uint32_t clip, float x, float y) {
         if (!clip) return;
         G<float>(clip + flash::kClipX) = G<float>(p.lead + flash::kClipX) + x;
@@ -285,7 +302,7 @@ bool Entries(X86Context& ctx, uint32_t root, uint32_t holder) {
 bool Grouped(int mode) { return mode != 0; }
 
 // a grouped page's categories, each a row
-bool Listing(const Page& p) { return p.mode == kModsMode ? s_SelectedMod.empty() && !p.Mods.empty() : p.mode != kBlackOpsMode && Grouped(p.mode) && !g_group; }
+bool Listing(const Page& p) { return p.mode != kModsMode && p.mode != kBlackOpsMode && Grouped(p.mode) && !g_group; }
 
 // the rows of the page's mode
 void Fill(Page& p) {
@@ -297,26 +314,8 @@ void Fill(Page& p) {
             p.ModRows.push_back({app::rows::Kind::Heading, 0, p.ModLabels.back().c_str()});
             p.rows.push_back(&p.ModRows.back());
         };
-        if (s_SelectedMod.empty()) {
-            for (const auto& mod : p.Mods) add(mod.Name);
-            if (p.Mods.empty()) add("NO MODS INSTALLED");
-        } else {
-            auto mod = std::ranges::find(p.Mods, s_SelectedMod, &mods::ModInfo::UUID);
-            add("ENABLED");
-            add(mod->Status);
-            add("Version " + mod->Version);
-            add("By " + mod->Author);
-            if (!mod->ID.empty()) add(mod->ID);
-            std::istringstream words(mod->Description);
-            std::string line;
-            for (std::string word; words >> word;) {
-                if (line.size() + word.size() > 34 && !line.empty()) { add(line); line.clear(); }
-                if (!line.empty()) line += ' ';
-                line += word;
-            }
-            if (!line.empty()) add(line);
-            for (const auto& dep : mod->Dependencies) add(dep);
-        }
+        for (const auto& mod : p.Mods) add(mod.Name);
+        if (p.Mods.empty()) add("NO MODS INSTALLED");
         p.slots = std::min(p.slots, p.rows.size());
         return;
     }
@@ -366,6 +365,26 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
         }
         if (!Show(ctx, kName + int(i), p.name[i]) || !Show(ctx, kValue + int(i), p.value[i])) return false;
     }
+    if (p.mode == kModsMode) {
+        for (int i = 0; i < kBrowserFields; ++i) {
+            char name[16];
+            std::snprintf(name, sizeof(name), "RC_MOD%d", i);
+            auto clip = Copy(ctx, holder, h.button, name, kDepth + 3*kSlots + i);
+            if (!clip || !Show(ctx, kBrowser + i, clip)) return false;
+            p.BrowserClips[i] = clip;
+        }
+        auto clearChrome = [&](uint32_t container, uint32_t keep) {
+            for (auto part = flash::FirstChild(container); part; part = R32(part + flash::kClipNext)) {
+                if (part == keep || std::ranges::find(p.name, part) != std::end(p.name) ||
+                    std::ranges::find(p.value, part) != std::end(p.value) ||
+                    std::ranges::find(p.BrowserClips, part) != std::end(p.BrowserClips)) continue;
+                Hide(part);
+            }
+        };
+        auto main = Member(ctx, root, "Main");
+        if (holder != main) clearChrome(main, holder);
+        clearChrome(holder, 0);
+    }
     p.first = p.name[0];
     p.natural_column = p.value_x = ValueColumn(ctx, p);
     Follow(p);
@@ -393,12 +412,8 @@ std::string NameText(const Row* row) { return app::Ui(row ? row->label : "RESTOR
 
 // what row i of the page shows as its value
 std::string ValueText(const Page& p, size_t i) {
-    if (p.mode == kModsMode) {
-        if (s_SelectedMod.empty()) return i < p.Mods.size() ? p.Mods[i].Status : "";
-        if (i != 0) return "";
-        auto mod = std::ranges::find(p.Mods, s_SelectedMod, &mods::ModInfo::UUID);
-        return mod->Enabled ? "ON" : "OFF";
-    }
+    if (p.mode == kModsMode)
+        return i < p.Mods.size() ? app::Ui(p.Mods[i].Enabled ? "ON" : "OFF") : "";
     const Row* row = p.rows[i];
     if ((p.capture == 1 || p.capture == 2) && p.bind == i) return app::Ui(row->kind == app::rows::Kind::PadBind ? "PRESS A BUTTON" : "PRESS A KEY");
     if (row == &kRifle) return app::Ui(game::BlackOpsRifleEnabled() ? "ON" : "OFF");
@@ -568,10 +583,6 @@ void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, ui
     for (Field& f : g_fields) f.data = 0;
     p.host = &host;
     p.mode = &host == &kHosts[0] && game::TakeBlackOpsPage() ? kBlackOpsMode : g_next;
-    if (!p.mode && g_last == kModsMode && !s_SelectedMod.empty()) {
-        p.mode = kModsMode;
-        s_SelectedMod.clear();
-    }
     g_next = 0;
     // back from a category is its list
     const Row* back = nullptr;
@@ -661,17 +672,24 @@ void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clea
     const Row* row = g_page.rows[g_page.top + slot];
     if (g_page.mode == kModsMode) {
         auto& page = g_page;
-        if (UpdateScroll(ctx, slot, id)) { W32(ui + kMenuInput, 0); Sound(ctx); return; }
-        size_t index = page.top + slot;
-        if (id == kInputConfirm && s_SelectedMod.empty() && index < page.Mods.size()) {
-            s_SelectedMod = page.Mods[index].UUID;
-            g_next = kModsMode;
-        } else if (!s_SelectedMod.empty() && !index && (id == kInputConfirm || id == kInputLeft || id == kInputRight)) {
-            auto mod = std::ranges::find(page.Mods, s_SelectedMod, &mods::ModInfo::UUID);
-            if (mods::SetEnabled(mod->UUID, !mod->Enabled)) mod->Enabled = !mod->Enabled;
-            W32(ui + kMenuInput, 0);
+        bool held = input::ModToggleHeld();
+        bool quick = held && !page.ToggleHeld;
+        page.ToggleHeld = held;
+        if (page.Mods.empty()) return;
+        auto& mod = page.Mods[page.top + slot];
+        page.Browser.focus(mod.UUID);
+        if (quick || (id == kInputConfirm && page.Browser.Actions)) {
+            if (mods::SetEnabled(mod.UUID, !mod.Enabled)) Sound(ctx);
+        } else if (id == kInputConfirm) {
+            page.Browser.Actions = true;
             Sound(ctx);
-        }
+        } else if (id == kInputBack && page.Browser.Actions) {
+            page.Browser.resetActions();
+            Sound(ctx);
+        } else if (page.Browser.Actions && (id == kInputDown || id == kInputUp)) {
+            page.Browser.scroll(id == kInputDown);
+        } else if (!UpdateScroll(ctx, slot, id)) return;
+        W32(ui + kMenuInput, 0);
         return;
     }
     if (g_page.mode == kBlackOpsMode) {
@@ -701,15 +719,10 @@ void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clea
 void UpdateTexts(X86Context& ctx, const Page& p) {
     // a value lights up with its name: a clip's matrix, then its colours
     constexpr uint32_t kMatrixAndColours = 0x38;
-    if (p.mode == kModsMode && !s_SelectedMod.empty()) {
-        const auto info = mods::List();
-        auto selected = std::ranges::find(info, s_SelectedMod, &mods::ModInfo::UUID);
-        Write(g_fields[kTitle], selected->Name);
-        if (p.top <= 1 && 1 - p.top < p.slots) Write(g_fields[kName + int(1 - p.top)], selected->Status);
-    } else Write(g_fields[kTitle], app::Ui(p.mode == kBlackOpsMode ? "BLACK OPS" : g_group ? g_group->label : kCaptions[p.mode - 1]));
+    Write(g_fields[kTitle], app::Ui(p.mode == kBlackOpsMode ? "BLACK OPS" : g_group ? g_group->label : kCaptions[p.mode - 1]));
     for (size_t i = 0; i < p.slots; i++) {
         const Row* row = p.rows[p.top + i];
-        if (p.mode != kModsMode || s_SelectedMod.empty() || p.top + i != 1) Write(g_fields[kName + i], NameText(row));
+        Write(g_fields[kName + i], NameText(row));
         Write(g_fields[kValue + i], ValueText(p, p.top + i));
         if (row && mods::Service("input.prompts.1") && !(p.capture && p.bind == p.top+i)) {
             const prompts::Icon* art = nullptr;
@@ -725,6 +738,31 @@ void UpdateTexts(X86Context& ctx, const Page& p) {
         if (!from || !to) continue;
         std::memcpy(HostPtr(to + flash::kClipMatrix), HostPtr(from + flash::kClipMatrix), kMatrixAndColours);
     }
+}
+
+void UpdateModBrowser(Page& page, size_t slot) {
+    page.Mods = mods::List();
+    const bool keyboard = input::KeyboardActive();
+    const std::string confirm = keyboard ? "ENTER" : controller::PhysicalButton(0).label;
+    const std::string back = keyboard ? "BACKSPACE" : controller::PhysicalButton(1).label;
+    const std::string quick = keyboard ? "T" : controller::PhysicalButton(3).label;
+    auto write = [](size_t line, const std::string& text) { Write(g_fields[kBrowser + line], text); };
+    write(0, "MODS");
+    write(13, back + "  BACK");
+    for (size_t i = 0; i < page.slots; ++i) {
+        auto index = page.top + i;
+        std::string name = index < page.Mods.size() ? page.Mods[index].Name : "NO MODS INSTALLED";
+        Write(g_fields[kName + i], (slot == i ? "> " : "  ") + name);
+        Write(g_fields[kValue + i], ValueText(page, index));
+    }
+    if (slot >= page.slots || page.top + slot >= page.Mods.size()) return;
+    const auto& mod = page.Mods[page.top + slot];
+    page.Browser.focus(mod.UUID);
+    page.Browser.update(mod);
+    for (size_t i = 0; i < mods::ModBrowser::DetailLines; ++i) write(1+i, page.Browser.detail(i));
+    const std::string action = mod.Enabled ? "DISABLE" : "ENABLE";
+    write(11, mod.DisableBlocker.empty() ? (page.Browser.Actions ? confirm : quick) + "  " + action : "IN USE");
+    write(12, page.Browser.Actions ? (page.Browser.canScroll() ? "UP / DOWN  READ MORE" : "") : confirm + "  ACTIONS");
 }
 
 void Tick(X86Context& ctx, uint32_t ui) {
@@ -772,7 +810,6 @@ void Tick(X86Context& ctx, uint32_t ui) {
     if (!p.mode) {
         const uint32_t* at = std::find(std::begin(p.entry), std::end(p.entry), focus);
         if (id == kInputConfirm && at != std::end(p.entry)) {
-            s_SelectedMod.clear();
             g_next = int(at - p.entry) + 1;
             g_group = nullptr;
         }
@@ -783,6 +820,10 @@ void Tick(X86Context& ctx, uint32_t ui) {
         UpdateCapture(ui, id);
     } else if (slot < p.slots) {
         UpdateRow(ctx, ui, slot, id, clear);
+    }
+    if (p.mode == kModsMode) {
+        UpdateModBrowser(p, slot);
+        return;
     }
     if (slot < p.slots) {
         float right = FitRows(ctx, p);
@@ -797,7 +838,7 @@ void Tick(X86Context& ctx, uint32_t ui) {
 
 void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
     Page& p = g_page;
-    if (!p.first || !p.host || !p.host->flashes || p.failed) return;
+    if (p.mode == kModsMode || !p.first || !p.host || !p.host->flashes || p.failed) return;
     auto holder = Member(ctx, main, p.host->holder);
     if (Member(ctx, holder, p.mode ? "RC_N0" : "RC_E0") != p.first) return;
     LayoutFlashes(ctx, p, holder, p.flash_right ? p.flash_right : p.host->bar.tick);
@@ -814,7 +855,7 @@ void OptionsMenu(X86Context& ctx, uint8_t*) {
 namespace game {
 
 // mouse.cpp: a key binding takes the next click
-bool OptionsCapturing() { return g_page.capture != 0; }
+bool OptionsCapturing() { return g_page.mode == kModsMode || g_page.capture != 0; }
 
 // prompts.cpp's string lookup: a text of the page by its string id, 0 for none
 uint32_t OptionsText(uint32_t id) {

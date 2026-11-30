@@ -1,5 +1,6 @@
 #include "mods/manifest/DependencyOrder.hpp"
 #include "mods/manifest/ModIndex.hpp"
+#include "mods/lifecycle/ActivationPolicy.hpp"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -42,7 +43,7 @@ int main(int argc, char** argv) {
     a.Dependencies[0].Optional = false;
     auto cycle = mods::Plan(available);
     assert(cycle.order.empty() && cycle.errors.size() == 2);
-    std::ofstream(argv[1]) << R"({"schemaVersion":1,"apiVersion":2,"id":"blackout-ui","uuid":"06f806a5-bd7e-48d7-81ff-777ff93ea87b","name":"UI","author":"Test","description":"Test","version":"1.2.0","dependencies":[{"id":"blackout-core","version":"^1.0.0"}]})";
+    std::ofstream(argv[1]) << R"({"schemaVersion":1,"apiVersion":2,"id":"blackout-ui","defaultEnabled":true,"requiresRestart":true,"uuid":"06f806a5-bd7e-48d7-81ff-777ff93ea87b","name":"UI","author":"Test","description":"Test","version":"1.2.0","dependencies":[{"id":"blackout-core","version":"^1.0.0"}]})";
     auto ui = mods::ReadManifest(argv[1]);
     assert(ui.ID == "blackout-ui" && ui.Dependencies[0].Reference == "blackout-core");
     b.ID = "blackout-core";
@@ -54,6 +55,14 @@ int main(int argc, char** argv) {
     assert(ui.Dependencies[0].Reference == b.UUID);
     available[ui.UUID] = &ui;
     assert((mods::Plan(available).order == std::vector<std::string>{b.UUID, ui.UUID}));
+    assert(ui.DefaultEnabled && ui.RequiresRestart && !a.DefaultEnabled && !a.RequiresRestart);
+    mods::ActivationPolicy active;
+    active.initialize(mods::Plan(available), available, {ui.UUID, b.UUID});
+    assert(active.requiredFor(ui.UUID) == (std::set<std::string>{ui.UUID, b.UUID}));
+    assert(active.effective(ui.UUID, false) && active.effective(b.UUID, false));
+    mods::ActivationPolicy pending;
+    pending.initialize(mods::Plan(available), available, {});
+    assert(!pending.effective(ui.UUID, true) && pending.effective(b.UUID, true));
     ui.Dependencies.push_back(ui.Dependencies.front());
     ui.Dependencies.back().Reference = b.ID;
     bool rejected = false;

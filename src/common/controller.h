@@ -12,6 +12,7 @@ Prompt Button(int action);
 Prompt PhysicalButton(int physical);
 void ReadMenuButtons(int port, const input::Pad& physical);
 bool SkipHeld(int port);
+bool ModToggleHeld();
 void ApplyTriggerPoints(int port, input::Pad& physical, bool gameplay);
 struct AimTrigger {
     float zoom = -1;  // -1 for a digital binding, otherwise travel after actuation

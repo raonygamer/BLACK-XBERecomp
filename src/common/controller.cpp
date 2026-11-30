@@ -128,6 +128,13 @@ void ReadMenuButtons(int port, const input::Pad& physical) {
     if (port >= 0 && port < 4)
         raw_skip[port] = physical.connected && (physical.analog[0] > 32 || (physical.buttons & 0x10));
 }
+bool ModToggleHeld() {
+    SDL_LockJoysticks();
+    auto* pad = ActiveGamepad();
+    bool down = pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH);
+    SDL_UnlockJoysticks();
+    return down;
+}
 bool SkipHeld(int port) { return mods::Service("input.bindings.1") && raw_skip[port].load(); }
 void ApplyTriggerPoints(int port, input::Pad& pad, bool gameplay) {
     if (!mods::Service("input.triggers.1")) {

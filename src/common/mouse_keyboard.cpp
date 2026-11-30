@@ -525,6 +525,8 @@ void Unbind(size_t action) {
     app::Save();
 }
 
+bool ModToggleHeld() { return Active() && (Down('T') || controller::ModToggleHeld()); }
+
 bool TakeDeletePress() {
     static bool held = false;
     bool down = Down(VK_DELETE);

@@ -21,6 +21,8 @@ struct Manifest {
     std::string UUID, Name, Author, Description, VersionText;
     semver::version Version;
     std::vector<Dependency> Dependencies;
+    bool DefaultEnabled = false;
+    bool RequiresRestart = false;
     unsigned APIVersion = 1;
     std::string Activation = "always";
 };

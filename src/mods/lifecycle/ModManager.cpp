@@ -10,6 +10,8 @@
 #include "mods/compat/LegacyAPI.hpp"
 #include "mods/hooks/HookRegistry.hpp"
 #include "mods/lifecycle/ModManager.hpp"
+#include "mods/lifecycle/ActivationPolicy.hpp"
+#include "mods/lifecycle/ModPreferences.hpp"
 #include "mods/manifest/DependencyOrder.hpp"
 #include "mods/manifest/ModIndex.hpp"
 #include "app/app.h"
@@ -57,6 +59,8 @@ std::vector<blackout::Symbol> s_PublicSymbols;
 BlackModApi s_LegacyAPI{};
 LoadPlan s_Plan;
 ModIndex s_Index;
+ActivationPolicy s_Activation;
+ModPreferences s_Preferences;
 thread_local Mod* s_Caller{};
 blackout::Handle s_NextHandle = 1;
 std::recursive_mutex s_Lifecycle;
@@ -254,11 +258,22 @@ void Initialize(Mod& mod) {
     Broadcast(blackout::Event::ModEnabled, mod.Info.UUID.c_str());
 }
 
+std::string DisableBlocker(const std::string& id) {
+    for (const auto& uuid : s_Plan.order) {
+        const auto& consumer = s_Mods.at(uuid);
+        if (!consumer.Enabled && !consumer.Code) continue;
+        for (const auto& dependency : consumer.Info.Dependencies)
+            if (!dependency.Optional && dependency.Reference == id) return consumer.Info.Name;
+    }
+    if (s_Services.hasClient(&s_Mods.at(id))) return "a running mod";
+    return {};
+}
+
 void Reconcile() {
     std::set<std::string> wanted;
     for (const auto& id : s_Plan.order) {
         auto& mod = s_Mods.at(id);
-        if (!mod.Enabled || mod.Failed || s_Shutdown) continue;
+        if (!s_Activation.effective(id, mod.Enabled) || mod.Failed || s_Shutdown) continue;
         if ((mod.Info.Activation == "gameplay" && !s_Context.Gameplay) ||
             (mod.Info.Activation == "frontend" && s_Context.Gameplay)) {
             if (!mod.Code) mod.Status = "Waiting for " + mod.Info.Activation;
@@ -300,8 +315,7 @@ void Load() {
         const auto root = app::ExeDir() / "mods";
         fs::create_directories(root);
         std::set<std::string> enabled;
-        std::ifstream settings(root / "enabled.txt");
-        for (std::string id; std::getline(settings, id);) enabled.insert(id);
+        s_Preferences.load(root);
         std::map<std::string, const Manifest*> available;
         for (auto& entry : fs::directory_iterator(root)) {
             if (!entry.is_directory() || !fs::exists(entry.path() / "mod.json")) continue;
@@ -317,7 +331,9 @@ void Load() {
                 mod.Info = std::move(info);
                 mod.Directory = entry.path();
                 mod.UTF8 = mod.Directory.u8string();
-                mod.Enabled = enabled.contains(it->first);
+                s_Preferences.rememberLegacy(it->first);
+                mod.Enabled = s_Preferences.requested(it->first, mod.Info.DefaultEnabled);
+                if (mod.Enabled) enabled.insert(it->first);
                 available.emplace(it->first, &mod.Info);
             } catch (const std::exception& e) { LOGE("Mods: %ls: %s",entry.path().c_str(), e.what()); }
         }
@@ -332,6 +348,17 @@ void Load() {
         }
         BuildSymbols();
         s_Plan = Plan(available);
+        for (auto it = s_Plan.order.rbegin(); it != s_Plan.order.rend(); ++it) {
+            if (!enabled.contains(*it)) continue;
+            for (const auto& dep : s_Mods.at(*it).Info.Dependencies) {
+                if (dep.Optional || !s_Preferences.requested(dep.Reference, true)) continue;
+                enabled.insert(dep.Reference);
+                s_Mods.at(dep.Reference).Enabled = true;
+            }
+        }
+        s_Activation.initialize(s_Plan, available, enabled);
+        if (std::filesystem::exists(root / "enabled.txt") && !std::filesystem::exists(root / "preferences.txt"))
+            s_Preferences.save({}, false);
         for (auto& [id, reason] : s_Plan.errors) s_Mods.at(id).Status = reason;
         s_LegacyAPI = {1, sizeof(s_LegacyAPI), kImageSha1, s_Symbols.data(), s_Symbols.size(), FindSymbol, LoadedVersion,
             ResolveFunction, ReadGuest,
@@ -348,13 +375,8 @@ void Load() {
                     return it != s_PublicSymbols.end() && std::strcmp(it->Name, name) == 0 ? &*it : nullptr;
                 }, ResolveFunction, ReadGuest, LoadedVersion, mem::Base(), &mod, RegisterHook, PatchGuest, Unregister, PublishService,
                 [](void* owner, bool enabled) { if (Authorized(owner)) SetEnabled(s_Caller->Info.UUID, enabled); },
-                [](const char* name) -> blackout::ServiceLease {
-                    auto lease = name ? Service(name) : nullptr;
-                    if (!lease) return {};
-                    auto token = new std::shared_ptr<const void>(std::move(lease));
-                    return {token->get(), token};
-                },
-                [](blackout::ServiceLease lease) { delete static_cast<std::shared_ptr<const void>*>(lease.Token); },
+                [](const char* name) { return s_Services.acquireForMod(name, s_Caller); },
+                [](blackout::ServiceLease lease) { s_Services.release(lease); },
                 [](const char* message) { if (message) LOGR("Mods: %s", message); }};
         }
         s_Ready = true;
@@ -366,17 +388,21 @@ bool SetEnabled(const std::string& id, bool enabled) {
     std::lock_guard lock(s_Lifecycle);
     auto it = s_Mods.find(id);
     if (it == s_Mods.end() || !std::ranges::count(s_Plan.order, id)) return false;
-    auto dir = app::ExeDir() / "mods";
-    auto temp = dir / "enabled.tmp";
-    std::ofstream out(temp);
-    for (const auto& [key, mod] : s_Mods)
-        if (key == id ? enabled : bool(mod.Enabled)) out << key << '\n';
-    out.close();
-    if (!out || !MoveFileExW(temp.c_str(), (dir / "enabled.txt").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    auto changes = enabled ? s_Activation.requiredFor(id) : std::set<std::string>{id};
+    if (!enabled && !DisableBlocker(id).empty()) return false;
+    const bool suspend = !enabled && it->second.Enabled && !s_Activation.effective(id, false);
+    if (suspend && !s_Services.suspendClients(&it->second)) return false;
+    if (!s_Preferences.save(changes, enabled)) {
+        if (suspend) s_Services.resumeClients(&it->second);
         return false;
-    it->second.Enabled = enabled;
-    it->second.Failed = false;
-    if (!enabled && !it->second.Code) it->second.Status = "Disabled";
+    }
+    for (const auto& key : changes) {
+        auto& mod = s_Mods.at(key);
+        if (enabled) s_Services.resumeClients(&mod);
+        mod.Enabled = enabled;
+        mod.Failed = false;
+        if (!enabled && !mod.Code) mod.Status = "Disabled";
+    }
     s_Dirty = true;
     return true;
 }
@@ -386,6 +412,10 @@ std::vector<ModInfo> List() {
     for (auto& [id, mod] : s_Mods) {
         auto& m = mod.Info;
         ModInfo row{id, m.Name, m.VersionText, m.Author, m.Description, mod.Status, m.Activation, mod.Enabled, m.ID, {}};
+        row.RequiresRestart = m.RequiresRestart;
+        if (mod.Enabled) row.DisableBlocker = DisableBlocker(id);
+        if (s_Activation.effective(id, mod.Enabled) != mod.Enabled)
+            row.Status = mod.Enabled ? "Restart to enable" : "Restart to disable";
         for (auto& dep : m.Dependencies) {
             auto it = s_Mods.find(dep.Reference);
             row.Dependencies.push_back((it == s_Mods.end() ? dep.Reference : it->second.Info.Name) + " " + dep.Expression +

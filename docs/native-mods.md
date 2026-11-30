@@ -1,6 +1,10 @@
 # Blackout native mods
 
-Install a package in its own folder under `mods/` beside `BLACK.exe`. Each folder contains `mod.json`, a Windows x64 `mod.dll`, and any assets the mod opens relative to the directory passed to its entry point. Enable packages in the native MODS menu. Choices persist by UUID. Enable required dependencies first.
+Install a package in its own folder under `mods/` beside `BLACK.exe`. Each folder contains `mod.json`, a Windows x64 `mod.dll`, and any assets the mod opens relative to the directory passed to its entry point. Enable packages in the native MODS menu. Choices persist by UUID. Enabling a mod also enables its required dependencies recursively. Optional dependencies keep their own selection. Disable dependents before disabling their provider. A live service lease held by another mod also keeps its provider in use.
+
+Use the directional buttons to browse the fullscreen MODS page. The highlighted mod’s information appears on the right. Confirm selects its actions in place. The top face button (Y on Xbox, Triangle on PlayStation, X on Nintendo) or T on a keyboard toggles it from the list.
+
+The optional boolean `defaultEnabled` controls the initial selection. A saved user choice takes precedence. Set `requiresRestart` to defer enable and disable changes until the next process launch. The menu reports pending restarts. Both fields default to false.
 
 ## Package identity
 
@@ -15,6 +19,8 @@ Install a package in its own folder under `mods/` beside `BLACK.exe`. Each folde
   "author": "Your name",
   "description": "Adds mission scripting callbacks.",
   "activation": "gameplay",
+  "defaultEnabled": false,
+  "requiresRestart": false,
   "dependencies": [
     {"id": "blackout-core", "version": "^1.0.0"},
     {"id": "blackout-ui", "version": ">=1.0.0 <2.0.0", "optional": true}

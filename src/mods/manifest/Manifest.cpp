@@ -107,6 +107,8 @@ Manifest ReadManifest(const std::filesystem::path& path) {
         throw std::runtime_error("unsupported manifest schema or API version");
     Manifest mod;
     mod.APIVersion = doc.at("apiVersion").get<unsigned>();
+    mod.DefaultEnabled = doc.value("defaultEnabled", false);
+    mod.RequiresRestart = doc.value("requiresRestart", false);
     mod.Activation = doc.value("activation", std::string("always"));
     if (mod.Activation != "always" && mod.Activation != "gameplay" && mod.Activation != "frontend")
         throw std::runtime_error("unknown activation condition");
