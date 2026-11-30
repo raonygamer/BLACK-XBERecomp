@@ -102,7 +102,11 @@ configure_file("${semver_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/cpp-semver.tx
 configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
 configure_file(include/blackout/ModAPI.hpp "${mod_sdk}/include/blackout/ModAPI.hpp" COPYONLY)
 
-install(FILES "${mod_sdk}/include/blackout/ModAPI.hpp" "${mod_sdk}/include/blackout/Context.hpp"
+foreach(header CaptionRenderer ControlHUD RasterShaders)
+    configure_file("include/blackout/${header}.hpp" "${mod_sdk}/include/blackout/${header}.hpp" COPYONLY)
+endforeach()
+install(FILES "${mod_sdk}/include/blackout/RasterShaders.hpp" "${mod_sdk}/include/blackout/CaptionRenderer.hpp" "${mod_sdk}/include/blackout/ControlHUD.hpp"
+    "${mod_sdk}/include/blackout/ModAPI.hpp" "${mod_sdk}/include/blackout/Context.hpp"
     DESTINATION mod-sdk/include/blackout COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/licenses/SafetyHook.txt" "${mod_sdk}/licenses/cpp-semver.txt"
     DESTINATION mod-sdk/licenses COMPONENT BlackoutPackages)

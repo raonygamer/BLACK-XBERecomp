@@ -1151,7 +1151,7 @@ int BindRow(const char* label, const std::vector<std::string>& keys, int capturi
         std::string value = keys[i];
         if (capturing == i) value = Ui("PRESS A KEY");
         else if (value == kUnbound) value = Ui(kUnbound);
-        bool icon = capturing != i && !keys[i].empty() && keys[i] != kUnbound;
+        bool icon = mods::Service("input.prompts.1") && capturing != i && !keys[i].empty() && keys[i] != kUnbound;
         float iconWidth = icon ? row.row_h + style.ItemSpacing.x : 0;
         float pad = (box_w - iconWidth - ImGui::CalcTextSize(value.c_str()).x) * 0.5f;
         ImGui::SetCursorPos(ImVec2(x + std::max(pad, 0.0f), row.row_y));

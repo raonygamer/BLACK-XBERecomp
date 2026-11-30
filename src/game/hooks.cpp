@@ -703,7 +703,7 @@ static bool SkipPressed() {
     for (int port = 0; port < 4; port++) {
         input::Pad pad = input::Poll(port);
         down |= controller::SkipHeld(port);
-        if (port == 0 && input::KeyboardActive()) down |= pad.analog[0] || (pad.buttons & 0x10);
+        down |= pad.analog[0] || (pad.buttons & 0x10);
     }
     bool pressed = down && !held;
     held = down;

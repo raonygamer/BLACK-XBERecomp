@@ -15,17 +15,6 @@ struct FocusAudio { bool (*shouldMute)(bool, void*); };
 }
 namespace mods {
 struct PromptPolicy { int (*legend)(const char*); };
-struct HUDCanvas {
-    float X, Bottom, Scale;
-    int LeftTrigger, RightTrigger;
-    bool Keyboard;
-    bool (*bound)(int);
-    float (*labelWidth)(int, float);
-    void (*hint)(int, float, float, float, bool);
-    void (*track)(const void*, int, float, float, float);
-    const void* Gauges;
-};
-struct HUDProvider { void (*draw)(const HUDCanvas&); };
 }
 namespace mods {
 struct BlackOpsMenu {

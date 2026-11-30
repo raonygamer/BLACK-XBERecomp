@@ -10,7 +10,8 @@
 #include "common/options.h"
 #include "game/flash.h"
 #include "game/layout.h"
-#include "game/subtitles.h"
+#include <blackout/CaptionRenderer.hpp>
+#include "mods/lifecycle/ModManager.hpp"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
 
@@ -70,12 +71,6 @@ float TextWidth(uint32_t font, const char* text, float size = kSize) {
 }
 
 struct TextColour { float red, green, blue; };
-// The native glyph pass brightens the ink on output. Keep the resting lettering
-// in the HUD's grey range and reserve full white for the word being spoken.
-constexpr float kSubtitleGrey = 0.40f;
-constexpr TextColour kDialogue{kSubtitleGrey, kSubtitleGrey, kSubtitleGrey};
-constexpr TextColour kSpokenWord{1.f, 1.f, 1.f};
-
 // x and y in lines of a 480 frame from the output's top left
 void DrawText(X86Context& ctx, uint32_t font, const View& view, const char* text, float x, float y, bool shadow,
               float size = kSize, TextColour ink = {kGrey, kGrey, kGrey}, float alpha = 1) {
@@ -97,74 +92,36 @@ void DrawText(X86Context& ctx, uint32_t font, const View& view, const char* text
 }
 
 // Native solid-rectangle callback. Its argument holds viewport x, y, width, height and RGBA.
-void CaptionBackground(X86Context& ctx, const View& view, float x, float y, float width, float height, float fade) {
+void DrawRectangle(X86Context& ctx, const View& view, float x, float y, float width, float height, float grey, float alpha) {
     static const uint32_t rect = mem::AllocSystem(8 * sizeof(float));
     G<float>(rect) = x * view.unit * view.narrow;
     G<float>(rect + 4) = y * view.unit;
     G<float>(rect + 8) = width * view.unit * view.narrow;
     G<float>(rect + 12) = height * view.unit;
-    for (unsigned i = 0; i < 3; ++i) G<float>(rect + 16 + 4 * i) = 0.035f;
-    G<float>(rect + 28) = 0.48f * fade;
+    for (unsigned i = 0; i < 3; ++i) G<float>(rect + 16 + 4 * i) = grey;
+    G<float>(rect + 28) = alpha;
     CallGuest(ctx, 0xD71A0, {rect});
 }
 
-// Center complete lines before drawing individual words so highlighting never moves the text.
-void DrawCaptions(X86Context& ctx, uint32_t font, const View& view, float screen,
-                  const std::array<subtitles::Caption, 2>& captions) {
-    const auto& settings = game::Opt();
-    const float scale = std::clamp(settings.subtitle_scale, 80u, 150u) / 100.f;
-    const float size = 14 * scale;
-    const float emphasized = settings.subtitle_emphasis ? 1.12f * size : size;
-    const float lineHeight = emphasized + 3 * scale;
-    const float labelSize = 13 * scale;
-    const float space = TextWidth(font, " ", size) / view.narrow;
-    float bottom = 450;
-    for (const auto& caption : captions) {
-        if (!caption.cue) continue;
-        const auto& cue = *caption.cue;
-        struct Line { size_t first, end; float width; };
-        std::vector<Line> lines;
-        for (size_t i = 0; i < cue.words.size(); ++i) {
-            float w = TextWidth(font, cue.words[i].text.c_str(), emphasized) / view.narrow;
-            if (lines.empty() || lines.back().width + space + w > std::min(500.f, screen * 0.72f))
-                lines.push_back({i, i, 0});
-            auto& line = lines.back();
-            line.width += (line.first == i ? 0 : space) + w;
-            line.end = i + 1;
-        }
-        float y = bottom - lines.size() * lineHeight;
-        float fade = std::clamp(std::min(caption.elapsed - cue.start, cue.end - caption.elapsed) / 90.f, 0.f, 1.f);
-        const char* name = caption.speaker->c_str();
-        const float nameWidth = TextWidth(font, name, labelSize) / view.narrow;
-        const float top = *name ? y - labelSize - 2 * scale : y;
-        // Fit a strip to each row of type, including the smaller speaker label.
-        auto backdrop = [&](float rowWidth, float rowY, float typeSize) {
-            if (!settings.subtitle_background) return;
-            const float pad = 2 * scale;
-            CaptionBackground(ctx, view, (screen - rowWidth) / 2 - pad, rowY - scale,
-                              rowWidth + 2 * pad, typeSize * 0.83f + 2 * scale, fade);
-        };
-        bottom = top - 8 * scale;
-        if (*name) {
-            backdrop(nameWidth, top, labelSize);
-            DrawText(ctx, font, view, name, (screen - nameWidth) / 2, top, true, labelSize, kDialogue, fade);
-        }
-        for (const auto& line : lines) {
-            backdrop(line.width, y, emphasized);
-            float x = (screen - line.width) / 2;
-            for (size_t i = line.first; i < line.end; ++i) {
-                const auto& w = cue.words[i];
-                const bool spoken = settings.subtitle_emphasis && w.start <= caption.elapsed && caption.elapsed < w.end;
-                const float drawSize = spoken ? emphasized : size;
-                const float cell = TextWidth(font, w.text.c_str(), emphasized) / view.narrow;
-                const float offset = cell * (1 - drawSize / emphasized) * 0.5f;
-                DrawText(ctx, font, view, w.text.c_str(), x + offset, y + (emphasized - drawSize) * 0.5f,
-                         true, drawSize, spoken ? kSpokenWord : kDialogue, fade);
-                x += cell + space;
-            }
-            y += lineHeight;
-        }
-    }
+struct NativeCanvas {
+    X86Context& CPU;
+    uint32_t Font;
+    View Frame;
+};
+
+float MeasureCaption(void* context, const char* text, float size) {
+    const auto& canvas = *static_cast<NativeCanvas*>(context);
+    return TextWidth(canvas.Font, text, size) / canvas.Frame.narrow;
+}
+
+void DrawCaptionText(void* context, const char* text, float x, float y, float size, float grey, float alpha) {
+    auto& canvas = *static_cast<NativeCanvas*>(context);
+    DrawText(canvas.CPU, canvas.Font, canvas.Frame, text, x, y, true, size, {grey, grey, grey}, alpha);
+}
+
+void DrawCaptionRect(void* context, float x, float y, float width, float height, float grey, float alpha) {
+    auto& canvas = *static_cast<NativeCanvas*>(context);
+    DrawRectangle(canvas.CPU, canvas.Frame, x, y, width, height, grey, alpha);
 }
 
 const TitlePage* CurrentTitlePage() {
@@ -217,11 +174,9 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
     const TitlePage* title = CurrentTitlePage();
     std::optional<float> slide = title ? LegendSlide(*title) : std::nullopt;
     bool watermark = slide.has_value();
-    auto provider = mods::Service<subtitles::Provider>("hud.subtitles.1");
-    auto captions = provider ? provider->current() : std::array<subtitles::Caption, 2>{};
-    if (!game::Opt().subtitles) captions = {};
-    if (!game::Opt().subtitle_enemies) captions[1] = {};
-    if (!(fps || watermark || captions[0].cue || captions[1].cue) || !font || !(h > 0 && w > 0)) return;
+    auto renderer = mods::Service<blackout::CaptionRenderer>(blackout::CaptionService);
+    bool captions = renderer && game::Opt().subtitles && renderer->Prepare(game::Opt().subtitle_enemies);
+    if (!(fps || watermark || captions) || !font || !(h > 0 && w > 0)) return;
     View view{h / 480, w / h / game::Aspect()};
     float& width = G<float>(font + kFontScale);
     float game_width = width;
@@ -235,7 +190,12 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
         DrawText(ctx, font, view, text, kMargin, kMargin, true);
     }
     if (watermark) DrawText(ctx, font, view, kWatermark, watermark_x, kWatermarkTop, false);
-    DrawCaptions(ctx, font, view, output_width, captions);
+    if (captions) {
+        NativeCanvas canvas{ctx, font, view};
+        auto& options = game::Opt();
+        renderer->Draw({&canvas, output_width, options.subtitle_scale, options.subtitle_emphasis,
+                        options.subtitle_background, MeasureCaption, DrawCaptionText, DrawCaptionRect});
+    }
     width = game_width;
     if (R32(kQuads)) CallGuest(ctx, kFlush, {});
     CallGuest(ctx, kEnd, {});

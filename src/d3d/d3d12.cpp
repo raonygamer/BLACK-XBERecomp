@@ -1,3 +1,4 @@
+#include <blackout/RasterShaders.hpp>
 // The title's Direct3D 8 calls drawn with Direct3D 12
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -45,12 +46,8 @@
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/occlusion.h"
-#include "d3d/screen_effects.h"
-#include "d3d/raster_volume.h"
 #include "d3d/particle_lights.h"
 #include "d3d/shadow_map.h"
-#include "d3d/window_ssr.h"
-#include "d3d/water_surface.h"
 #include "d3d/map_textures.h"
 #include "d3d/map_light.h"
 #include "d3d/shader_compat.h"
@@ -2635,7 +2632,14 @@ ID3D12PipelineState* D3D12Backend::EnsureOcclusionPipeline(const AoPass& a) {
     uint64_t bits = uint64_t(a.out) | uint64_t(a.ms_depth) << 32 | uint64_t(a.samples) << 40;
     auto& pso = blit_psos_[Hash(a.entry, std::strlen(a.entry), bits)];
     if (pso) return pso.Get();
-    std::string text = std::string(a.ms_depth ? "#define MS 1\n" : "") + kAoHlsl + kScreenEffectsHlsl + kRasterVolumeHlsl;
+    std::string text = std::string(a.ms_depth ? "#define MS 1\n" : "") + kAoHlsl;
+    const bool volume = std::strncmp(a.entry, "volume_", 7) == 0;
+    if (volume || std::strcmp(a.entry, "screen_effects") == 0) {
+        auto shaders = mods::Service<blackout::RasterShaders>(blackout::RasterShaderService);
+        if (!shaders) return nullptr;
+        text += shaders->ScreenEffects;
+        if (volume) text += shaders->Volume;
+    }
     uint64_t h;
     ID3DBlob* vs = Compile(text, "vs", "vs_5_0", h);
     ID3DBlob* ps = Compile(text, a.entry, "ps_5_0", h);
@@ -3615,15 +3619,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
             "\nfloat4 ray_capture; float4 particle_params; float4 ssr_projection; float4 ssr_depth; float4 ssr_controls; float4 ssr_jitter; float4 ssr_world[3]; float4 water_params; float4 water_light; float4 water_light_color;");
         at=src.find("return outc;");
         if(at!=std::string::npos) {
-            std::string body=kWindowSsrBody;
-            if(sh.water_surface) {
-                auto begin=body.find("float3 reflected=");
-                body.insert(begin,kWaterNormalBody);
-                auto weight=body.find("fade*ssr_controls.x");
-                body.replace(weight,std::strlen("fade*ssr_controls.x"),"fade*ssr_controls.x*water_fresnel");
-                body += "\noutc.rgb=lerp(fogin.rgb,outc.rgb,saturate(fogin.a));\n";
-            }
-            src.insert(at,body);
+            auto shaders = mods::Service<blackout::RasterShaders>(blackout::RasterShaderService);
+            if (!shaders) return;
+            src.insert(at, sh.water_surface ? shaders->Water : shaders->Reflections);
         }
     }
     if (sh.near_depth) src = NearDepthHlsl(std::move(src));
