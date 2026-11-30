@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <mutex>
@@ -23,6 +24,11 @@ struct Options {
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     bool skip_intros = false;  // logos at boot and the film after pressing start
     bool fps_counter = false;
+    bool subtitles = true;
+    bool subtitle_background = false;
+    bool subtitle_emphasis = true;
+    bool subtitle_enemies = true;
+    uint32_t subtitle_scale = 100;
     uint32_t fmv_scale = 0;  // 4:3 films on a wider screen: 0 fill it, top and bottom cut; 1 kept 4:3
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
@@ -92,7 +98,6 @@ struct Options {
     uint32_t audio_output = 0;  // audio::kOutputAuto, kOutputStereo, kOutputSurround or kOutputMono
     std::string language = "auto";  // "auto" (the Windows display language) or one of kLanguages
     bool smaa = false;  // over the finished frame, HUD included; combines with msaa
-    bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
     bool aim_assist = true;  // the game's pull to targets on a controller, never on the keyboard and mouse
     bool controller_hold_aim = false;  // scopes too; off is the game's own, held to aim and scopes toggled
     float controller_sensitivity = 1.0f;  // horizontal, times the game's right stick look speeds
@@ -104,6 +109,7 @@ struct Options {
     uint32_t rumble_intensity = 100;  // percent of the game's vibration
     bool adaptive_triggers = true;
     gyro::Settings gyro;  // the controller's gyro turns the view, beside the right stick
+    bool black_ops_m16a2 = true;
     bool menu_animations = true;  // off: menu pages and the pause menu change without sliding in and out
     std::map<std::string, std::string> keys;  // action id to key names, absent is the default
 };
@@ -128,9 +134,13 @@ inline void PublishFsrProviders(std::vector<std::string> names) {
     std::lock_guard lock(g_fsr_providers_mutex);
     g_fsr_providers = std::move(names);
 }
+// A presentation frame can fall between two guest HUD draws.
+inline std::atomic<std::chrono::steady_clock::time_point> g_player_hud_until{};
 inline std::atomic<bool> g_hide_hud{false};  // the toggle HUD key: the gameplay HUD is not drawn
 inline std::atomic<bool> g_focus_paused{false};  // the game thread waits for the window's focus
 inline std::atomic<uint32_t> g_focus_pauses{0};  // focus pauses ended so far
+inline std::atomic<bool> g_pause_on_focus_loss{true};
+bool ShouldPauseForFocus();
 void WaitWhileUnfocused();  // focus_pause.cpp: game thread, before the present
 
 }  // namespace game

@@ -119,6 +119,13 @@ inline uint32_t FirstChild(uint32_t clip) {
     return head ? kernel::R32(head + kClipNext) : 0;
 }
 
+inline uint32_t ChildAtDepth(uint32_t parent, int depth) {
+    for (uint32_t part = FirstChild(parent); part; part = kernel::R32(part + kClipNext))
+        if (Depth(part) == depth) return part;
+    return 0;
+}
+
+
 // the script: calls into it and its members set from here
 constexpr uint32_t kInterpreter = 0x562C08;
 constexpr uint32_t kSetMember = 0x100DB0;   // eax value or 0 to delete, edx name, ecx 0; (interpreter, object, 1, 0, 1)

@@ -1,8 +1,12 @@
 // Menu animations off: a page's slide in and slide out play through in one tick. The Flash player is stepped a frame
 // at a time, as a slow tick steps it (0x1106A1), so the actions and sounds on every frame still run.
+#include <algorithm>
+#include <cmath>
+
 #include "common/options.h"
 #include "game/flash.h"
 #include "game/layout.h"
+#include "game/menu_icons.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -72,7 +76,18 @@ void MenuAnimations(X86Context& ctx, uint8_t*) {
     uint32_t ui = ctx.ebp;
     bool running = R32(flash::kPlayerReady) == 1 && R32(flash::kPlayer) && R32(ui + kPageReady) == kPageRunning;
     if (!running) g_intro_done = false;
-    if (!running || game::Opt().menu_animations) return;
+    if (!running) return;
+    if (game::Opt().menu_animations) {
+        const char* page = static_cast<const char*>(HostPtr(ui + kPageName));
+        if (_stricmp(page, "PressStart") == 0 && !R32(ui + kPageLeaving) && !R32(ui + kPageAsked)) {
+            X86Context lookup = ctx;
+            if (IntroPlaying(lookup)) {
+                // Advance the title reveal at six times its normal rate. Bound the extra work after a long tick.
+                ctx.ecx += 5 * std::min(ctx.ecx, 50u);
+            }
+        }
+        return;
+    }
     uint32_t frame_ms = FrameMs();
     if (!frame_ms) return;
     X86Context saved = ctx;
@@ -82,4 +97,52 @@ void MenuAnimations(X86Context& ctx, uint8_t*) {
     ctx = saved;
     // a played out Main stays on its last frame until the next page loads
     if (steps) ctx.ecx = 0;
+}
+
+// The two stock side panels share the same rail artwork across the front end.
+// Its broad vertical stroke is at depth 9, or inside depth 7 on the mirrored panel.
+static void AlignMenuRails(X86Context& ctx, uint32_t main) {
+    using namespace flash;
+    uint32_t bar = Member(ctx, main, "ButtonSelector");
+    if (Type(bar) != kSprite || R32(R32(bar + kClipData) + kDataFrame) != 9) return;
+    for (bool left : {true, false}) {
+        uint32_t arm = ChildAtDepth(bar, left ? 3 : 5);
+        uint32_t tick = ChildAtDepth(bar, left ? 9 : 7);
+        float line[4];
+        if (!arm || !tick || !game::ClipBox(ctx, arm, line) || line[2] - line[0] < 5.f) continue;
+        float outer = line[left ? 0 : 2], inner = line[left ? 2 : 0];
+        for (uint32_t panel = FirstChild(main); panel; panel = R32(panel + kClipNext)) {
+            if (Type(panel) != kSprite || *Name(panel)) continue;
+            for (uint32_t stroke : {ChildAtDepth(panel, 9), ChildAtDepth(ChildAtDepth(panel, 7), 1)}) {
+                float rail[4];
+                if (!stroke || !game::ClipBox(ctx, stroke, rail)) continue;
+                float width = rail[2] - rail[0];
+                if (width < 3 || width > 8 || rail[3] - rail[1] < 400 || line[1] < rail[1] || line[3] > rail[3]) continue;
+                float edge = rail[left ? 2 : 0];
+                // Only correct a junction authored at this stroke. Long arms can run offscreen.
+                if (std::abs(edge - outer) > width || std::abs(edge - outer) < 0.025f) continue;
+                float factor = (edge - inner) / (outer - inner);
+                float pivot = G<float>(tick + kClipX);
+                float& x = G<float>(arm + kClipX);
+                x = pivot + (x - pivot) * factor;
+                G<float>(arm + kClipScaleX) *= factor;
+                break;
+            }
+        }
+    }
+}
+
+void LayoutOptionsFlashes(X86Context& ctx, uint32_t main);
+void LayoutQuitFlash(X86Context& ctx, uint32_t main);
+
+// Frame scripts have placed their clips. Apply the layout before this frame is drawn.
+X86_EXTERN_FUNC(__imp__sub_00112520);
+X86_FUNC(sub_00112520) {
+    __imp__sub_00112520(ctx, base);
+    X86Context lookup = ctx;
+    uint32_t main = flash::Member(lookup, flash::Level(flash::kMenuLevel), "Main");
+    if (!main) return;
+    AlignMenuRails(lookup, main);
+    LayoutOptionsFlashes(lookup, main);
+    LayoutQuitFlash(lookup, main);
 }

@@ -426,7 +426,7 @@ void SeenPad(const Pad& p) {
     auto pressed = [](uint8_t a) { return a > kAnalogPushed; };
     bool analog = std::any_of(std::begin(p.analog), std::end(p.analog), pressed);
     bool sticks = pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry);
-    if (p.buttons || analog || sticks || controller::AimPressure() > 0) SetKeyboard(false);
+    if (p.buttons || analog || sticks || controller::ReadAimTrigger().pressed) SetKeyboard(false);
 }
 
 void SetMenu(bool menu) {

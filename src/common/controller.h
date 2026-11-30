@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <string>
 #include "core/input.h"
@@ -12,7 +13,11 @@ Prompt PhysicalButton(int physical);
 void ReadMenuButtons(int port, const input::Pad& physical);
 bool SkipHeld(int port);
 void ApplyTriggerPoints(int port, input::Pad& physical, bool gameplay);
-float AimPressure(); // -1 when aim uses a digital button
+struct AimTrigger {
+    float zoom = -1;  // -1 for a digital binding, otherwise travel after actuation
+    bool pressed = false;
+};
+AimTrigger ReadAimTrigger();
 const char* DeviceIcon();
 std::string Layout();
 void Load(const std::string& layout);
@@ -27,5 +32,13 @@ struct Capture {
 void Remap(input::Pad& pad);
 void Equipped(int weapon);
 void Shot(int weapon, float interval);
-void Update(bool effects);
+struct TriggerGauge {
+    float travel = 0;
+    float actuation = -1;  // only aim and fire have weapon-specific gates
+    bool pressed = false;
+    bool kickback = false;
+    std::array<float, 10> resistance{};
+};
+using TriggerGauges = std::array<TriggerGauge, 2>;  // left, right
+TriggerGauges Update(bool effects);
 }

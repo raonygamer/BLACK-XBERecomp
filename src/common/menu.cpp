@@ -25,6 +25,7 @@
 
 #include "app/app.h"
 #include "common/controller.h"
+#include "common/gameplay_controls.h"
 #include "common/prompt_art.h"
 #include "common/prompt_ui.h"
 #include "common/aspect.h"
@@ -267,7 +268,8 @@ enum RowId { kDisplayMode, kResolution, kRenderResolution, kMaxFps, kVsync, kFps
              kControllerVertical, kPadAimHorizontal, kPadAimVertical, kInvertPadX, kTextureReplacement,
              kTextureDumping, kDumpFormat, kDeadZone, kRaytracedAo, kRaytracedReflections, kRaytracedShadows,
              kRaytracingQuality, kRaytracedVolumetrics, kSunColor, kSunAzimuth, kSunElevation, kSunRadius,
-             kRaytracedGi, kRaytracingDebug, kVolumeIntensity, kVolumeDensity, kVolumeDistance, kFsrQuality, kFsrProvider, kFsrScale, kFsrSharpness, kShaderPreset, kShaderSaturation, kShaderShadows, kShaderReflections, kShaderBounce, kShaderLocalLights, kShaderLocalFog, kShaderShafts, kShadowResolution, kShadowSoftness, kShadowDistance, kShadowCoverage, kShaderVolumeSteps, kShaderVolumeDensity, kShaderVolumeDistance, kReflectionSteps, kReflectionDistance, kBounceRadius, kBounceSamples, kAoStrength, kAoRadiusControl, kParticleFade, kParticleOpacity, kVolumeSmoothing, kWaterWaves, kWaterSpeed, kWaterScale, kWaterReflections, kAdaptiveTriggers, kTriggerWeapon, kTriggerAim, kTriggerFire, kTriggerRecoil, kTriggerDuration, kAimMode, kFireMode, kAimPoint, kFirePoint, kFollowResistance };
+             kRaytracedGi, kRaytracingDebug, kVolumeIntensity, kVolumeDensity, kVolumeDistance, kFsrQuality, kFsrProvider, kFsrScale, kFsrSharpness, kShaderPreset, kShaderSaturation, kShaderShadows, kShaderReflections, kShaderBounce, kShaderLocalLights, kShaderLocalFog, kShaderShafts, kShadowResolution, kShadowSoftness, kShadowDistance, kShadowCoverage, kShaderVolumeSteps, kShaderVolumeDensity, kShaderVolumeDistance, kReflectionSteps, kReflectionDistance, kBounceRadius, kBounceSamples, kAoStrength, kAoRadiusControl, kParticleFade, kParticleOpacity, kVolumeSmoothing, kWaterWaves, kWaterSpeed, kWaterScale, kWaterReflections, kAdaptiveTriggers, kTriggerWeapon, kTriggerAim, kTriggerFire, kTriggerRecoil, kTriggerDuration, kAimMode, kFireMode, kAimPoint, kFirePoint, kFollowResistance,
+             kSubtitles, kSubtitleScale, kSubtitleEmphasis, kSubtitleEnemies, kSubtitleBackground };
 
 using rows::Kind;
 using rows::Row;
@@ -346,6 +348,12 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
     {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
+    {Kind::Heading, -1, "SUBTITLES"},
+    {Kind::Value, kSubtitles, "SHOW SUBTITLES"},
+    {Kind::Value, kSubtitleBackground, "SUBTITLE BACKGROUND"},
+    {Kind::Value, kSubtitleScale, "TEXT SIZE"},
+    {Kind::Value, kSubtitleEmphasis, "EMPHASIZE CURRENT WORD"},
+    {Kind::Value, kSubtitleEnemies, "ENEMY SUBTITLES"},
     {Kind::Heading, -1, "TEXTURES"},
     {Kind::Value, kTextureReplacement, "TEXTURE REPLACEMENT"},
     {Kind::Value, kTextureDumping, "TEXTURE DUMPING"},
@@ -427,6 +435,10 @@ bool* ToggleFlag(Settings& s, int id) {
     game::Options& o = game::Opt();
     switch (id) {
         case kVsync: return &s.vsync;
+        case kSubtitles: return &o.subtitles;
+        case kSubtitleEmphasis: return &o.subtitle_emphasis;
+        case kSubtitleBackground: return &o.subtitle_background;
+        case kSubtitleEnemies: return &o.subtitle_enemies;
         case kFpsCounter: return &o.fps_counter;
         case kHdrOutput: return &o.hdr_output;
         case kReloadBlur: return &o.reload_blur;
@@ -438,7 +450,6 @@ bool* ToggleFlag(Settings& s, int id) {
         case kRaytracedGi: return &o.raytraced_gi;
         case kSkipIntros: return &o.skip_intros;
         case kMenuAnimations: return &o.menu_animations;
-        case kPauseOnFocusLoss: return &o.pause_on_focus_loss;
         case kInvertMouse: return &o.invert_mouse;
         case kInvertMouseX: return &o.invert_mouse_x;
         case kTextureReplacement: return &s.custom_textures;
@@ -933,6 +944,12 @@ void StepInputRow(int id, int step, char (&text)[64]) {
             }
             break;
         }
+        case kSubtitleScale: {
+            auto scale = std::clamp(o.subtitle_scale, 80u, 150u);
+            if (step) o.subtitle_scale = scale = StepRange(int(scale), 80, 150, 10, step);
+            std::snprintf(text, sizeof(text), "%u%%", scale);
+            break;
+        }
         case kAudioOutput:
             std::snprintf(text, sizeof(text), "%s", kAudioOutputNames[StepTable(kAudioOutputs, o.audio_output, step)]);
             break;
@@ -982,7 +999,10 @@ void StepInputRow(int id, int step, char (&text)[64]) {
 std::string RowText(int id, int step, Settings& s = Get()) {
     if (Greyed(id)) return id == kRenderResolution ? "CONTROLLED BY FSR" : "NOT SUPPORTED";
     char text[64] = "";
-    if (bool* on = ToggleFlag(s, id)) {
+    if (id == kPauseOnFocusLoss) {
+        if (step) game::g_pause_on_focus_loss = !game::g_pause_on_focus_loss.load();
+        std::snprintf(text, sizeof(text), "%s", OnOff(game::g_pause_on_focus_loss));
+    } else if (bool* on = ToggleFlag(s, id)) {
         Flip(*on, step);
         std::snprintf(text, sizeof(text), "%s", OnOff(*on));
     } else if (!StepDisplayRow(id, step, s, text) && !StepGraphicsRow(id, step, s, text)) {
@@ -1050,6 +1070,7 @@ void RestoreDefaults(int page) {
     Get().custom_textures = game::kCustomTexturesDefault;
     Get().fps_cap = kFpsCapRefresh;
     o = game::Options{};
+    game::g_pause_on_focus_loss = true;
     CopyKeyboardValues(o, keep);
     CopyControllerValues(o, keep);
     o.keys = keep.keys;
@@ -1390,8 +1411,11 @@ void ToggleMenu() {
 }
 
 void DrawUi(double fps) {
-    controller::Update(game::Opt().adaptive_triggers && !MenuOpen() && !input::InMenu() &&
-                       !game::g_focus_paused && !input::KeyboardActive());
+    bool playing = !MenuOpen() && !input::InMenu() && !game::g_focus_paused;
+    bool keyboard = input::KeyboardActive();
+    auto gauges = controller::Update(game::Opt().adaptive_triggers && playing && !keyboard);
+    if (playing && !game::g_hide_hud && std::chrono::steady_clock::now() < game::g_player_hud_until.load())
+        DrawGameplayControls(gauges, keyboard);
     if (input::InMenu() && !MenuOpen()) {
         ImVec2 screen = ImGui::GetIO().DisplaySize;
         float width = std::min(screen.x, screen.y * game::Aspect());

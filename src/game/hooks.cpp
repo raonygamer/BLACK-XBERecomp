@@ -184,8 +184,9 @@ void ZoomStep(X86Context& ctx, uint8_t*) {
     int weapon_id = G<uint8_t>(weapon);
     controller::Equipped(weapon_id);
 
-    float pressure = controller::AimPressure();
-    if (!aiming || pressure <= 0 || input::KeyboardActive()) return;
+    auto aim = controller::ReadAimTrigger();
+    if (!aiming || !aim.pressed || input::KeyboardActive()) return;
+    float pressure = aim.zoom;
     uint32_t data = R32(weapon + kWeaponData);
     if (!data) return;
     bool scoped = G<uint8_t>(data + 0xc0);

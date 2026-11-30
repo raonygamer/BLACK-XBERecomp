@@ -7,6 +7,7 @@
 
 namespace prompts {
 namespace {
+ImFont* hud_font = nullptr;
 using Rects = std::array<int, 3>;
 std::array<Rects, std::size(icons)> rectangles{};
 const uint8_t* Resource() {
@@ -44,9 +45,18 @@ void ReadAlpha(const Icon& icon, int level, uint8_t* output, int stride) {
     }
 }
 
+ImFont* HudFont() { return hud_font ? hud_font : ImGui::GetFont(); }
+
 void PrepareUiAtlas() {
     auto* atlas = ImGui::GetIO().Fonts;
     if (atlas->Fonts.empty()) atlas->AddFontDefault();
+    char windows[MAX_PATH];
+    UINT length = GetWindowsDirectoryA(windows, MAX_PATH);
+    if (length && length < MAX_PATH) {
+        std::string path = std::string(windows) + "/Fonts/arialbd.ttf";
+        if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+            hud_font = atlas->AddFontFromFileTTF(path.c_str(), 32);
+    }
     atlas->TexDesiredWidth = 2048;
     for (auto& ids : rectangles)
         for (int i=0; i<3; ++i) ids[i] = atlas->AddCustomRectRegular(32<<i,32<<i);

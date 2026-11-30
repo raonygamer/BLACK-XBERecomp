@@ -27,12 +27,14 @@ bool Unfocused() {
 
 }  // namespace
 
+bool ShouldPauseForFocus() { return g_pause_on_focus_loss && Unfocused(); }
+
 void WaitWhileUnfocused() {
-    if (!Opt().pause_on_focus_loss || !Unfocused()) return;
+    if (!ShouldPauseForFocus()) return;
     LOGI("focus lost: paused");
     g_focus_paused = true;
     audio::SetPaused(true);
-    while (Opt().pause_on_focus_loss && Unfocused()) Sleep(kPollMs);
+    while (ShouldPauseForFocus()) Sleep(kPollMs);
     audio::SetPaused(false);
     g_focus_pauses++;
     g_focus_paused = false;

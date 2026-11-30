@@ -194,6 +194,7 @@ void Load(const void* table) {
     const toml::table& t = *static_cast<const toml::table*>(table);
     Options& o = Opt();
     g_settings_read = true;
+    g_pause_on_focus_loss = t["pause_on_focus_loss"].value_or(true);
     app::Get().custom_textures = t["custom_textures"].value_or(kCustomTexturesDefault);
     o.monitor = t["monitor"].value_or(o.monitor);
     o.fsr_provider = t["fsr_provider"].value_or(o.fsr_provider);
@@ -225,9 +226,14 @@ void Load(const void* table) {
             return std::clamp(settings[key].value_or(fallback), 0, 100);
         };
         auto defaults = weapon.defaults;
+        constexpr int original_fire_points[] = {30,55,45,25,35,42,65,50,24,28,50,52,35,58,28,30,38};
+        static_assert(std::size(original_fire_points) == controller::weapon_count);
+        int fire_point = percent("fire_point", defaults.fire_point);
+        if (t["weapon_trigger_revision"].value_or(0) < 1 && fire_point == original_fire_points[i])
+            fire_point = defaults.fire_point;
         controller::SetProfile(i, {percent("aim", defaults.aim), percent("fire", defaults.fire),
             percent("recoil", defaults.recoil), percent("duration", defaults.duration),
-            percent("aim_point", defaults.aim_point), percent("fire_point", defaults.fire_point),
+            percent("aim_point", defaults.aim_point), fire_point,
             controller::AimMode(std::clamp(settings["aim_mode"].value_or(int(defaults.aim_mode)), 0, 3)),
             controller::FireMode(std::clamp(settings["fire_mode"].value_or(int(defaults.fire_mode)), 0, 3)),
             settings["follow_resistance"].value_or(defaults.follow_resistance)});
@@ -256,6 +262,7 @@ void Save(void* table) {
     toml::table& t = *static_cast<toml::table*>(table);
     const Options& o = Opt();
     t.insert("monitor", o.monitor);
+    t.insert("pause_on_focus_loss", g_pause_on_focus_loss.load());
     t.insert("fsr_provider", o.fsr_provider);
     t.insert("raytracing_sun_azimuth", double(o.raytracing_sun_azimuth));
     t.insert("raytracing_sun_elevation", double(o.raytracing_sun_elevation));
@@ -282,6 +289,7 @@ void Save(void* table) {
             {"aim_point", p.aim_point}, {"fire_point", p.fire_point}, {"follow_resistance", p.follow_resistance},
             {"aim_mode", int(p.aim_mode)}, {"fire_mode", int(p.fire_mode)}});
     }
+    t.insert("weapon_trigger_revision", 1);
     t.insert("weapon_triggers", std::move(profiles));
     t.insert("gyro_sensitivity", double(o.gyro.sensitivity));
     t.insert("language", o.language);
@@ -318,6 +326,11 @@ const app::GameInfo app::kGame = {
     .images = {{"default.xbe", "Black"}},
     .options = {{"skip_intros", &game::Opt().skip_intros, nullptr},
                 {"fps_counter", &game::Opt().fps_counter, nullptr},
+                {"subtitles", &game::Opt().subtitles, nullptr},
+                {"subtitle_background", &game::Opt().subtitle_background, nullptr},
+                {"subtitle_emphasis", &game::Opt().subtitle_emphasis, nullptr},
+                {"subtitle_enemies", &game::Opt().subtitle_enemies, nullptr},
+                {"subtitle_scale", nullptr, &game::Opt().subtitle_scale},
                 {"reload_blur", &game::Opt().reload_blur, nullptr},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},
                 {"colour_blind", nullptr, &game::Opt().colour_blind},
@@ -333,7 +346,6 @@ const app::GameInfo app::kGame = {
                 {"fsr_quality", nullptr, &game::Opt().fsr_quality},
                 {"msaa", nullptr, &game::Opt().msaa},
                 {"smaa", &game::Opt().smaa, nullptr},
-                {"pause_on_focus_loss", &game::Opt().pause_on_focus_loss, nullptr},
                 {"draw_distance", nullptr, &game::Opt().draw_distance},
                 {"ambient_occlusion", nullptr, &game::Opt().ambient_occlusion},
                 {"shader_preset", nullptr, &game::Opt().shader_preset},
@@ -382,6 +394,7 @@ const app::GameInfo app::kGame = {
                 {"gyro_button", nullptr, &game::Opt().gyro.button},
                 {"gyro_button_mode", nullptr, &game::Opt().gyro.button_mode},
                 {"gyro_recenter_button", nullptr, &game::Opt().gyro.recenter_button},
+                {"black_ops_m16a2", &game::Opt().black_ops_m16a2, nullptr},
                 {"menu_animations", &game::Opt().menu_animations, nullptr}},
     .load = game::Load,
     .save = game::Save,

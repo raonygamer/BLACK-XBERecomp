@@ -32,6 +32,8 @@ constexpr float kCentre = 0.5f;
 
 float g_anchor = kOff;
 float g_width = 640;
+float g_height = 480;
+bool g_title_cover = false;
 bool g_flash_overlay = false;
 uint32_t g_hud = 0;  // the player's HUD while its list draws
 float g_inset = 0;   // 640x480 pixels a sprite's uv is pulled in by at each edge
@@ -198,12 +200,23 @@ X86_FUNC(sub_000D99A0) {
     // Flash menus share the scene target but are screen-space overlays.
     // Resolve the temporal scene before them, as for the player's HUD.
     g_flash_overlay = from == kFromFlash;
-    if (g_flash_overlay) { d3d::Hud(true); d3d::FlashOverlay(true); }
+    if (g_flash_overlay) {
+        d3d::Hud(true);
+        // The two named font slots consulted by the Flash text renderer at 0x13CD0.
+        uint32_t game_object = R32(kGame);
+        auto texture = [game_object](uint32_t slot) {
+            uint32_t font = game_object ? R32(game_object + 0x2107C + 4*slot) : 0;
+            uint32_t header = font ? R32(font + 4) : 0;
+            return header ? R32(header + 4) : 0u;
+        };
+        d3d::FlashOverlay(true, texture(0), texture(1));
+    }
     std::lock_guard<std::recursive_mutex> lock(d3d::Lock());
     uint32_t width = d3d::State().viewport.w;
     bool screen = display && width == R32(display) && from != kFromFlash && from != kFromHost;
     g_anchor = screen && game::Wide() ? kCentre : kOff;
     g_width = float(width);
+    g_height = float(d3d::State().viewport.h);
     bool native = from != kFromFlash && from != kFromHost;
     g_inset = native ? std::max(0.0f, 0.5f - 0.5f / app::RenderScale(480)) : 0;
 }
@@ -234,15 +247,28 @@ X86_EXTERN_FUNC(__imp__sub_000DA4B0);
 X86_FUNC(sub_000DA4B0) {
     bool hud = R32(ctx.esp) == kFromHud;
     g_hud = hud ? ctx.ecx - kHudList : 0;
-    if (hud) d3d::Hud(true);
+    if (hud) {
+        g_title_cover = false;
+        d3d::Hud(true);
+    }
     __imp__sub_000DA4B0(ctx, base);
-    if (hud) d3d::Hud(false);
+    if (hud) {
+        using clock = std::chrono::steady_clock;
+        game::g_player_hud_until = g_title_cover ? clock::time_point{} : clock::now() + std::chrono::milliseconds(200);
+        d3d::Hud(false);
+    }
     g_hud = 0;
 }
 
 // A list's item before it draws, ebx. Hidden, the HUD draws only the title card's fade: false skips the callback
 bool HudItem(X86Context& ctx, uint8_t*) {
     if (g_hud && game::g_hide_hud && R32(ctx.ebx + kItemCallback) != kTitleFade) return false;
+    if (g_hud && R32(ctx.ebx + kItemCallback) == kTitleFade) {
+        // First callback argument is the resolved rectangle followed by its colour.
+        uint32_t rect = R32(ctx.esp);
+        if (G<float>(rect+8) >= 0.9f*g_width && G<float>(rect+12) >= 0.9f*g_height &&
+            G<float>(rect+28) > 0.5f) g_title_cover = true;
+    }
     uint32_t frame = R32(ctx.ebx + kItemFrame);
     float anchor = kCentre;
     for (uint32_t c = g_hud ? R32(g_hud + kHudComponents) : 0; c; c = R32(c + kComponentNext)) {

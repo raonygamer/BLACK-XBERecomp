@@ -333,9 +333,11 @@ void PauseScene(bool enabled) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearPauseScene, enabled ? 1 : 0, 0, 0);
 }
-void FlashOverlay(bool enabled) {
+void FlashOverlay(bool enabled, uint32_t font0, uint32_t font1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearFlashOverlay, enabled ? 1 : 0, 0, 0);
+    const uint32_t fonts[4] = {font0, font1};
+    if (g_backend) g_backend->Clear(g_state, 1, reinterpret_cast<const uint8_t*>(fonts),
+                                    gpu::kClearFlashOverlay, enabled ? 1 : 0, 0, 0);
 }
 
 // sent as p: 1 / the projection's x and y scale, its x and y centre, then view z = p[4] / (ndc depth - p[5]),

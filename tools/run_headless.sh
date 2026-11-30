@@ -33,7 +33,7 @@ import os, pathlib, shutil, sys, tomllib
 root, run, build = map(pathlib.Path, sys.argv[1:])
 for name in ('BLACK.exe', 'Black.dll'):
     shutil.copy2(build / name, run / name)
-for name, target in [('assets', root/'assets'), ('textures', root/'out/test-dxr-next/textures')]:
+for name, target in [('subtitles', build/'subtitles'), ('assets', root/'assets'), ('textures', root/'out/test-dxr-next/textures')]:
     if not (run/name).exists(): (run/name).symlink_to(target, target_is_directory=True)
 config = tomllib.loads((root/'out/test-dxr-next/black.toml').read_text())
 config.update(width=int(os.environ['BLACK_HEADLESS_WIDTH']), height=int(os.environ['BLACK_HEADLESS_HEIGHT']),

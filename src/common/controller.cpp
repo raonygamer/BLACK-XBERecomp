@@ -40,14 +40,16 @@ constexpr auto Defaults() {
 }
 auto profiles = Defaults();
 int equipped = -1;
-uint64_t equipped_until = 0, recoil_until = 0, shot_sequence = 0;
+TriggerGauges input_gauges;
+uint64_t equipped_until = 0, shot_sequence = 0;
+uint32_t kick_ms = 0;
 void SelectWeapon(int weapon) {
-    if (weapon != equipped) recoil_until = 0;
+    if (weapon != equipped) kick_ms = 0;
     equipped = weapon;
     equipped_until = Now() + 200;
 }
 std::atomic<bool> raw_skip[4]{};
-std::atomic<int> aim_sample{-1};
+std::atomic<AimTrigger> aim_sample{AimTrigger{}};
 std::atomic<int> active_port{0};
 std::atomic<SDL_JoystickID> active_id{0};
 std::atomic<SDL_JoystickID> feedback_device{0};
@@ -74,7 +76,7 @@ void Resistance(uint8_t* out, int strength, int point, AimMode mode) {
     out[2] = uint8_t(zones >> 8);
     for (int i = 0; i < 4; ++i) out[3+i] = uint8_t(forces >> (8*i));
 }
-void FireEffect(uint8_t* out, const TriggerProfile& profile, bool firing) {
+void FireEffect(uint8_t* out, const TriggerProfile& profile, bool firing, bool held_past_break) {
     if (profile.fire_mode == FireMode::Off) return;
     auto force = [](int percent) { return uint8_t((percent * 255 + 50) / 100); };
     if (firing && profile.recoil && profile.fire_mode == FireMode::Vibration) {
@@ -87,7 +89,8 @@ void FireEffect(uint8_t* out, const TriggerProfile& profile, bool firing) {
         out[0] = 0x01;
         out[1] = 0;
         out[2] = force(profile.recoil);
-    } else if (profile.fire) {
+    } else if (profile.fire && !(held_past_break && profile.fire_mode == FireMode::Kick && profile.recoil && profile.duration)) {
+        // The wall is felt on the pull. Once it breaks, leave the motor unloaded between kicks.
         Resistance(out, profile.fire, profile.fire_point, AimMode::Constant);
     }
 }
@@ -188,6 +191,7 @@ void ApplyTriggerPoints(int port, input::Pad& pad, bool gameplay) {
     std::lock_guard lock(effect_mutex);
     struct Gates {
         int weapon = -1;
+        int aim_origin = 0;
         char sources[2]{};
         bool pressed[2]{};
     };
@@ -198,7 +202,9 @@ void ApplyTriggerPoints(int port, input::Pad& pad, bool gameplay) {
         gates = {};
         gates.weapon = weapon;
     }
-    int sample = -1;
+    TriggerGauges gauges{};
+    for (int i = 0; i < 2; ++i) gauges[i].travel = pad.analog[6+i] / 255.f;
+    AimTrigger sample;
     for (int action = 0; action < 2; ++action) {
         char source = layout[action ? 7 : 15];
         if (gates.sources[action] != source) gates.pressed[action] = false;
@@ -207,6 +213,7 @@ void ApplyTriggerPoints(int port, input::Pad& pad, bool gameplay) {
         int axis = source - '0';
         int raw = pad.analog[axis];
         bool down = raw > 0;
+        float zoom = raw / 255.f;
         if (weapon >= 0 && weapon < weapon_count) {
             const auto& profile = profiles[weapon];
             int point = action ? profile.fire_point : profile.aim_point;
@@ -218,17 +225,32 @@ void ApplyTriggerPoints(int port, input::Pad& pad, bool gameplay) {
             // Once pressed, recoil can move the wall. Only finger travel rearms it.
             down = gates.pressed[action] ? raw >= std::max(1, threshold - 5)
                                          : raw >= threshold && (!use_load || (feedback & (bit << 2)));
+            if (!action && down) {
+                // A delayed motor-load report can move the effective break past the configured point.
+                // Latch it for the entire pull so later load fluctuations cannot move zoom.
+                if (!gates.pressed[action]) gates.aim_origin = use_load ? raw : threshold;
+                const int origin = gates.aim_origin;
+                if (raw == 255) zoom = 1;
+                else if (raw <= origin) zoom = 0;
+                else if (weapon == kWA2000 && origin < 128 && raw < 128)
+                    zoom = 0.5f * (raw - origin) / (128 - origin);
+                else if (weapon == kWA2000 && origin < 128)
+                    zoom = 0.5f + 0.5f * (raw - 128) / 127;
+                else zoom = float(raw - origin) / (255 - origin);
+            }
+            gauges[axis - 6].actuation = (!action && down ? gates.aim_origin : threshold) / 255.f;
+            gauges[axis - 6].pressed = down;
             pad.analog[axis] = down ? 255 : 0;
         }
         gates.pressed[action] = down;
-        if (!action) sample = down ? raw : 0;
+        if (!action) sample = {down ? zoom : 0.f, down};
     }
-    if (active_port == port) aim_sample = sample;
+    if (active_port == port) {
+        aim_sample = sample;
+        input_gauges = gauges;
+    }
 }
-float AimPressure() {
-    int value = aim_sample.load();
-    return value < 0 ? -1.0f : value / 255.0f;
-}
+AimTrigger ReadAimTrigger() { return aim_sample.load(); }
 Prompt Button(int action) { return PhysicalButton(Physical(Layout()[action])); }
 Prompt PhysicalButton(int i) {
     Family type = family.load();
@@ -271,9 +293,15 @@ void Shot(int weapon, float interval) {
     std::lock_guard lock(effect_mutex);
     SelectWeapon(weapon);
     ++shot_sequence;
-    recoil_until = Now() + uint64_t(std::clamp(interval * profiles[weapon].duration * 10.0f, 0.0f, 2000.0f));
+    const auto& profile = profiles[weapon];
+    float duration = interval * profile.duration * 10.f;
+    if (profile.fire_mode == FireMode::Kick && profile.duration > 0) {
+        // Give short kicks time to move a held trigger, leaving half a shot cycle for recovery.
+        duration = std::max(duration, std::min(45.f, interval * 500.f));
+    }
+    kick_ms = uint32_t(std::clamp(duration, 0.f, 2000.f));
 }
-void Update(bool effects) {
+TriggerGauges Update(bool effects) {
     static const bool watching = SDL_AddEventWatch(DeviceInput, nullptr);
     (void)watching;
     SDL_LockJoysticks();
@@ -293,7 +321,7 @@ void Update(bool effects) {
     static Report previous{};
     static SDL_JoystickID last_id = 0;
     auto id = type == DualSense ? SDL_GetGamepadID(pad) : 0;
-    static uint64_t retry_after = 0;
+    static uint64_t retry_after = 0, kick_until = 0, recover_until = 0, delivered_shot = 0;
     if (id != last_id) {
         if (auto* old = last_id ? SDL_GetGamepadFromID(last_id) : nullptr) {
             Report clear{};
@@ -302,7 +330,9 @@ void Update(bool effects) {
             SDL_SendGamepadEffect(old, clear.data(), int(clear.size()));
         }
         previous = {};
+        recover_until = 0;
         retry_after = 0;
+        kick_until = 0;
     }
     if (!effects || id != last_id) feedback_device = 0;
     if (id) {
@@ -311,25 +341,43 @@ void Update(bool effects) {
         report[10] = report[21] = 0x05;
         uint64_t now = Now();
         TriggerProfile profile{};
-        static uint64_t delivered_shot = 0;
         uint64_t shot;
-        bool firing;
+        uint32_t duration;
+        std::array<bool, 2> pressed;
         {
             std::lock_guard lock(effect_mutex);
             shot = shot_sequence;
-            firing = now < recoil_until || (recoil_until && shot != delivered_shot);
+            duration = kick_ms;
+            pressed = {input_gauges[0].pressed, input_gauges[1].pressed};
             if (equipped >= 0 && equipped < weapon_count && now < equipped_until)
                 profile = profiles[equipped];
         }
+        bool release_first = false;
+        bool start_pulse = false;
+        bool releasing_kick = false;
+        bool pulse_active = false;
         if (effects) {
             auto layout = Layout();
             char aim = layout[15], fire = layout[7];
             if (aim == '6' || aim == '7') Resistance(report.data() + (aim == '7' ? 10 : 21), profile.aim, profile.aim_point, profile.aim_mode);
-            if (fire == '6' || fire == '7') FireEffect(report.data() + (fire == '7' ? 10 : 21), profile, firing && profile.duration > 0);
+            if (fire == '6' || fire == '7') {
+                int offset = fire == '7' ? 10 : 21;
+                bool pending = shot != delivered_shot && duration && profile.duration && profile.recoil;
+                // Repeating the same constant-force report leaves the motor pushing continuously.
+                release_first = pending && profile.fire_mode == FireMode::Kick && (previous[offset] == 0x01 || now < recover_until);
+                start_pulse = pending && !release_first;
+                bool firing = duration && !release_first && (start_pulse || now < kick_until);
+                FireEffect(report.data() + offset, profile, firing, pressed[fire - '6']);
+                pulse_active = report[offset] == 0x01 || report[offset] == 0x06;
+                releasing_kick = previous[offset] == 0x01 && !pulse_active;
+            }
         }
-        if ((report != previous || shot != delivered_shot) && now >= retry_after) {
+        if ((report != previous || (shot != delivered_shot && !release_first)) && now >= retry_after) {
             if (SDL_SendGamepadEffect(pad, report.data(), int(report.size()))) {
-                delivered_shot = shot;
+                if (!release_first) delivered_shot = shot;
+                if (start_pulse && pulse_active) kick_until = now + duration;
+                else if (!pulse_active) kick_until = 0;
+                if (releasing_kick) recover_until = now + 20;
                 previous = report;
                 feedback_device = effects ? id : 0;
             } else
@@ -338,5 +386,22 @@ void Update(bool effects) {
     }
     last_id = id;
     SDL_UnlockJoysticks();
+    std::lock_guard lock(effect_mutex);
+    auto gauges = input_gauges;
+    if (effects && id) {
+        for (int i = 0; i < 2; ++i) {
+            const uint8_t* effect = previous.data() + (i ? 10 : 21);
+            gauges[i].kickback = effect[0] == 0x01 || effect[0] == 0x06;
+            unsigned zones = effect[1] | unsigned(effect[2]) << 8;
+            uint32_t levels = effect[3] | uint32_t(effect[4]) << 8 | uint32_t(effect[5]) << 16 | uint32_t(effect[6]) << 24;
+            for (int z = 0; z < 10; ++z) {
+                if (effect[0] == 0x21 && (zones & (1 << z)))
+                    gauges[i].resistance[z] = (1 + ((levels >> (3*z)) & 7)) / 8.f;
+                if (gauges[i].kickback)
+                    gauges[i].resistance[z] = effect[effect[0] == 0x01 ? 2 : 3] / 255.f;
+            }
+        }
+    }
+    return gauges;
 }
 }

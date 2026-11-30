@@ -3,5 +3,6 @@
 #include "common/prompt_art.h"
 
 namespace prompts {
+ImFont* HudFont();
 void DrawUiIcon(const Icon& icon, ImDrawList* list, ImVec2 at, float size);
 }

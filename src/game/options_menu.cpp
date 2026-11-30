@@ -15,6 +15,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/black_ops.h"
 #include "game/flash.h"
 #include "game/layout.h"
 #include "game/menu_icons.h"
@@ -45,6 +46,9 @@ constexpr int kDepth = 100;
 constexpr int kEscape = 0x1B;
 constexpr int kSettingsMode = 1;  // a page's mode: 0 our buttons, else the caption shown plus one
 constexpr int kPrompts = 2;
+constexpr int kBlackOpsMode = kEntries + 1;
+constexpr Row kRifle{app::rows::Kind::Value, 0, "ENABLE M16A2"};
+constexpr Row kContinue{app::rows::Kind::Heading, 0, "CONTINUE"};
 
 // the selection bar, Main.ButtonSelector: its parts by depth; once shown it stops on frame 10, its data's frame 9
 constexpr int kBarRest = 9;
@@ -89,6 +93,7 @@ struct Host {
     float pitch;
     float name_x;
     float value_x;
+    float stage_x;             // first row origin on the authored 640-wide stage
     float scale;
     float lit;                 // the name's scale once focused, its HighlightFrame
     const char* hint;          // the string of a prompt our buttons take the place of
@@ -102,11 +107,11 @@ struct Host {
 };
 constexpr Host kHosts[] = {
     {"OptionsMenuXbox", "TextAnim", "_level4.Main.TextAnim.ControllerSetup_Text", "Playerprofile_Text", 25.0f,
-     "controllerButton", "Playerprofile", 25.0f, 0.0f, 185.0f, 0.9f, 1.1f, nullptr,
+     "controllerButton", "Playerprofile", 25.0f, 0.0f, 185.0f, 301.0f, 0.9f, 1.1f, nullptr,
      {"ControllerSetup_Text", "SoundSetup_Text", "PictureSetup_Text", "Playerprofile_Text"},
      {1.0f, 245.0f, 445.0f, -5.0f}, {}, {}, 0.0f, true},
     {"PauseMenuOptionXbox", nullptr, "_level4.Main.ToggleCrouch", "ToggleCrouch", 222.0f,
-     "toggleCrouchButton", "musicVolumeButton", 27.0f, 0.0f, 245.0f, 1.0f, 1.0f, "$FE_SELECT",
+     "toggleCrouchButton", "musicVolumeButton", 27.0f, 0.0f, 245.0f, 216.0f, 1.0f, 1.0f, "$FE_SELECT",
      {"ToggleCrouch", "ToggleCrouchOn_Text", "ToggleCrouchOff_Text", "InvertLook", "InvertLookOn_Text",
       "InvertLookOff_Text", "Vibration", "VibrationOn_Text", "VibrationOff_Text", "SFXVolume", "Sound_Volume",
       "MusicVolume", "Music_Volume"},
@@ -133,16 +138,20 @@ struct Page {
     uint32_t lead = 0;   // the stock clip ours keep their places from
     uint32_t entry[kEntries] = {};
     uint32_t prompt[kPrompts] = {};
+    uint32_t flash[kSlots] = {};
     uint32_t name[kSlots] = {};
     uint32_t value[kSlots] = {};
     size_t slots = 0;
     size_t top = 0;
+    float flash_right = 0;
+    float natural_column = 0;
     float value_x = 0;  // the values' column, past the widest name
     std::vector<const Row*> rows;  // null restores the defaults
     int capture = 0;  // a key binding: 1 the keys come up, 2 the next key binds or Escape leaves, 3 they come up again
     controller::Capture pad_capture;
     size_t bind = 0;  // its row
 };
+bool g_restore_black_ops = false;
 Page g_page;     // game thread
 int g_next = 0;  // the mode of the page being loaded
 int g_last = 0;  // the mode before it, whose button takes the focus back
@@ -268,11 +277,16 @@ bool Entries(X86Context& ctx, uint32_t root, uint32_t holder) {
 bool Grouped(int mode) { return mode != 0; }
 
 // a grouped page's categories, each a row
-bool Listing(const Page& p) { return Grouped(p.mode) && !g_group; }
+bool Listing(const Page& p) { return p.mode != kBlackOpsMode && Grouped(p.mode) && !g_group; }
 
 // the rows of the page's mode
 void Fill(Page& p) {
     p.rows.clear();
+    if (p.mode == kBlackOpsMode) {
+        p.rows = {&kRifle, &kContinue};
+        p.slots = p.rows.size();
+        return;
+    }
     size_t count = 0;
     const Row* list = app::rows::Page(p.mode - 1, &count);
     bool listing = Listing(p);
@@ -314,7 +328,7 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
         if (!Show(ctx, kName + int(i), p.name[i]) || !Show(ctx, kValue + int(i), p.value[i])) return false;
     }
     p.first = p.name[0];
-    p.value_x = ValueColumn(ctx, p);
+    p.natural_column = p.value_x = ValueColumn(ctx, p);
     Follow(p);
     CallGuest(ctx, flash::kRunActions, {R32(flash::kPlayer)});
     for (size_t i = 0; i < p.slots; i++) {
@@ -331,7 +345,7 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
     Show(ctx, kTitle, holder, "$FE_OPTIONS");
     // back is the options page, not its own back
     Set(ctx, menu, "mfuncFunctionBack", 0);
-    Set(ctx, menu, "mstrPageBack", String(ctx, h.page));
+    Set(ctx, menu, "mstrPageBack", String(ctx, p.mode == kBlackOpsMode ? "Difficulty" : h.page));
     Focus(ctx, p.name[0]);
     return true;
 }
@@ -342,6 +356,7 @@ std::string NameText(const Row* row) { return app::Ui(row ? row->label : "RESTOR
 std::string ValueText(const Page& p, size_t i) {
     const Row* row = p.rows[i];
     if ((p.capture == 1 || p.capture == 2) && p.bind == i) return app::Ui(row->kind == app::rows::Kind::PadBind ? "PRESS A BUTTON" : "PRESS A KEY");
+    if (row == &kRifle) return app::Ui(game::BlackOpsRifleEnabled() ? "ON" : "OFF");
     if (!row || row->kind == app::rows::Kind::Heading) return " ";
     std::string value = app::rows::Value(*row);
     // key names as they are
@@ -397,21 +412,29 @@ float ValueColumn(X86Context& ctx, const Page& p) {
     float widest = 0.0f;
     for (const Row* row : p.rows) widest = std::max(widest, Measure(font, NameText(row)));
     float name_end = h.name_x + (kTextLeft + widest * kTextHeight) * h.scale * h.lit;
-    return std::max(h.value_x, name_end + kNameGap);
+    bool has_icons = std::any_of(p.rows.begin(), p.rows.end(), [](const Row* r) {
+        return r && (r->kind == app::rows::Kind::Bind || r->kind == app::rows::Kind::PadBind);
+    });
+    return std::max(h.value_x, name_end + kNameGap + (has_icons ? 24.f : 0.f));
 }
 
-// how far right of the focused name the widest value of the page ends, the label clip scaled as it lights
-float Reach(X86Context& ctx, const Page& p, uint32_t focus) {
+// Reserve the highlighted width for every row so the column and selector stay still as focus moves.
+float FitRows(X86Context& ctx, Page& p) {
     const Host& h = *p.host;
     uint32_t font = CallGuest(ctx, kFindFont, {R32(kGame), kFontName});
-    uint32_t label = flash::FirstChild(focus);
-    float scale = h.scale * (label ? G<float>(label + flash::kClipScaleX) : 1.0f);
-    // capture text left out so the bar keeps its width while a key is bound
-    Page shown = p;
-    shown.capture = 0;
-    float widest = 0.0f;
-    for (size_t i = 0; i < p.rows.size(); i++) widest = std::max(widest, Measure(font, ValueText(shown, i)));
-    return p.value_x - h.name_x + (kTextLeft + widest * kTextHeight) * scale + kTickGap;
+    float widest = 0;
+    for (size_t i = 0; i < p.rows.size(); ++i) widest = std::max(widest, Measure(font, ValueText(p, i)));
+    float width = p.natural_column + (kTextLeft + widest*kTextHeight) * h.scale*h.lit;
+    float room = 640.f + G<float>(kStageX) - h.stage_x - 16.f;
+    float fit = std::clamp((room - kTickGap) / std::max(1.f, width), 0.1f, 1.f);
+    p.value_x = p.natural_column * fit;
+    for (size_t i = 0; i < p.slots; ++i) {
+        for (uint32_t clip : {p.name[i], p.value[i]}) {
+            G<float>(clip + flash::kClipScaleX) = h.scale * fit;
+            G<float>(clip + flash::kClipScaleY) = h.scale * fit;
+        }
+    }
+    return std::min(room, std::max(h.bar.tick, width*fit + kTickGap));
 }
 
 // the bar on the focused row reaches right, past the values, its ends and line as stock
@@ -435,17 +458,47 @@ void StretchBar(X86Context& ctx, const Page& p, uint32_t root, float right) {
     }
 }
 
-// the flashes reach as far past the stock bar as the bar does, their left ends kept
-void StretchFlashes(const Page& p, uint32_t holder, float right) {
-    float scale = 1.0f + (right - p.host->bar.tick) / kFlashWidth;
-    int left = 256;
-    for (uint32_t part = flash::FirstChild(holder); part && left; part = R32(part + flash::kClipNext), left--) {
+// TextAnim places its first flash on frame 46 and staggers the stock rows three frames apart.
+// Reuse that sprite's own fade timeline for each row that this page actually displays.
+void LayoutFlashes(X86Context& ctx, Page& p, uint32_t holder, float right) {
+    constexpr unsigned first_frame = 46, stagger = 3, fade_frames = 10;
+    unsigned frame = R32(R32(holder + flash::kClipData) + flash::kDataFrame);
+    if (frame < first_frame || frame >= first_frame + stagger*(kSlots-1) + fade_frames) return;
+    uint32_t first = 0;
+    for (uint32_t part = flash::FirstChild(holder); part; part = R32(part + flash::kClipNext)) {
         int depth = flash::Depth(part);
-        if (depth < kFlashFirst || depth > kFlashLast) continue;
-        float& x = G<float>(part + flash::kClipX);
-        float& now = G<float>(part + flash::kClipScaleX);
-        x += (now - scale) * kFlashLeft;
-        now = scale;
+        if (depth == kFlashFirst) first = part;
+        if (depth > kFlashFirst && depth <= kFlashLast) Hide(part);
+    }
+    if (!first) return;
+    if (!p.flash[0]) {
+        p.flash[0] = first;
+        Set(ctx, holder, "RC_FlashSource", first);
+    }
+    const auto& h = *p.host;
+    const size_t stock = std::count_if(std::begin(h.stock), std::end(h.stock), [](const char* name) { return name != nullptr; });
+    const size_t count = p.mode ? p.slots : stock + kEntries;
+    const float scale = 1 + (right - h.bar.tick) / kFlashWidth;
+    for (size_t i = 0; i < count; ++i) {
+        const size_t start = first_frame + stagger*i;
+        if (frame < start) break;
+        uint32_t& part = p.flash[i];
+        if (!part) {
+            // Fast-forwarding an intro may already have passed this row's ten-frame flash.
+            if (frame >= start + fade_frames) continue;
+            char name[16], depth[12];
+            std::snprintf(name, sizeof(name), "RC_F%u", unsigned(i));
+            std::snprintf(depth, sizeof(depth), "%u", unsigned(kDepth + 2*kSlots + i));
+            ctx.eax = Text("_level4.Main.TextAnim.RC_FlashSource");
+            CallGuest(ctx, flash::kCall, {Text("duplicateMovieClip"), 0, 2, Text(name), Text(depth)});
+            part = Member(ctx, holder, name);
+            if (!part) continue;
+        }
+        uint32_t row = p.mode ? p.name[i] : i < stock ? Member(ctx, holder, h.stock[i]) : p.entry[i-stock];
+        if (!row) continue;
+        G<float>(part + flash::kClipScaleX) = scale;
+        G<float>(part + flash::kClipX) = G<float>(row + flash::kClipX) + 8.8f + (1-scale)*kFlashLeft;
+        G<float>(part + flash::kClipY) = G<float>(row + flash::kClipY) - 0.7f;
     }
 }
 
@@ -469,7 +522,7 @@ void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, ui
     p = {};
     for (Field& f : g_fields) f.data = 0;
     p.host = &host;
-    p.mode = g_next;
+    p.mode = &host == &kHosts[0] && game::TakeBlackOpsPage() ? kBlackOpsMode : g_next;
     g_next = 0;
     // back from a category is its list
     const Row* back = nullptr;
@@ -479,12 +532,12 @@ void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, ui
         p.mode = g_last;
     }
     p.failed = !(p.mode ? Rows(ctx, root, holder, menu) : Entries(ctx, root, holder));
-    const char* shown = p.mode ? kCaptions[p.mode - 1] : "buttons";
+    const char* shown = p.mode == kBlackOpsMode ? "BLACK OPS" : p.mode ? kCaptions[p.mode - 1] : "buttons";
     LOGI("options menu: %s, %s%s", host.page, shown, p.failed ? ", failed" : "");
     if (!p.failed && !p.mode && g_last) Focus(ctx, p.entry[g_last - 1]);
     size_t at = size_t(std::find(p.rows.begin(), p.rows.end(), back) - p.rows.begin());
     if (!p.failed && back && at < p.slots) Focus(ctx, p.name[at]);
-    g_last = p.mode;
+    g_last = p.mode == kBlackOpsMode ? 0 : p.mode;
 }
 
 // the key binding's next step, see Page::capture
@@ -557,6 +610,16 @@ void ApplyRowInput(size_t slot, uint32_t id, bool locked) {
 
 void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clear) {
     const Row* row = g_page.rows[g_page.top + slot];
+    if (g_page.mode == kBlackOpsMode) {
+        if (id == kInputBack) g_restore_black_ops = true;
+        if (row == &kRifle && (id == kInputLeft || id == kInputRight || id == kInputConfirm)) {
+            game::ToggleBlackOpsRifle();
+            if (id != kInputConfirm) Sound(ctx);
+        } else if (row == &kContinue && id == kInputConfirm) {
+            game::StartBlackOpsMission(ctx);
+        }
+        return;
+    }
     if (clear) Clear(ctx, row);
     bool value = row && row->kind == app::rows::Kind::Value;
     bool locked = row && !app::rows::Enabled(*row);  // greyed in the panel
@@ -574,7 +637,7 @@ void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clea
 void UpdateTexts(X86Context& ctx, const Page& p) {
     // a value lights up with its name: a clip's matrix, then its colours
     constexpr uint32_t kMatrixAndColours = 0x38;
-    Write(g_fields[kTitle], app::Ui(g_group ? g_group->label : kCaptions[p.mode - 1]));
+    Write(g_fields[kTitle], app::Ui(p.mode == kBlackOpsMode ? "BLACK OPS" : g_group ? g_group->label : kCaptions[p.mode - 1]));
     for (size_t i = 0; i < p.slots; i++) {
         const Row* row = p.rows[p.top + i];
         Write(g_fields[kName + i], NameText(row));
@@ -600,6 +663,13 @@ void Tick(X86Context& ctx, uint32_t ui) {
     bool clear = input::TakeDeletePress();
     Page& p = g_page;
     const char* name = static_cast<const char*>(HostPtr(ui + kPageName));
+    if (g_restore_black_ops && _stricmp(name, "Difficulty") == 0 && R32(ui + kPageReady) == kPageRunning) {
+        uint32_t black = Member(ctx, flash::Level(flash::kMenuLevel), "blackPoint");
+        if (black && Member(ctx, black, "actionSelectFunction")) {
+            Focus(ctx, black);
+            g_restore_black_ops = false;
+        }
+    }
     const Host* host = FindHost(name);
     bool running = host && R32(flash::kPlayerReady) == 1 && R32(flash::kPlayer) && R32(ui + kPageReady) == kPageRunning;
     if (!running) {
@@ -644,14 +714,24 @@ void Tick(X86Context& ctx, uint32_t ui) {
     } else if (slot < p.slots) {
         UpdateRow(ctx, ui, slot, id, clear);
     }
+    if (slot < p.slots) {
+        float right = FitRows(ctx, p);
+        Follow(p);
+        StretchBar(ctx, p, root, right);
+        p.flash_right = right;
+    }
     UpdateTexts(ctx, p);
-    if (slot >= p.slots) return;
-    float right = std::max(p.host->bar.tick, Reach(ctx, p, focus));
-    StretchBar(ctx, p, root, right);
-    if (p.host->flashes) StretchFlashes(p, holder, right);
 }
 
 }  // namespace
+
+void LayoutOptionsFlashes(X86Context& ctx, uint32_t main) {
+    Page& p = g_page;
+    if (!p.first || !p.host || !p.host->flashes || p.failed) return;
+    auto holder = Member(ctx, main, p.host->holder);
+    if (Member(ctx, holder, p.mode ? "RC_N0" : "RC_E0") != p.first) return;
+    LayoutFlashes(ctx, p, holder, p.flash_right ? p.flash_right : p.host->bar.tick);
+}
 
 // ebp the front end, after the cursor's input and before the Flash player runs the page's script
 void OptionsMenu(X86Context& ctx, uint8_t*) {

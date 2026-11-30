@@ -115,9 +115,9 @@ constexpr uint32_t kHoldAimWeapon = 0x18;  // esp offset of the weapon at the ho
 // ebx the player's controller past the game's toggle aim, scopes and all.
 // A toggle on a weapon that cannot aim would stay on and aim the next weapon.
 void HoldAim(X86Context& ctx, uint8_t*) {
-    float pressure = controller::AimPressure();
-    if (!input::KeyboardActive() && pressure >= 0) {
-        G<uint8_t>(ctx.ebx + kControllerAimWanted) = pressure > 0 && CanAim(R32(ctx.esp + kHoldAimWeapon));
+    auto aim = controller::ReadAimTrigger();
+    if (!input::KeyboardActive() && aim.zoom >= 0) {
+        G<uint8_t>(ctx.ebx + kControllerAimWanted) = aim.pressed && CanAim(R32(ctx.esp + kHoldAimWeapon));
         return;
     }
     bool hold = input::KeyboardActive() ? game::Opt().hold_aim : game::Opt().controller_hold_aim;

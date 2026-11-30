@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "audio/output.h"
+#include "common/options.h"
 #include "core/log.h"
 
 namespace audio {
@@ -171,12 +172,26 @@ void Pump(Output& out, const std::function<void(float*, uint32_t)>& render) {
     std::vector<float> bufs(kSlots * kFrames * kChannels);
     uint32_t depth = kMinQueued;
     bool stopped = false;
+    bool background = false;
+    ULONGLONG next_focus_check = 0;
     for (uint32_t n = 0;;) {
         if (g_mode_changed.exchange(false)) ApplyMatrix(out);
-        if (g_paused != stopped) {
-            stopped = !stopped;
-            if (stopped) out.voice->Stop();
-            else out.voice->Start();
+        // A compositor can suspend presentation before the game reaches its focus check at Swap.
+        ULONGLONG now = GetTickCount64();
+        if (now >= next_focus_check) {
+            background = game::ShouldPauseForFocus();
+            next_focus_check = now + 20;
+        }
+        bool pause = background || g_paused.load();
+        if (pause != stopped) {
+            stopped = pause;
+            if (pause) {
+                out.master->SetVolume(0);
+                out.voice->Stop();
+            } else {
+                out.voice->Start();
+                out.master->SetVolume(1);
+            }
         }
         if (stopped) {
             Sleep(10);

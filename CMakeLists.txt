@@ -104,3 +104,6 @@ if(BLACK_ENABLE_FSR)
                                             "${BLACK_FSR_SDK}/Kits/FidelityFX/upscalers/include")
     target_compile_definitions(Black PRIVATE BLACK_ENABLE_FSR=1 _WINDOWS)
 endif()
+
+set_source_files_properties(src/game/subtitles.cpp PROPERTIES INCLUDE_DIRECTORIES "${tomlplusplus_SOURCE_DIR}/vendor")
+configure_file(subtitles/black-subtitles-v1.json subtitles/black-subtitles-v1.json COPYONLY)

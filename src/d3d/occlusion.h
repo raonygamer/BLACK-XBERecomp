@@ -22,7 +22,7 @@ void FirstPerson(bool enabled);
 void DrawList(uint32_t index);
 void Hud(bool enabled);
 void PauseScene(bool enabled);
-void FlashOverlay(bool enabled);
+void FlashOverlay(bool enabled, uint32_t font0 = 0, uint32_t font1 = 0);
 // m: the camera to screen matrix, row vectors, as SetTransform takes it; gtao: GTAO, else SSAO
 void Occlusion(const float* m, bool gtao, SceneCheckpoint checkpoint = SceneCheckpoint::Ambient);
 }  // namespace d3d

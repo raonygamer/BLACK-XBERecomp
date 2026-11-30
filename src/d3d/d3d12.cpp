@@ -887,6 +887,7 @@ struct DrawShaders {
     uint64_t vh = 0;
     uint64_t pkey = 0;
     uint64_t ph = 0;
+    bool menu_glyph = false;
     bool soft_particle = false;
     bool window_ssr = false;
     bool water_surface = false;
@@ -1362,6 +1363,7 @@ private:
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> blit_psos_;
     Extension* ext_ = nullptr;
     // one frame capture: every draw in a text file, each target as the frame leaves it, the textures it read
+    std::array<uint32_t, 2> menu_font_textures_{};
     bool pause_requested_ = false, pause_flash_ = false, pause_active_ = false;
     uint64_t pause_canvas_frame_ = UINT64_MAX;
     ComPtr<ID3D12Resource> pause_background_;
@@ -3572,6 +3574,18 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
         return;
     }
     std::string src = PixelHlsl(pk);
+    if (sh.menu_glyph) {
+        // Tighten the sampled glyph coverage only when a source texel spans multiple output pixels.
+        size_t fetch = src.find("float4 t0 = ");
+        if (fetch != std::string::npos) {
+            auto end = src.find(';', fetch);
+            src.insert(end + 1,
+                "\nfloat2 glyphUV = tc0.xy * texsize[0].xy;"
+                "\nfloat footprint = max(length(ddx(glyphUV)), length(ddy(glyphUV)));"
+                "\nfloat strength = saturate(1 - footprint);"
+                "\nt0.a = saturate(0.5 + (t0.a - 0.5) * (1 + 0.85 * strength));\n");
+        }
+    }
     if (sh.soft_particle) {
         auto at=src.find("float4 zparams;");
         if(at!=std::string::npos) src.insert(at+std::strlen("float4 zparams;"),
@@ -4956,6 +4970,11 @@ void D3D12Backend::DrawInternal(const State& s, uint32_t prim, uint32_t start, u
     PixelKey pk = MakePixelKey(s, stages.info);
     sh.near_depth = NearDepth(s);
     sh.pkey = Hash(&pk, sizeof(pk)) ^ (sh.near_depth ? kNearDepthSalt : 0);
+    if (pause_flash_ && s.textures[0]) {
+        uint32_t data = kernel::R32(s.textures[0] + 4);
+        sh.menu_glyph = data && (data == menu_font_textures_[0] || data == menu_font_textures_[1]);
+    }
+    if (sh.menu_glyph) sh.pkey ^= 0xB579C8B85A60C214ull;
     if (game::Opt().shader_preset != game::kNativePreset && sh.pkey == 0x92B2279A97F70C7Dull && !sh.near_depth &&
         s.rs[kRsZEnable] && !SimpleState(s,kMZWriteEnable) &&
         SimpleState(s,kMBlendEnable) && SimpleState(s,kMSrcBlend)==0x302 &&
@@ -5171,7 +5190,11 @@ void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
         if (!pause_requested_ && pause_active_) ReleasePausedScene();
         return;
     }
-    if (flags & kClearFlashOverlay) { PauseOverlay(s, color != 0); return; }
+    if (flags & kClearFlashOverlay) {
+        if (count && rects) std::memcpy(menu_font_textures_.data(), rects, sizeof(menu_font_textures_));
+        PauseOverlay(s, color != 0);
+        return;
+    }
     if (pause_active_) return;
     if (flags & kClearHud) {
         if (cap_) fprintf(cap_, "%04u HUD %s rt %08X ds %08X\n", cap_i_++, color ? "begin" : "end", s.rt.data, s.zs.data);
