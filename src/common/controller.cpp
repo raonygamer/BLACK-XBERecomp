@@ -1,3 +1,6 @@
+#include "common/input/TriggerEffects.hpp"
+#include "mods/lifecycle/ModManager.hpp"
+#include "mods/services/Providers.hpp"
 #include "common/controller.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -53,47 +56,6 @@ std::atomic<AimTrigger> aim_sample{AimTrigger{}};
 std::atomic<int> active_port{0};
 std::atomic<SDL_JoystickID> active_id{0};
 std::atomic<SDL_JoystickID> feedback_device{0};
-// DualSense positional feedback has ten travel zones and eight force levels.
-void Resistance(uint8_t* out, int strength, int point, AimMode mode) {
-    if (!strength || mode == AimMode::Off) return;
-    // Start the wall in the travel zone preceding the selected activation point.
-    int start = std::clamp((point - 1) / 10, 0, 9);
-    uint16_t zones = 0;
-    uint32_t forces = 0;
-    for (int i = 0; i < 10; ++i) {
-        bool midpoint = mode == AimMode::Detent && i == 4;
-        if (i < start && !midpoint) continue;
-        int percent = strength;
-        if (mode == AimMode::Linear) percent = percent * (i - start + 1) / (10 - start);
-        if (mode == AimMode::Detent && !midpoint) percent /= 6;
-        int level = std::max(1, (percent * 8 + 50) / 100);
-        zones |= uint16_t(1 << i);
-        forces |= uint32_t(level - 1) << (3 * i);
-    }
-    if (!zones) return;
-    out[0] = 0x21;
-    out[1] = uint8_t(zones);
-    out[2] = uint8_t(zones >> 8);
-    for (int i = 0; i < 4; ++i) out[3+i] = uint8_t(forces >> (8*i));
-}
-void FireEffect(uint8_t* out, const TriggerProfile& profile, bool firing, bool held_past_break) {
-    if (profile.fire_mode == FireMode::Off) return;
-    auto force = [](int percent) { return uint8_t((percent * 255 + 50) / 100); };
-    if (firing && profile.recoil && profile.fire_mode == FireMode::Vibration) {
-        out[0] = 0x06;
-        out[1] = 15;
-        out[2] = 63;
-        out[3] = force(profile.recoil);
-    } else if (firing && profile.recoil && profile.fire_mode == FireMode::Kick) {
-        // Move the resistance wall forward for this shot, then release it.
-        out[0] = 0x01;
-        out[1] = 0;
-        out[2] = force(profile.recoil);
-    } else if (profile.fire && !(held_past_break && profile.fire_mode == FireMode::Kick && profile.recoil && profile.duration)) {
-        // The wall is felt on the pull. Once it breaks, leave the motor unloaded between kicks.
-        Resistance(out, profile.fire, profile.fire_point, AimMode::Constant);
-    }
-}
 bool SDLCALL DeviceInput(void*, SDL_Event* event) {
     if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) active_id = event->gbutton.which;
     if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event->gaxis.value)) > 16384)
@@ -159,20 +121,19 @@ void Remap(input::Pad& pad) {
     std::lock_guard lock(binding_mutex);
     if (bindings == kDefault) return;
     const auto physical = pad;
-    pad.buttons = 0;
-    for (int i = 0; i < 16; ++i) {
-        int source = Physical(bindings[i]);
-        uint8_t pressure = source < 8 ? physical.analog[source] : ((physical.buttons >> (source-8)) & 1) * 255;
-        if (i < 8) pad.analog[i] = pressure;
-        else if (pressure >= 32) pad.buttons |= 1u << (i-8);
-    }
+    if (auto provider = mods::Service<mods::ControlBindings>("input.bindings.1"))
+        provider->remap(bindings.c_str(), physical.analog, physical.buttons, pad.analog, &pad.buttons);
 }
 void ReadMenuButtons(int port, const input::Pad& physical) {
     if (port >= 0 && port < 4)
         raw_skip[port] = physical.connected && (physical.analog[0] > 32 || (physical.buttons & 0x10));
 }
-bool SkipHeld(int port) { return raw_skip[port].load(); }
+bool SkipHeld(int port) { return mods::Service("input.bindings.1") && raw_skip[port].load(); }
 void ApplyTriggerPoints(int port, input::Pad& pad, bool gameplay) {
+    if (!mods::Service("input.triggers.1")) {
+        aim_sample = AimTrigger{};
+        return;
+    }
     if (port < 0 || port >= 4) return;
     bool active = pad.buttons || std::any_of(std::begin(pad.analog), std::end(pad.analog),
         [](uint8_t value) { return value != 0; });
@@ -302,6 +263,8 @@ void Shot(int weapon, float interval) {
     kick_ms = uint32_t(std::clamp(duration, 0.f, 2000.f));
 }
 TriggerGauges Update(bool effects) {
+    auto provider = mods::Service<TriggerEffects>("input.triggers.1");
+    effects = effects && bool(provider);
     static const bool watching = SDL_AddEventWatch(DeviceInput, nullptr);
     (void)watching;
     SDL_LockJoysticks();
@@ -320,7 +283,7 @@ TriggerGauges Update(bool effects) {
     using Report = std::array<uint8_t,47>;
     static Report previous{};
     static SDL_JoystickID last_id = 0;
-    auto id = type == DualSense ? SDL_GetGamepadID(pad) : 0;
+    auto id = provider && type == DualSense ? SDL_GetGamepadID(pad) : 0;
     static uint64_t retry_after = 0, kick_until = 0, recover_until = 0, delivered_shot = 0;
     if (id != last_id) {
         if (auto* old = last_id ? SDL_GetGamepadFromID(last_id) : nullptr) {
@@ -359,7 +322,7 @@ TriggerGauges Update(bool effects) {
         if (effects) {
             auto layout = Layout();
             char aim = layout[15], fire = layout[7];
-            if (aim == '6' || aim == '7') Resistance(report.data() + (aim == '7' ? 10 : 21), profile.aim, profile.aim_point, profile.aim_mode);
+            if (aim == '6' || aim == '7') provider->aim(report.data() + (aim == '7' ? 10 : 21), profile.aim, profile.aim_point, profile.aim_mode);
             if (fire == '6' || fire == '7') {
                 int offset = fire == '7' ? 10 : 21;
                 bool pending = shot != delivered_shot && duration && profile.duration && profile.recoil;
@@ -367,7 +330,7 @@ TriggerGauges Update(bool effects) {
                 release_first = pending && profile.fire_mode == FireMode::Kick && (previous[offset] == 0x01 || now < recover_until);
                 start_pulse = pending && !release_first;
                 bool firing = duration && !release_first && (start_pulse || now < kick_until);
-                FireEffect(report.data() + offset, profile, firing, pressed[fire - '6']);
+                provider->fire(report.data() + offset, profile, firing, pressed[fire - '6']);
                 pulse_active = report[offset] == 0x01 || report[offset] == 0x06;
                 releasing_kick = previous[offset] == 0x01 && !pulse_active;
             }

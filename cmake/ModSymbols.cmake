@@ -1,0 +1,8 @@
+file(READ "${INPUT}" header)
+string(REGEX MATCHALL "#define SYM_[A-Za-z0-9_]+ [0-9A-Fa-f]+\n#define HAS_[A-Za-z0-9_]+ 1" symbols "${header}")
+set(entries "")
+foreach(symbol IN LISTS symbols)
+    string(REGEX MATCH "SYM_([A-Za-z0-9_]+) ([0-9A-Fa-f]+)" match "${symbol}")
+    string(APPEND entries "{\"${CMAKE_MATCH_1}\", 0x${CMAKE_MATCH_2}u},\n")
+endforeach()
+file(WRITE "${OUTPUT}" "${entries}")

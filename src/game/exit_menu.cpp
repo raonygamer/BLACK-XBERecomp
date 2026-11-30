@@ -1,3 +1,4 @@
+#include "mods/lifecycle/ModManager.hpp"
 // Quit on the main menu, as the SCDA recomp has: a QUIT button under the title menu's own opens the game's
 // ConfirmWarning page with its unused "are you sure you want to quit?" text. Yes closes the window, No goes back.
 // Back on the title menu, which did nothing on the console, opens the same page. The page is the pause menu's and
@@ -110,6 +111,7 @@ void Follow(uint32_t button, uint32_t lead) {
 // The stock row flashes start three frames apart. Duplicate the last fade at
 // that offset and place it one row lower, above the dynamically added label.
 void FlashQuit(X86Context& ctx, uint32_t holder, const TitleMenu& title) {
+    if (!mods::Service("frontend.timing.1")) return;
     uint32_t source = flash::ChildAtDepth(holder, title.last_flash_depth);
     if (flash::Type(source) != kSprite) return;
     uint32_t data = R32(source + kClipData);

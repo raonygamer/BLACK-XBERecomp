@@ -1236,7 +1236,7 @@ void PadBindingRow(const Row& row) {
 }
 
 void DrawRows(int page) {
-    if (page == kKeyboardPage || page == kControllerPage) {
+    if ((page == kKeyboardPage || page == kControllerPage) && mods::Service("input.prompts.1")) {
         float size = ImGui::GetFrameHeight() * 1.6f;
         DrawPrompt(page == kKeyboardPage ? "mouse-keyboard" : controller::DeviceIcon(), ImGui::GetCursorScreenPos(), size);
         ImGui::Dummy({size, size});
@@ -1245,6 +1245,7 @@ void DrawRows(int page) {
     const Row* list = rows::Page(page, &count);
     for (size_t i = 0; i < count; i++) {
         const Row& r = list[i];
+        if (!rows::Visible(r)) continue;
         if (r.kind == Kind::Heading) Section(r.label);
         else if (r.kind == Kind::Value) ValueRow(r);
         else if (r.kind == Kind::PadBind) PadBindingRow(r);
@@ -1389,6 +1390,26 @@ void rows::SetPadBinding(int action, int physical) {
 }
 
 void rows::Defaults(int page) { RestoreDefaults(page); }
+
+bool rows::Visible(const Row& row) {
+    const char* service = nullptr;
+    if (row.kind == Kind::PadBind) service = "input.bindings.1";
+    if (row.kind == Kind::Heading) {
+        std::string_view label(row.label);
+        if (label == "BUTTON BINDINGS") service = "input.bindings.1";
+        if (label == "RAY TRACING (EXPERIMENTAL)") service = "graphics.raytracing.1";
+        if (label == "ADAPTIVE TRIGGERS") service = "input.triggers.1";
+        if (label == "SUBTITLES") service = "hud.subtitles.1";
+    }
+    if (row.kind == Kind::Value) {
+        if (row.id >= kRaytracedAo && row.id <= kVolumeDistance) service = "graphics.raytracing.1";
+        if (row.id >= kFsrQuality && row.id <= kFsrSharpness) service = "graphics.upscaling.1";
+        if (row.id >= kShaderPreset && row.id <= kWaterReflections) service = "graphics.raster.1";
+        if (row.id >= kAdaptiveTriggers && row.id <= kFollowResistance) service = "input.triggers.1";
+        if (row.id >= kSubtitles && row.id <= kSubtitleBackground) service = "hud.subtitles.1";
+    }
+    return !service || bool(mods::Service(service));
+}
 
 bool rows::Enabled(const Row& row) { return row.kind != Kind::Value || !Greyed(row.id); }
 

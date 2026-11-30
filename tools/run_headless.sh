@@ -29,11 +29,21 @@ export BLACK_HEADLESS_PROTON="$proton" BLACK_HEADLESS_RANDR="$randr"
 export BLACK_HEADLESS_WIDTH=${TEST_WIDTH:-640} BLACK_HEADLESS_HEIGHT=${TEST_HEIGHT:-360}
 export BLACK_HEADLESS_RUN="$run"
 python3 - "$root" "$run" "${TEST_BUILD_DIR:-$root/out/build/linux-release}" <<'PY'
-import os, pathlib, shutil, sys, tomllib
+import json, os, pathlib, shutil, sys, tomllib
 root, run, build = map(pathlib.Path, sys.argv[1:])
 for name in ('BLACK.exe', 'Black.dll'):
     shutil.copy2(build / name, run / name)
-for name, target in [('subtitles', build/'subtitles'), ('assets', root/'assets'), ('textures', root/'out/test-dxr-next/textures')]:
+# This harness exercises the graphics and development features in a private run directory.
+packages = run / 'mods'
+packages.mkdir(exist_ok=True)
+enabled = []
+for name in ('blackout-graphics', 'blackout-development'):
+    source = build / 'mods' / name
+    if (source / 'mod.dll').is_file():
+        shutil.copytree(source, packages / name, dirs_exist_ok=True)
+        enabled.append(json.loads((source / 'mod.json').read_text())['uuid'])
+(packages / 'enabled.txt').write_text(''.join(uuid + '\n' for uuid in enabled))
+for name, target in [('assets', root/'assets'), ('textures', root/'out/test-dxr-next/textures')]:
     if not (run/name).exists(): (run/name).symlink_to(target, target_is_directory=True)
 config = tomllib.loads((root/'out/test-dxr-next/black.toml').read_text())
 config.update(width=int(os.environ['BLACK_HEADLESS_WIDTH']), height=int(os.environ['BLACK_HEADLESS_HEIGHT']),

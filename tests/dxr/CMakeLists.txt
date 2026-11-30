@@ -10,10 +10,10 @@ foreach(entry ConvertVertices TraceEffects TraceVolume CompositeEffects ResolveV
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${entry}.h"
         COMMAND "${DXC_EXECUTABLE}" -T cs_6_5 -E ${entry} -HV 2021 -O3
             -Fh "${CMAKE_CURRENT_BINARY_DIR}/${entry}.h" -Vn ${symbol}
-            "${BLACK_ROOT}/src/d3d/raytracing.hlsl"
-        DEPENDS "${BLACK_ROOT}/src/d3d/raytracing.hlsl" VERBATIM)
+            "${BLACK_ROOT}/../blackout-graphics/src/raytracing/RayTracing.hlsl"
+        DEPENDS "${BLACK_ROOT}/../blackout-graphics/src/raytracing/RayTracing.hlsl" VERBATIM)
 endforeach()
-add_executable(dxr_test dxr_test.cpp "${BLACK_ROOT}/src/d3d/raytracing.cpp"
+add_executable(dxr_test dxr_test.cpp "${BLACK_ROOT}/../blackout-graphics/src/raytracing/DXRRenderer.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/ConvertVertices.h" "${CMAKE_CURRENT_BINARY_DIR}/TraceEffects.h"
     "${CMAKE_CURRENT_BINARY_DIR}/TraceVolume.h" "${CMAKE_CURRENT_BINARY_DIR}/CompositeEffects.h" "${CMAKE_CURRENT_BINARY_DIR}/ResolveVolume.h")
 target_include_directories(dxr_test PRIVATE "${BLACK_ROOT}/src" "${XBE_SDK_DIR}/runtime"

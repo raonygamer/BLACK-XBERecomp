@@ -29,6 +29,7 @@ void SetPadBinding(int action, int physical);
 void Defaults(int page);
 // false for a row shown greyed that takes no change: HDR output without an HDR display
 bool Enabled(const Row& row);
+bool Visible(const Row& row);
 
 }  // namespace rows
 

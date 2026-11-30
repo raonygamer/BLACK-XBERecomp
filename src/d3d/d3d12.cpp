@@ -37,6 +37,7 @@
 #include <backends/imgui_impl_dx12.h>
 #include <backends/imgui_impl_win32.h>
 
+#include "mods/lifecycle/ModManager.hpp"
 #include "app/app.h"
 #include "common/aspect.h"
 #include "common/options.h"
@@ -56,14 +57,9 @@
 #include "d3d/texture_pack_map.h"
 #include "d3d/texture_pack_alpha.h"
 #ifdef BLACK_ENABLE_DXR
-#include "d3d/raytracing.h"
+#include "d3d/providers/RayProvider.hpp"
 #include "d3d/map_light.h"
 #include "d3d/map_additive.h"
-#include "ConvertVertices.h"
-#include "TraceEffects.h"
-#include "TraceVolume.h"
-#include "CompositeEffects.h"
-#include "ResolveVolume.h"
 #endif
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
@@ -934,7 +930,9 @@ public:
 private:
 #ifdef BLACK_ENABLE_FSR
     void TestFsrScene(Target& target);
-    FsrUpscaler fsr_;
+    std::shared_ptr<const FsrProvider> m_FsrProvider;
+    std::unique_ptr<UpscalePass> m_Upscaler;
+    void updateFsrProvider();
     bool fsr_present_requested_ = false, fsr_hud_open_ = false, fsr_drawing_hud_ = false;
     uint64_t fsr_present_frame_ = UINT64_MAX;
     uint32_t fsr_present_rt_ = 0;
@@ -1081,7 +1079,9 @@ private:
     std::array<float, 4 * kOcclusionRects> ray_scene_projection_{};
     void FinishRayScene(const State& next);
     bool RayEffects(const State& s, Target& rt, Target& ds, const float* projection);
-    DxrEffects ray_effects_;
+    std::shared_ptr<const RayProvider> m_RayProvider;
+    std::unique_ptr<RayPass> m_RayPass;
+    void updateRayProvider();
     std::unordered_map<int, std::vector<d3d::MapCelestial>> map_lights_;
     std::unordered_map<int, std::vector<d3d::MapAdditive>> map_additives_;
     int ray_mission_ = -1;
@@ -1359,6 +1359,7 @@ private:
     uint32_t smp_used_ = 0;
     std::unordered_map<uint64_t, Target> targets_;
     std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
+    std::shared_ptr<const mods::TextureProvider> m_TextureProvider;
     std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key, kept for the run
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> blit_psos_;
     Extension* ext_ = nullptr;
@@ -1464,32 +1465,10 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     if (!CreateRootSignature()) return false;
     CreateFrames();
 #ifdef BLACK_ENABLE_DXR
-    game::g_raytracing_available.store(ray_effects_.Initialize(dev_.Get(),
-        {kDxrConvertVertices, sizeof(kDxrConvertVertices)}, {kDxrTraceEffects, sizeof(kDxrTraceEffects)},
-        {kDxrCompositeEffects, sizeof(kDxrCompositeEffects)},
-        {kDxrResolveVolume, sizeof(kDxrResolveVolume)},
-        {kDxrTraceVolume, sizeof(kDxrTraceVolume)}));
+    updateRayProvider();
 #endif
 #ifdef BLACK_ENABLE_FSR
-    game::g_fsr_available = false;
-    game::g_fsr_active = false;
-    game::PublishFsrProviders({});
-    auto bundled_fsr = app::ExeDir() / "amd_fidelityfx_upscaler_dx12.dll";
-    const wchar_t* dll = _wgetenv(L"BLACK_FSR_DLL");
-    if (!dll && std::filesystem::exists(bundled_fsr)) dll = bundled_fsr.c_str();
-    if (dll) {
-        if (fsr_.Load(dev_.Get(), dll)) {
-            const bool inputs_ready = fsr_inputs_.Initialize(dev_.Get());
-            if (!inputs_ready) LOGR("FSR camera input shader unavailable");
-            std::vector<std::string> names;
-            for (const auto& version : fsr_.Versions()) {
-                LOGR("FSR provider: %016llx %s", (unsigned long long)version.id, version.name.c_str());
-                names.push_back(version.name);
-            }
-            game::PublishFsrProviders(std::move(names));
-            game::g_fsr_available = inputs_ready && !fsr_.Versions().empty();
-        } else LOGR("FSR unavailable: %s", fsr_.Error().c_str());
-    }
+    updateFsrProvider();
 #endif
     CreateGammaLut();
     prompts::PrepareUiAtlas();
@@ -1983,12 +1962,47 @@ float D3D12Backend::SceneRenderScale() const {
     return std::max(float(bb_h_) / guest_h_ * fraction, .1f);
 }
 
+void D3D12Backend::updateFsrProvider() {
+    auto next = mods::Service<FsrProvider>("graphics.upscaling.1");
+    if (next == m_FsrProvider) return;
+    if (m_Upscaler) {
+        Flush();
+        game::g_fsr_available = false;
+        UpdateFsrQuality();
+        m_Upscaler.reset();
+    }
+    m_FsrProvider = std::move(next);
+    game::PublishFsrProviders({});
+    if (!m_FsrProvider) return;
+    m_Upscaler.reset(m_FsrProvider->create());
+    game::g_fsr_available = false;
+    game::g_fsr_active = false;
+    game::PublishFsrProviders({});
+    auto bundled_fsr = app::ExeDir() / "amd_fidelityfx_upscaler_dx12.dll";
+    const wchar_t* dll = _wgetenv(L"BLACK_FSR_DLL");
+    if (!dll && std::filesystem::exists(bundled_fsr)) dll = bundled_fsr.c_str();
+    if (dll) {
+        if (m_Upscaler->Load(dev_.Get(), dll)) {
+            const bool inputs_ready = fsr_inputs_.Initialize(dev_.Get());
+            if (!inputs_ready) LOGR("FSR camera input shader unavailable");
+            std::vector<std::string> names;
+            for (const auto& version : m_Upscaler->Versions()) {
+                LOGR("FSR provider: %016llx %s", (unsigned long long)version.id, version.name.c_str());
+                names.push_back(version.name);
+            }
+            game::PublishFsrProviders(std::move(names));
+            game::g_fsr_available = inputs_ready && !m_Upscaler->Versions().empty();
+        } else LOGR("FSR unavailable: %s", m_Upscaler->Error().c_str());
+    }
+}
+
 void D3D12Backend::UpdateFsrQuality() {
+    if (!m_Upscaler) return;
     const char* override_name = std::getenv("BLACK_FSR_PROVIDER");
     const std::string requested = override_name ? override_name : game::Opt().fsr_provider;
     uint64_t provider = 0;
     if (game::g_fsr_available) {
-        for (const auto& version : fsr_.Versions()) {
+        for (const auto& version : m_Upscaler->Versions()) {
             if ((requested.empty() && !provider) || version.name == requested) provider = version.id;
         }
     }
@@ -1999,7 +2013,7 @@ void D3D12Backend::UpdateFsrQuality() {
     fsr_selection_initialized_ = true;
     fsr_requested_provider_ = requested;
     if (fsr_test_output_) Submit(true);
-    fsr_.ResetContext();
+    m_Upscaler->ResetContext();
     fsr_test_output_.Reset();
     fsr_present_target_.res.Reset();
     fsr_test_width_ = fsr_test_height_ = fsr_output_width_ = fsr_output_height_ = 0;
@@ -2076,11 +2090,11 @@ void D3D12Backend::CaptureFsrAlpha(const State& s, bool after) {
         Transition(source, *source_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         Transition(slot.fsr_reactive.Get(), slot.fsr_reactive_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         FsrTimestamp(1, false);
-        if (fsr_.GenerateReactive(cl_.Get(), slot.fsr_opaque.Get(), source, slot.fsr_reactive.Get(),
+        if (m_Upscaler->GenerateReactive(cl_.Get(), slot.fsr_opaque.Get(), source, slot.fsr_reactive.Get(),
                                   target->w, target->h, uint32_t(frame_ % kFrames))) {
             Transition(slot.fsr_reactive.Get(), slot.fsr_reactive_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             slot.fsr_alpha_end = presents_;
-        } else LOG_FIRST(3, "FSR reactive mask: %s", fsr_.Error().c_str());
+        } else LOG_FIRST(3, "FSR reactive mask: %s", m_Upscaler->Error().c_str());
         FsrTimestamp(1, true);
         Transition(source, *source_state, old_state);
         Begin();
@@ -2124,11 +2138,11 @@ void D3D12Backend::TestFsrScene(Target& target) {
     const uint32_t height = fsr_quality_ ? std::max(16u, uint32_t(std::lround(target.gh * output_scale))) : target.h * 4 / 3;
     if (fsr_test_width_ != target.w || fsr_test_height_ != target.h || fsr_output_width_ != width || fsr_output_height_ != height) {
         if (fsr_test_output_) Submit(true); // Context resources cannot be replaced in flight.
-        fsr_.ResetContext();
+        m_Upscaler->ResetContext();
         fsr_test_output_.Reset();
         fsr_test_width_ = fsr_test_height_ = 0;
-        if (!fsr_.Configure(fsr_test_provider_, target.w, target.h, width, height)) {
-            LOGR("FSR test: %s", fsr_.Error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false; return;
+        if (!m_Upscaler->Configure(fsr_test_provider_, target.w, target.h, width, height)) {
+            LOGR("FSR test: %s", m_Upscaler->Error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false; return;
         }
         D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
         auto desc = Texture2DDesc(DXGI_FORMAT_R16G16B16A16_FLOAT, width, height);
@@ -2173,10 +2187,10 @@ void D3D12Backend::TestFsrScene(Target& target) {
     frame.vertical_fov = 2*std::atan(std::abs(p[1]));
     alpha.fsr_profile_width = target.w; alpha.fsr_profile_height = target.h;
     FsrTimestamp(3, false);
-    bool dispatched = fsr_.Dispatch(cl_.Get(), frame);
+    bool dispatched = m_Upscaler->Dispatch(cl_.Get(), frame);
     FsrTimestamp(3, true);
     if (!dispatched) {
-        LOGR("FSR scene dispatch failed: %s", fsr_.Error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false;
+        LOGR("FSR scene dispatch failed: %s", m_Upscaler->Error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false;
     } else if (presents_ % 120 == 0) {
         Frame& slot = CurrentFrame();
         if (!slot.fsr_readback) {
@@ -2550,7 +2564,7 @@ void D3D12Backend::Occlusion(const State& s, const float p[4 * kOcclusionRects])
         ScreenEffects(s, *rt, *ds, p);
         return;
     }
-    if (game::Opt().shader_preset == game::kNativePreset || !game::Opt().ambient_occlusion) return;
+    if (game::Opt().nativeShaders() || !game::Opt().ambient_occlusion) return;
     const Viewport& v = s.viewport;
     D3D12_RECT rect = ViewRect(v, *rt);
     if (rect.right <= rect.left || rect.bottom <= rect.top || v.max_z <= v.min_z) return;
@@ -3292,15 +3306,8 @@ void D3D12Backend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo&
     tx.pack_fallback = 0;
     tx.pack_hd = false;
     if (tx.pack_key && !d.cube && !d.linear && d.depth == 1) {
-        static HdTextureMap map;
-        static uint32_t generation = 0;
-        if (generation != tx.pack_gen) {
-            std::ifstream file(app::ExeDir() / "textures" / "replacement" / "black-hd-reimagined.map");
-            map.Load(file);
-            generation = tx.pack_gen;
-            if (map.Size()) LOGR("HD texture map: %zu entries", map.Size());
-        }
-        tx.pack_fallback = map.Find(p, LevelSize(d, 0), d.width, d.height, d.format);
+        if (m_TextureProvider)
+            tx.pack_fallback = m_TextureProvider->lookup(p, LevelSize(d, 0), d.width, d.height, d.format);
     }
 }
 
@@ -3653,7 +3660,7 @@ constexpr uint32_t kAlphaKillEnable = 4;      // D3DTALPHAKILL_ENABLE
 bool D3D12Backend::MarksOcclusion(const PsoKey& k) const {
     bool active = game::Opt().EnhancedShaders() || (ao_frame_ != 0 && ao_frame_ == presents_);
 #ifdef BLACK_ENABLE_DXR
-    active |= ray_effects_.Available() && RayTracingRequested();
+    active |= (m_RayPass && m_RayPass->available()) && RayTracingRequested();
 #endif
 #ifdef BLACK_ENABLE_FSR
     active |= fsr_test_enabled_;
@@ -4348,7 +4355,7 @@ bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const P
     ray_glass_ = false;
     bool capture = game::Opt().EnhancedShaders() && (game::Opt().shader_shadows || game::Opt().shader_shafts);
 #ifdef BLACK_ENABLE_DXR
-    capture |= game::g_raytracing_available.load() && ray_effects_.Available() && RayTracingRequested();
+    capture |= game::g_raytracing_available.load() && (m_RayPass && m_RayPass->available()) && RayTracingRequested();
 #endif
     // Reject non-world draws before hashing a texture or looking up materials.
     if (!capture ||
@@ -4513,7 +4520,7 @@ bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const P
 #ifdef BLACK_ENABLE_DXR
 bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const float* projection) {
     Frame& f = CurrentFrame();
-    if (!ray_effects_.Available() || !RayTracingRequested() || f.ray_generation != presents_ ||
+    if (!(m_RayPass && m_RayPass->available()) || !RayTracingRequested() || f.ray_generation != presents_ ||
         !f.ray_vertex_count || f.ray_consumed) return false;
     f.ray_consumed = true;
     cl_->SOSetTargets(0, 0, nullptr);
@@ -4684,7 +4691,7 @@ bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const floa
         }
     }
 #endif
-    ID3D12Resource* result = ray_effects_.Render(cl_.Get(), input);
+    ID3D12Resource* result = m_RayPass->render(cl_.Get(), input);
 #ifdef BLACK_ENABLE_FSR
     if(result && input.reactive_output) {
         Transition(f.fsr_ray_reactive.Get(),f.fsr_ray_reactive_state,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -4700,7 +4707,7 @@ bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const floa
     Transition(f.ray_count.Get(), f.ray_count_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     cl_->CopyBufferRegion(f.ray_readback.Get(), 0, f.ray_count.Get(), 0, 8);
     f.ray_readback_pending = true;
-    game::g_raytracing_available.store(ray_effects_.Available());
+    game::g_raytracing_available.store((m_RayPass && m_RayPass->available()));
     // The compute pass uses its own descriptors. Restore graphics heaps/root state.
     Begin();
     Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -4975,7 +4982,7 @@ void D3D12Backend::DrawInternal(const State& s, uint32_t prim, uint32_t start, u
         sh.menu_glyph = data && (data == menu_font_textures_[0] || data == menu_font_textures_[1]);
     }
     if (sh.menu_glyph) sh.pkey ^= 0xB579C8B85A60C214ull;
-    if (game::Opt().shader_preset != game::kNativePreset && sh.pkey == 0x92B2279A97F70C7Dull && !sh.near_depth &&
+    if (!game::Opt().nativeShaders() && sh.pkey == 0x92B2279A97F70C7Dull && !sh.near_depth &&
         s.rs[kRsZEnable] && !SimpleState(s,kMZWriteEnable) &&
         SimpleState(s,kMBlendEnable) && SimpleState(s,kMSrcBlend)==0x302 &&
         SimpleState(s,kMDestBlend)==0x303 &&
@@ -5969,7 +5976,7 @@ void D3D12Backend::ResetFrame() {
     fsr_jitter_ = {};
     static const bool jitter_requested = std::getenv("BLACK_FSR_JITTER") != nullptr;
     if ((jitter_requested || fsr_quality_) && fsr_test_enabled_ && fsr_test_width_) {
-        if (!fsr_.Jitter(presents_, fsr_jitter_)) LOGR("FSR jitter: %s", fsr_.Error().c_str());
+        if (!m_Upscaler->Jitter(presents_, fsr_jitter_)) LOGR("FSR jitter: %s", m_Upscaler->Error().c_str());
         else if (presents_ % 120 == 0)
             LOGR("FSR jitter frame %llu: %.6f %.6f (%u phases)", (unsigned long long)presents_,
                  fsr_jitter_.x, fsr_jitter_.y, fsr_jitter_.phases);
@@ -6068,7 +6075,27 @@ void LogPerf() {
     }
 }
 
+#ifdef BLACK_ENABLE_DXR
+void D3D12Backend::updateRayProvider() {
+    auto next = mods::Service<RayProvider>("graphics.raytracing.1");
+    if (next == m_RayProvider) return;
+    if (m_RayPass) {
+        Flush();
+        m_RayPass.reset();
+    }
+    m_RayProvider = std::move(next);
+    if (m_RayProvider) m_RayPass.reset(m_RayProvider->create(dev_.Get()));
+    game::g_raytracing_available = m_RayPass && m_RayPass->available();
+}
+#endif
+
 void D3D12Backend::Present(const Surface& front) {
+#ifdef BLACK_ENABLE_FSR
+    updateFsrProvider();
+#endif
+#ifdef BLACK_ENABLE_DXR
+    updateRayProvider();
+#endif
 #ifdef BLACK_ENABLE_DXR
     // Never carry an unconsumed scene packet into a different frame.
     ray_pending_ = false;
@@ -6124,7 +6151,13 @@ void D3D12Backend::Present(const Surface& front) {
 }
 
 void D3D12Backend::ApplySettings() {
-    if (texturedumper::Update()) ReleasePackTextures();
+    auto textureProvider = mods::Service<mods::TextureProvider>("graphics.hdtextures.1");
+    bool texturesChanged = texturedumper::Update();
+    if (texturesChanged || textureProvider != m_TextureProvider) {
+        for (auto& [id, texture] : textures_) { texture.pack_gen = 0; texture.swap = nullptr; }
+        ReleasePackTextures();
+        m_TextureProvider = std::move(textureProvider);
+    }
     float want = app::RenderScale(guest_h_);
 #ifdef BLACK_ENABLE_FSR
     UpdateFsrQuality();

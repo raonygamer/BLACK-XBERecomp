@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <sstream>
+#include "mods/lifecycle/ModManager.hpp"
 #include <iterator>
 #include <string>
 #include <vector>
@@ -39,13 +42,14 @@ using flash::Text;
 namespace {
 
 constexpr uint32_t kHashTable = 0x2AC908;
-const char* const kCaptions[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER"};
+const char* const kCaptions[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "MODS"};
 constexpr int kEntries = int(std::size(kCaptions));
 constexpr int kSlots = 8;
 constexpr int kDepth = 100;
 constexpr int kEscape = 0x1B;
 constexpr int kSettingsMode = 1;  // a page's mode: 0 our buttons, else the caption shown plus one
 constexpr int kPrompts = 2;
+constexpr int kModsMode = kEntries;
 constexpr int kBlackOpsMode = kEntries + 1;
 constexpr Row kRifle{app::rows::Kind::Value, 0, "ENABLE M16A2"};
 constexpr Row kContinue{app::rows::Kind::Heading, 0, "CONTINUE"};
@@ -146,11 +150,15 @@ struct Page {
     float flash_right = 0;
     float natural_column = 0;
     float value_x = 0;  // the values' column, past the widest name
+    std::deque<std::string> ModLabels;
+    std::deque<Row> ModRows;
+    std::vector<mods::ModInfo> Mods;
     std::vector<const Row*> rows;  // null restores the defaults
     int capture = 0;  // a key binding: 1 the keys come up, 2 the next key binds or Escape leaves, 3 they come up again
     controller::Capture pad_capture;
     size_t bind = 0;  // its row
 };
+std::string s_SelectedMod;
 bool g_restore_black_ops = false;
 Page g_page;     // game thread
 int g_next = 0;  // the mode of the page being loaded
@@ -215,7 +223,7 @@ void Follow(const Page& p) {
         G<float>(clip + flash::kClipY) = G<float>(p.lead + flash::kClipY) + y;
         std::memcpy(HostPtr(clip + flash::kClipColours), HostPtr(p.lead + flash::kClipColours), flash::kColoursSize);
     };
-    for (int i = 0; i < kEntries; i++) follow(p.entry[i], 0.0f, h.drop + h.pitch * float(i));
+    for (int i = 0; i < kEntries; i++) follow(p.entry[i], 0.0f, h.drop + (h.hint ? 19.f : h.pitch) * float(i));
     for (int i = 0; i < kPrompts; i++) follow(p.prompt[i], h.prompt_x[i], h.prompt_y);
     for (int i = 0; i < kSlots; i++) {
         follow(p.name[i], h.name_x, h.pitch * float(i));
@@ -277,11 +285,41 @@ bool Entries(X86Context& ctx, uint32_t root, uint32_t holder) {
 bool Grouped(int mode) { return mode != 0; }
 
 // a grouped page's categories, each a row
-bool Listing(const Page& p) { return p.mode != kBlackOpsMode && Grouped(p.mode) && !g_group; }
+bool Listing(const Page& p) { return p.mode == kModsMode ? s_SelectedMod.empty() && !p.Mods.empty() : p.mode != kBlackOpsMode && Grouped(p.mode) && !g_group; }
 
 // the rows of the page's mode
 void Fill(Page& p) {
     p.rows.clear();
+    if (p.mode == kModsMode) {
+        p.Mods = mods::List();
+        auto add = [&](std::string label) {
+            p.ModLabels.push_back(std::move(label));
+            p.ModRows.push_back({app::rows::Kind::Heading, 0, p.ModLabels.back().c_str()});
+            p.rows.push_back(&p.ModRows.back());
+        };
+        if (s_SelectedMod.empty()) {
+            for (const auto& mod : p.Mods) add(mod.Name);
+            if (p.Mods.empty()) add("NO MODS INSTALLED");
+        } else {
+            auto mod = std::ranges::find(p.Mods, s_SelectedMod, &mods::ModInfo::UUID);
+            add("ENABLED");
+            add(mod->Status);
+            add("Version " + mod->Version);
+            add("By " + mod->Author);
+            if (!mod->ID.empty()) add(mod->ID);
+            std::istringstream words(mod->Description);
+            std::string line;
+            for (std::string word; words >> word;) {
+                if (line.size() + word.size() > 34 && !line.empty()) { add(line); line.clear(); }
+                if (!line.empty()) line += ' ';
+                line += word;
+            }
+            if (!line.empty()) add(line);
+            for (const auto& dep : mod->Dependencies) add(dep);
+        }
+        p.slots = std::min(p.slots, p.rows.size());
+        return;
+    }
     if (p.mode == kBlackOpsMode) {
         p.rows = {&kRifle, &kContinue};
         p.slots = p.rows.size();
@@ -292,6 +330,7 @@ void Fill(Page& p) {
     bool listing = Listing(p);
     bool inside = !g_group;
     for (size_t i = 0; i < count; i++) {
+        if (!app::rows::Visible(list[i])) continue;
         bool heading = list[i].kind == app::rows::Kind::Heading;
         if (g_group && heading) inside = &list[i] == g_group;
         if (heading == listing && inside) p.rows.push_back(&list[i]);
@@ -354,6 +393,12 @@ std::string NameText(const Row* row) { return app::Ui(row ? row->label : "RESTOR
 
 // what row i of the page shows as its value
 std::string ValueText(const Page& p, size_t i) {
+    if (p.mode == kModsMode) {
+        if (s_SelectedMod.empty()) return i < p.Mods.size() ? p.Mods[i].Status : "";
+        if (i != 0) return "";
+        auto mod = std::ranges::find(p.Mods, s_SelectedMod, &mods::ModInfo::UUID);
+        return mod->Enabled ? "ON" : "OFF";
+    }
     const Row* row = p.rows[i];
     if ((p.capture == 1 || p.capture == 2) && p.bind == i) return app::Ui(row->kind == app::rows::Kind::PadBind ? "PRESS A BUTTON" : "PRESS A KEY");
     if (row == &kRifle) return app::Ui(game::BlackOpsRifleEnabled() ? "ON" : "OFF");
@@ -523,6 +568,10 @@ void Build(X86Context& ctx, const Host& host, uint32_t root, uint32_t holder, ui
     for (Field& f : g_fields) f.data = 0;
     p.host = &host;
     p.mode = &host == &kHosts[0] && game::TakeBlackOpsPage() ? kBlackOpsMode : g_next;
+    if (!p.mode && g_last == kModsMode && !s_SelectedMod.empty()) {
+        p.mode = kModsMode;
+        s_SelectedMod.clear();
+    }
     g_next = 0;
     // back from a category is its list
     const Row* back = nullptr;
@@ -610,6 +659,21 @@ void ApplyRowInput(size_t slot, uint32_t id, bool locked) {
 
 void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clear) {
     const Row* row = g_page.rows[g_page.top + slot];
+    if (g_page.mode == kModsMode) {
+        auto& page = g_page;
+        if (UpdateScroll(ctx, slot, id)) { W32(ui + kMenuInput, 0); Sound(ctx); return; }
+        size_t index = page.top + slot;
+        if (id == kInputConfirm && s_SelectedMod.empty() && index < page.Mods.size()) {
+            s_SelectedMod = page.Mods[index].UUID;
+            g_next = kModsMode;
+        } else if (!s_SelectedMod.empty() && !index && (id == kInputConfirm || id == kInputLeft || id == kInputRight)) {
+            auto mod = std::ranges::find(page.Mods, s_SelectedMod, &mods::ModInfo::UUID);
+            if (mods::SetEnabled(mod->UUID, !mod->Enabled)) mod->Enabled = !mod->Enabled;
+            W32(ui + kMenuInput, 0);
+            Sound(ctx);
+        }
+        return;
+    }
     if (g_page.mode == kBlackOpsMode) {
         if (id == kInputBack) g_restore_black_ops = true;
         if (row == &kRifle && (id == kInputLeft || id == kInputRight || id == kInputConfirm)) {
@@ -637,12 +701,17 @@ void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clea
 void UpdateTexts(X86Context& ctx, const Page& p) {
     // a value lights up with its name: a clip's matrix, then its colours
     constexpr uint32_t kMatrixAndColours = 0x38;
-    Write(g_fields[kTitle], app::Ui(p.mode == kBlackOpsMode ? "BLACK OPS" : g_group ? g_group->label : kCaptions[p.mode - 1]));
+    if (p.mode == kModsMode && !s_SelectedMod.empty()) {
+        const auto info = mods::List();
+        auto selected = std::ranges::find(info, s_SelectedMod, &mods::ModInfo::UUID);
+        Write(g_fields[kTitle], selected->Name);
+        if (p.top <= 1 && 1 - p.top < p.slots) Write(g_fields[kName + int(1 - p.top)], selected->Status);
+    } else Write(g_fields[kTitle], app::Ui(p.mode == kBlackOpsMode ? "BLACK OPS" : g_group ? g_group->label : kCaptions[p.mode - 1]));
     for (size_t i = 0; i < p.slots; i++) {
         const Row* row = p.rows[p.top + i];
-        Write(g_fields[kName + i], NameText(row));
+        if (p.mode != kModsMode || s_SelectedMod.empty() || p.top + i != 1) Write(g_fields[kName + i], NameText(row));
         Write(g_fields[kValue + i], ValueText(p, p.top + i));
-        if (row && !(p.capture && p.bind == p.top+i)) {
+        if (row && mods::Service("input.prompts.1") && !(p.capture && p.bind == p.top+i)) {
             const prompts::Icon* art = nullptr;
             if (row->kind == app::rows::Kind::PadBind) art = prompts::Find(controller::Button(row->id).icon);
             if (row->kind == app::rows::Kind::Bind) {
@@ -703,6 +772,7 @@ void Tick(X86Context& ctx, uint32_t ui) {
     if (!p.mode) {
         const uint32_t* at = std::find(std::begin(p.entry), std::end(p.entry), focus);
         if (id == kInputConfirm && at != std::end(p.entry)) {
+            s_SelectedMod.clear();
             g_next = int(at - p.entry) + 1;
             g_group = nullptr;
         }

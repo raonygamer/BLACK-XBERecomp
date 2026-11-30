@@ -79,11 +79,12 @@ void MenuAnimations(X86Context& ctx, uint8_t*) {
     if (!running) return;
     if (game::Opt().menu_animations) {
         const char* page = static_cast<const char*>(HostPtr(ui + kPageName));
-        if (_stricmp(page, "PressStart") == 0 && !R32(ui + kPageLeaving) && !R32(ui + kPageAsked)) {
+        auto timing = mods::Service<mods::FrontendTiming>("frontend.timing.1");
+        if (timing && _stricmp(page, "PressStart") == 0 && !R32(ui + kPageLeaving) && !R32(ui + kPageAsked)) {
             X86Context lookup = ctx;
             if (IntroPlaying(lookup)) {
                 // Advance the title reveal at six times its normal rate. Bound the extra work after a long tick.
-                ctx.ecx += 5 * std::min(ctx.ecx, 50u);
+                ctx.ecx = timing->advance(ctx.ecx);
             }
         }
         return;
@@ -142,7 +143,7 @@ X86_FUNC(sub_00112520) {
     X86Context lookup = ctx;
     uint32_t main = flash::Member(lookup, flash::Level(flash::kMenuLevel), "Main");
     if (!main) return;
-    AlignMenuRails(lookup, main);
+    if (mods::Service("frontend.timing.1")) AlignMenuRails(lookup, main);
     LayoutOptionsFlashes(lookup, main);
-    LayoutQuitFlash(lookup, main);
+    if (mods::Service("frontend.timing.1")) LayoutQuitFlash(lookup, main);
 }

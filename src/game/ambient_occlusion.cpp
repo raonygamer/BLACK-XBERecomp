@@ -32,6 +32,6 @@ void AmbientOcclusion(X86Context&, uint8_t*) {
     if (game::RayEffectsRequested() && (game::Opt().shader_preset != 2 || game::Opt().raytraced_ao)) return;
     const auto& options = game::Opt();
     uint32_t mode = options.ambient_occlusion;
-    if (mode && options.shader_preset != game::kNativePreset)
+    if (mode && !options.nativeShaders())
         d3d::Occlusion(&G<float>(kProjection), mode == 2);
 }

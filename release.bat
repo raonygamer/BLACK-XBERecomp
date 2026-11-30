@@ -20,4 +20,6 @@ rem exe it starts
 del /q "%OUT%\compiler\*.dll" 2>nul
 for %%f in (msvcp140 vcruntime140) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
 rem the compiler folder without its work folder: no game code goes in the zip, the first start builds it
-7z a "%ZIP%" ".\%OUT%\BLACK.exe" ".\%OUT%\release\assets" ".\%OUT%\subtitles" ".\%OUT%\compiler" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
+cmake --install "%OUT%" --component BlackoutPackages --prefix "%OUT%\release" || exit /b 1
+mkdir "%OUT%\release\mods" 2>nul
+7z a "%ZIP%" ".\%OUT%\BLACK.exe" ".\%OUT%\release\assets" ".\%OUT%\release\mods" ".\%OUT%\release\mod-sdk" ".\%OUT%\compiler" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work

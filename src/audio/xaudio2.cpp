@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "audio/output.h"
+#include "app/app.h"
 #include "common/options.h"
 #include "core/log.h"
 
@@ -179,7 +180,8 @@ void Pump(Output& out, const std::function<void(float*, uint32_t)>& render) {
         // A compositor can suspend presentation before the game reaches its focus check at Swap.
         ULONGLONG now = GetTickCount64();
         if (now >= next_focus_check) {
-            background = game::ShouldPauseForFocus();
+            auto policy = mods::Service<mods::FocusAudio>("audio.background.1");
+            background = policy && policy->shouldMute(game::g_pause_on_focus_loss, app::Window());
             next_focus_check = now + 20;
         }
         bool pause = background || g_paused.load();

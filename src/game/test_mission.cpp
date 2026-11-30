@@ -1,3 +1,4 @@
+#include "mods/lifecycle/ModManager.hpp"
 // Developer shortcut through the game's own StartNewMission callback. This is
 // deliberately opt-in and does not change the saved skip-intro/menu settings.
 #include <cstdlib>
@@ -18,7 +19,7 @@ bool TestMissionEnabled() {
         const char* value = std::getenv("BLACK_TEST_MISSION");
         return value && std::strcmp(value, "1") == 0;
     }();
-    return enabled;
+    return enabled && bool(mods::Service("debug.controls.1"));
 }
 
 void TestMissionTick(X86Context& ctx) {

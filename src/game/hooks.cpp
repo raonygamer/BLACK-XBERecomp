@@ -6,6 +6,10 @@
 
 #include "app/app.h"
 #include "common/controller.h"
+#include "mods/lifecycle/ModManager.hpp"
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/debug.h"
@@ -143,6 +147,9 @@ X86_FUNC(sub_001F9130) { Return(ctx, ctx.eax, 1); }
 
 // The Flash menus and HUD tick in milliseconds, 33 a call: the real ones, the part of one carried over
 void MenuTick(X86Context& ctx, uint8_t*) {
+    const uint32_t session = R32(kGame);
+    const bool gameplay = session && R32(kWorld) && R32(session + kGameState) != session + kFrontEnd;
+    mods::Tick(gameplay, GetForegroundWindow() == app::Window(), gameplay ? G<uint8_t>(session + 0x2020C) : -1);
     game::TestMissionTick(ctx);
     debug::Tick(ctx);
     using clock = std::chrono::steady_clock;

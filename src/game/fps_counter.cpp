@@ -217,7 +217,8 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
     const TitlePage* title = CurrentTitlePage();
     std::optional<float> slide = title ? LegendSlide(*title) : std::nullopt;
     bool watermark = slide.has_value();
-    auto captions = subtitles::Current();
+    auto provider = mods::Service<subtitles::Provider>("hud.subtitles.1");
+    auto captions = provider ? provider->current() : std::array<subtitles::Caption, 2>{};
     if (!game::Opt().subtitles) captions = {};
     if (!game::Opt().subtitle_enemies) captions[1] = {};
     if (!(fps || watermark || captions[0].cue || captions[1].cue) || !font || !(h > 0 && w > 0)) return;

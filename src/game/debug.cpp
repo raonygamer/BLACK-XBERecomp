@@ -1,3 +1,5 @@
+#include "mods/lifecycle/ModManager.hpp"
+#include "mods/services/Providers.hpp"
 #include "common/debug.h"
 #include "common/menu.h"
 #include "common/options.h"
@@ -253,6 +255,7 @@ void Spawn(X86Context& ctx, int request) {
 }
 void Tick(X86Context& ctx) {
     if constexpr (!enabled) return;
+    if (!mods::Service("debug.controls.1")) { flying = false; panel = false; ready = false; return; }
     ready = WorldCamera() != 0;
     if (!ready) flying = false;
     int spawn = spawn_request.exchange(-1);
@@ -281,7 +284,8 @@ void Camera(uint32_t camera) {
     static uint32_t world = 0;
     static float pos[3], yaw, pitch, hand, up_sign;
     static auto last = std::chrono::steady_clock::now();
-    if (!flying) { active = false; last = std::chrono::steady_clock::now(); return; }
+    auto provider = mods::Service<mods::DebugControls>("debug.controls.1");
+    if (!provider || !flying) { active = false; last = std::chrono::steady_clock::now(); return; }
     if (camera != WorldCamera()) return;
     auto now = std::chrono::steady_clock::now();
     float dt = std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.05f);
@@ -317,8 +321,7 @@ void Camera(uint32_t camera) {
         float forward = float(key('W')) - float(key('S'));
         float side = float(key('D')) - float(key('A'));
         float vertical = float(key(VK_SPACE)) - float(key(VK_CONTROL));
-        float amount = speed * dt * (key(VK_SHIFT) ? 4.0f : 1.0f) /
-            std::max(1.0f, std::sqrt(forward * forward + side * side + vertical * vertical));
+        float amount = provider->movement(speed, dt, forward, side, vertical, key(VK_SHIFT));
         for (int i = 0; i < 3; ++i)
             pos[i] += amount * (forward * m[2][i] - side * m[0][i] + (i == 1 ? vertical : 0));
     }
@@ -332,7 +335,7 @@ void Camera(uint32_t camera) {
 
 X86_EXTERN_FUNC(__imp__sub_001F37E0);
 X86_FUNC(sub_001F37E0) {
-    if constexpr (!debug::enabled) { __imp__sub_001F37E0(ctx,base); return; }
+    if (!debug::enabled || !mods::Service("debug.controls.1")) { __imp__sub_001F37E0(ctx,base); return; }
     // The streaming queue copies this path immediately. Keep the native loader,
     // callbacks and resource ownership; only redirect absent first-person files.
     std::string path = debug::GuestString(ctx.ecx);

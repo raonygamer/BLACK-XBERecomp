@@ -13,6 +13,8 @@
 #include "common/translations.h"
 #include "game/flash.h"
 #include "game/menu_icons.h"
+#include "mods/lifecycle/ModManager.hpp"
+#include "mods/services/Providers.hpp"
 #include "common/controller.h"
 #include "xdk/hle.h"
 
@@ -73,7 +75,7 @@ constexpr std::string_view kConsoleWords[][2] = {
 std::string Wording(uint32_t id, const std::string& pad, bool keyboard) {
     std::string text = pad;
     for (const auto& [from, to] : kConsoleWords) Replace(text, from, to);
-    if (std::find(std::begin(kPressStart), std::end(kPressStart), id) != std::end(kPressStart)) {
+    if ((keyboard || mods::Service("input.prompts.1")) && std::find(std::begin(kPressStart), std::end(kPressStart), id) != std::end(kPressStart)) {
         const char* start = keyboard ? "ENTER" : controller::PhysicalButton(12).label;
         Replace(text, "start", start);
         Replace(text, "START", start);
@@ -96,12 +98,8 @@ int Legend(uint32_t prompt, uint32_t text) {
         auto data = R32(field + flash::kClipData);
         id += flash::NameText(R32(data + flash::kFieldString));
     }
-    for (char& c : id) c = char(std::tolower(static_cast<unsigned char>(c)));
-    if (id.find("back") != id.npos || id.find("cancel") != id.npos || id.starts_with("rc_p1")) return 1;
-    if (id.find("confirm") != id.npos || id.find("accept") != id.npos || id.starts_with("rc_p0")) return 0;
-    if (id.find("start") != id.npos) return 12;
-    if (id.find("select") != id.npos || id.find("navigate") != id.npos) return 8;
-    return -1;
+    auto policy = mods::Service<mods::PromptPolicy>("input.prompts.1");
+    return policy ? policy->legend(id.c_str()) : -1;
 }
 void Prompts(X86Context& ctx, uint32_t clip, bool keyboard, int depth) {
     int left = 4096;
@@ -115,6 +113,15 @@ void Prompts(X86Context& ctx, uint32_t clip, bool keyboard, int depth) {
         }
         if (!icon || !text) {
             if (depth < 8) Prompts(ctx, child, keyboard, depth + 1);
+            continue;
+        }
+        if (!mods::Service("input.prompts.1")) {
+            bool shown = R32(icon + flash::kClipFlags) & flash::kClipShown;
+            if (shown == keyboard) {
+                W32(icon + flash::kClipFlags, R32(icon + flash::kClipFlags) ^ flash::kClipShown);
+                G<float>(text + flash::kClipX) += keyboard ? -kIconWidth : kIconWidth;
+                W32(text + flash::kClipFlags, R32(text + flash::kClipFlags) | flash::kClipPlaced);
+            }
             continue;
         }
         int button = Legend(child, text);
@@ -146,14 +153,14 @@ X86_FUNC(sub_001F3A80) {
     if (!ctx.eax) return;
     bool keyboard = input::KeyboardActive();
     std::lock_guard lock(g_lock);
-    auto [it, fresh] = g_wordings.try_emplace((uint64_t(id) << 16) | (keyboard ? 0u : unsigned(prompts::Find(controller::DeviceIcon()) - prompts::icons + 1)), 0);
+    auto [it, fresh] = g_wordings.try_emplace((uint64_t(id) << 16) | (keyboard ? 0u : unsigned(prompts::Find(controller::DeviceIcon()) - prompts::icons + 1)) | (mods::Service("input.prompts.1") ? 0x8000u : 0u), 0);
     const uint32_t* button = std::find(std::begin(kButtons), std::end(kButtons), id);
-    if (button != std::end(kButtons)) {
+    if ((keyboard || mods::Service("input.prompts.1")) && button != std::end(kButtons)) {
         // follows the bindings: worded at every ask
         int action = int(button - kButtons);
         std::string key = keyboard ? input::ButtonKey(action) : controller::Button(action).label;
         auto art = keyboard ? prompts::Key(key) : prompts::Find(controller::Button(action).icon);
-        if (art && !key.empty()) key = prompts::Glyph(*art);
+        if (mods::Service("input.prompts.1") && art && !key.empty()) key = prompts::Glyph(*art);
         if (key.empty() || (!it->second && !(it->second = mem::AllocSystem(kHintSize)))) return;
         std::string press = game::Translated() ? app::Ui("PRESS") : "PRESS";
         std::snprintf(static_cast<char*>(HostPtr(it->second)), kHintSize, "%s %s :", press.c_str(), key.c_str());
@@ -169,9 +176,9 @@ X86_FUNC(sub_001F3A80) {
 void MenuPrompts(X86Context& ctx, uint8_t*) {
     static int was = -1;
     bool keyboard = input::KeyboardActive();
-    int device = keyboard ? 0 : int(prompts::Find(controller::DeviceIcon()) - prompts::icons + 1);
+    int device = !mods::Service("input.prompts.1") ? (keyboard ? -3 : -2) : keyboard ? 0 : int(prompts::Find(controller::DeviceIcon()) - prompts::icons + 1);
     if (device != was) {
-        if (was >= 0 && R32(flash::kPlayerReady) == 1 && R32(flash::kPlayer)) {
+        if (was != -1 && R32(flash::kPlayerReady) == 1 && R32(flash::kPlayer)) {
             X86Context saved = ctx;
             CallGuest(ctx, kResetTexts, {});
             ctx = saved;
@@ -188,9 +195,9 @@ void MenuPrompts(X86Context& ctx, uint8_t*) {
         for (uint32_t i = 0; i < 4; i++) glyphs[i] = R32(kPickupGlyphs + i * 4);
     for (uint32_t i = 0; keys && i < 4; i++) {
         int action = kPickupButtons[i];
-        std::string key = keyboard ? input::ButtonKey(action) : controller::Button(action).label;
+        std::string key = keyboard ? input::ButtonKey(action) : mods::Service("input.prompts.1") ? controller::Button(action).label : "";
         auto art = keyboard ? prompts::Key(key) : prompts::Find(controller::Button(action).icon);
-        if (art && !key.empty()) key = prompts::Glyph(*art);
+        if (mods::Service("input.prompts.1") && art && !key.empty()) key = prompts::Glyph(*art);
         std::snprintf(static_cast<char*>(HostPtr(keys + i * kKeySize)), kKeySize, "%s", key.c_str());
         W32(kPickupGlyphs + i * 4, key.empty() ? glyphs[i] : keys + i * kKeySize);
     }

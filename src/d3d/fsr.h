@@ -21,7 +21,31 @@ struct FsrFrame {
 };
 // SDK-independent interface. The SDK and its signed DLL are optional build/run
 // dependencies. Version IDs come from the loaded provider, never guessed labels.
-class FsrUpscaler {
+class UpscalePass {
+public:
+    virtual ~UpscalePass() = default;
+    virtual bool Load(ID3D12Device* device, const wchar_t* dll_path) = 0;
+    virtual const std::vector<FsrVersion>& Versions() const = 0;
+    virtual const std::string& Error() const = 0;
+    // Configure/ResetContext/destruction require all earlier dispatches to have
+    // completed on the GPU. Reconfiguration never silently changes providers.
+    virtual bool Configure(uint64_t version, uint32_t width, uint32_t height,
+                   uint32_t output_width, uint32_t output_height) = 0;
+    virtual void ResetContext() = 0;
+    virtual bool Jitter(uint64_t frame, FsrJitter& offset) = 0;
+    // Inputs are NON_PIXEL_SHADER_RESOURCE; output is UNORDERED_ACCESS. Motion
+    // excludes projection jitter. The caller restores descriptor/root bindings.
+    virtual bool Dispatch(ID3D12GraphicsCommandList* commands, const FsrFrame& frame) = 0;
+    // Compare matching pre/post-transparency snapshots, before post-processing.
+    // Inputs are NON_PIXEL_SHADER_RESOURCE, R8_UNORM output is UNORDERED_ACCESS.
+    // Three descriptor slots; fence a slot before reusing it.
+    // Requires Load, but no upscaling context: generation can precede Configure.
+    virtual bool GenerateReactive(ID3D12GraphicsCommandList* commands, ID3D12Resource* opaque,
+                          ID3D12Resource* transparent, ID3D12Resource* output,
+                          uint32_t width, uint32_t height, uint32_t slot = 0) = 0;
+};
+struct FsrProvider { UpscalePass* (*create)(); };
+class FsrUpscaler : public UpscalePass {
 public:
     FsrUpscaler();
     ~FsrUpscaler();

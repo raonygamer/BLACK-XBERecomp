@@ -1,3 +1,5 @@
+#include "mods/lifecycle/ModManager.hpp"
+#include "mods/services/Providers.hpp"
 #include "common/gameplay_controls.h"
 #include "common/aspect.h"
 #include "common/mouse_keyboard.h"
@@ -58,6 +60,8 @@ void Hint(ImDrawList* list, int action, float x, float y, float scale, bool keyb
 }
 
 void DrawGameplayControls(const controller::TriggerGauges& gauges, bool keyboard) {
+    auto provider = mods::Service<mods::HUDProvider>("hud.controls.1");
+    if (!provider) return;
     ImVec2 screen = ImGui::GetIO().DisplaySize;
     float width = std::min(screen.x, screen.y*game::Aspect());
     float height = width/game::Aspect();
@@ -66,28 +70,13 @@ void DrawGameplayControls(const controller::TriggerGauges& gauges, bool keyboard
     float x = (screen.x-width)*0.5f + width*0.055f;
     // Leave the lower-left stance indicator clear even while it fades in or out.
     float bottom = (screen.y-height)*0.5f + height*0.775f;
-    auto* list = ImGui::GetBackgroundDrawList();
-    const bool show_triggers = !keyboard;
     auto layout = controller::Layout();
-    int left = int(layout.find('6')), right = int(layout.find('7'));
-    const int actions[] = {15,7,0,2,6,11,14};
-    float y = bottom - (show_triggers ? 54*s : 0);
-    for (int i = int(std::size(actions))-1; i >= 0; --i) {
-        int action = actions[i];
-        if (show_triggers && (action == left || action == right)) continue;
-        if (keyboard && input::ButtonKey(action).empty()) continue;
-        y -= 21*s;
-        Hint(list,action,x,y,s,keyboard);
-    }
-    if (show_triggers) {
-        auto label = Ui(labels[left]);
-        float separation = std::max(105*s,32*s + prompts::HudFont()->CalcTextSizeA(
-            15*s, FLT_MAX, 0, label.c_str()).x);
-        for (int i = 0; i < 2; ++i) {
-            float gx = x + i*separation;
-            Hint(list,i ? right : left,gx,bottom-45*s,s,false);
-            Track(list,gauges[i],gx,bottom-12*s,s);
-        }
-    }
+    provider->draw({x, bottom, s, int(layout.find('6')), int(layout.find('7')), keyboard,
+        [](int action) { return !input::ButtonKey(action).empty(); },
+        [](int action, float scale) { auto name = Ui(labels[action]); return prompts::HudFont()->CalcTextSizeA(
+            15 * scale, FLT_MAX, 0, name.c_str()).x; },
+        [](int action, float x, float y, float scale, bool key) { Hint(ImGui::GetBackgroundDrawList(), action, x, y, scale, key); },
+        [](const void* value, int index, float x, float y, float scale) { Track(ImGui::GetBackgroundDrawList(),
+            static_cast<const controller::TriggerGauges*>(value)->at(index), x, y, scale); }, &gauges});
 }
 }

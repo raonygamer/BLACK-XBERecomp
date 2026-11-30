@@ -13,6 +13,12 @@ This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/Xbox
 <img width="1920" height="1080" alt="{5852D359-24A0-48C8-9319-07C3A619E355}" src="https://github.com/user-attachments/assets/e0156eb8-c1b5-49d9-ab93-3abb46bf5f47" />
 
 
+## Native mods
+
+Blackout discovers mods under `mods/<folder>/` beside `BLACK.exe`. Enable them from the native MODS menu. To build the official mods, clone their repositories beside this checkout or set `BLACKOUT_PACKAGES_DIR` to their parent directory. The game also builds on its own.
+
+The package repositories are `blackout-core`, `blackout-ui`, `blackout-graphics`, `blackout-input`, `blackout-interface`, `blackout-gameplay`, and `blackout-development`. Blackout UI requires Blackout Core. The [mod author guide](docs/native-mods.md) covers the manifest, dependency ranges and native hook API.
+
 ## Features
 ### Display
 - **Monitor** - Picks the monitor the game shows on, for Fullscreen and Borderless (and where Windowed opens). Lists every connected monitor by its Windows number and desktop resolution.

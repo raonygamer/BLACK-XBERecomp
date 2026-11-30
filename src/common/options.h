@@ -8,6 +8,8 @@
 #include <string>
 
 #include "common/gyro.h"
+#include "mods/lifecycle/ModManager.hpp"
+#include "mods/services/Providers.hpp"
 
 // the game's own settings, in the settings file through app::kGame.options
 namespace game {
@@ -35,8 +37,9 @@ struct Options {
     bool reload_blur = true;
     uint32_t ambient_occlusion = 0;  // screen space, from the scene's depth: 0 off, 1 SSAO, 2 GTAO
     uint32_t shader_preset = 0;  // 1: shaders, RT off; 2: shaders with optional RT effects; 3: native Xbox shading
-    bool EnhancedShaders() const { return shader_preset == 1 || shader_preset == 2; }
-    bool AllowsRayTracing() const { return shader_preset == 0 || shader_preset == 2; }
+    bool EnhancedShaders() const { auto policy = mods::Service<mods::ShaderPolicy>("graphics.raster.1"); return policy && policy->enhanced(shader_preset); }
+    bool nativeShaders() const { auto policy = mods::Service<mods::ShaderPolicy>("graphics.raster.1"); return policy && policy->native(shader_preset); }
+    bool AllowsRayTracing() const { return bool(mods::Service("graphics.raytracing.1")) && (!mods::Service("graphics.raster.1") || shader_preset == 0 || shader_preset == 2); }
     uint32_t shader_saturation = 100;
     uint32_t shader_shadows = 100;
     uint32_t shader_reflections = 100;

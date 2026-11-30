@@ -22,3 +22,13 @@ struct Caption {
 std::array<Caption, 2> Current();
 
 }  // namespace subtitles
+
+struct X86Context;
+namespace subtitles {
+struct Provider {
+    std::array<Caption, 2> (*current)();
+    void (*mission)(X86Context&, uint8_t*);
+    void (*enemy)(X86Context&, uint8_t*);
+    void (*stop)(X86Context&, uint8_t*);
+};
+}

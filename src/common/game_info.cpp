@@ -14,6 +14,7 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "mods/lifecycle/ModManager.hpp"
 #include "common/controller.h"
 #include "audio/output.h"
 #include "common/menu.h"
@@ -41,6 +42,7 @@ HCURSOR WindowCursor() {
 bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
     using namespace app;
     switch (msg) {
+        case WM_DESTROY: mods::Shutdown(); break;
         case WM_CREATE:
             UpdateSplashMonitor();
             UpdateWindowMonitor(hwnd);
@@ -50,7 +52,7 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
             break;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
-            if (!(lp & kKeyWasDown) && !Capturing() && (wp == VK_F6 || wp == VK_F7)) {
+            if (mods::Service("debug.controls.1") && !(lp & kKeyWasDown) && !Capturing() && (wp == VK_F6 || wp == VK_F7)) {
                 if (wp == VK_F6) debug::ToggleFlight();
                 else debug::TogglePanel();
                 *result = 0;
@@ -399,7 +401,7 @@ const app::GameInfo app::kGame = {
     .load = game::Load,
     .save = game::Save,
     .init = game::Init,
-    .loaded = nullptr,
+    .loaded = mods::Load,
     .window = input::StartMouse,
     .message = game::Message,
     .ui = app::DrawUi,

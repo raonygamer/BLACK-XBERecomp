@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(black LANGUAGES C CXX RC)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # the SDK: sdk/ here, a checkout beside this repository, else downloaded
@@ -24,7 +24,8 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/XbeRecomp.cmake)
 # src/sound, src/d3d, src/audio, src/app/game_code.cpp and src/common/game_files.cpp replace the SDK ones
 list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/d3d12|gpu/render_thread|audio/xaudio2|app/game_code|app/game_files)\\.cpp$")
 
-file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp)
+file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp src/mods/*/*.cpp)
+list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/d3d/(raytracing|fsr)\\.cpp$")
 list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/game/")
 # gyro aiming and the compiler window read the controllers through SDL
 set_source_files_properties(src/common/controller.cpp src/common/gyro.cpp src/app/game_code.cpp
@@ -72,38 +73,61 @@ target_sources(Black PRIVATE src/common/version.rc)
 add_dependencies(Black build_info)
 set_target_properties(Black PROPERTIES OUTPUT_NAME BLACK)
 
-# DXR uses DXIL compute shaders, compiled by a build-host DXC. No runtime DXC DLL.
-option(BLACK_ENABLE_DXR "Build experimental DXR effects (requires DXC)" OFF)
-if(BLACK_ENABLE_DXR)
-    find_program(BLACK_DXC NAMES dxc REQUIRED)
-    set(DXR_HEADERS)
-    foreach(entry ConvertVertices TraceEffects TraceVolume CompositeEffects ResolveVolume)
-        set(header "${CMAKE_CURRENT_BINARY_DIR}/dxr/${entry}.h")
-        add_custom_command(OUTPUT "${header}"
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/dxr"
-            COMMAND "${BLACK_DXC}" -T cs_6_5 -E ${entry} -HV 2021 -O3
-                -Fh "${header}" -Vn kDxr${entry}
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/raytracing.hlsl"
-            DEPENDS src/d3d/raytracing.hlsl VERBATIM)
-        list(APPEND DXR_HEADERS "${header}")
-    endforeach()
-    target_sources(Black PRIVATE ${DXR_HEADERS})
-    target_include_directories(Black PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/dxr")
-    target_compile_definitions(Black PRIVATE BLACK_ENABLE_DXR=1)
-endif()
-
-# FSR is optional; callers supply an official SDK checkout and signed runtime DLL.
-option(BLACK_ENABLE_FSR "Build the experimental FSR backend" OFF)
+option(BLACK_ENABLE_DXR "Compile DXR shaders in the graphics package" OFF)
+option(BLACK_ENABLE_FSR "Compile FidelityFX in the graphics package" OFF)
 set(BLACK_FSR_SDK "" CACHE PATH "Official AMD FSR SDK checkout")
-if(BLACK_ENABLE_FSR)
-    if(NOT EXISTS "${BLACK_FSR_SDK}/Kits/FidelityFX/api/include/ffx_api.h" OR
-       NOT EXISTS "${BLACK_FSR_SDK}/Kits/FidelityFX/upscalers/include/ffx_upscale.h")
-        message(FATAL_ERROR "Set BLACK_FSR_SDK to an official AMD FSR SDK checkout")
-    endif()
-    target_include_directories(Black PRIVATE "${BLACK_FSR_SDK}/Kits/FidelityFX/api/include"
-                                            "${BLACK_FSR_SDK}/Kits/FidelityFX/upscalers/include")
-    target_compile_definitions(Black PRIVATE BLACK_ENABLE_FSR=1 _WINDOWS)
-endif()
+# The host exposes the render interfaces even when built without any external packages.
+target_compile_definitions(Black PRIVATE BLACK_ENABLE_DXR=1 BLACK_ENABLE_FSR=1)
 
-set_source_files_properties(src/game/subtitles.cpp PROPERTIES INCLUDE_DIRECTORIES "${tomlplusplus_SOURCE_DIR}/vendor")
-configure_file(subtitles/black-subtitles-v1.json subtitles/black-subtitles-v1.json COPYONLY)
+FetchContent_Declare(safetyhook GIT_REPOSITORY https://github.com/cursey/safetyhook.git
+                     GIT_TAG c3f3f306a0f12d1811c0b713ad2ed2a8ddc6cf55)
+FetchContent_Declare(semver GIT_REPOSITORY https://github.com/z4kn4fein/cpp-semver.git
+                     GIT_TAG 48ba35ebe3588906d623739e760de2b3529e97af)
+FetchContent_MakeAvailable(safetyhook semver)
+target_link_libraries(Black PRIVATE safetyhook semver)
+target_include_directories(Black PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}")
+set_source_files_properties(src/mods/manifest/Manifest.cpp PROPERTIES INCLUDE_DIRECTORIES "${tomlplusplus_SOURCE_DIR}/vendor")
+
+set(mod_symbols "${CMAKE_CURRENT_BINARY_DIR}/mod_symbols.inc")
+add_custom_command(OUTPUT "${mod_symbols}"
+    COMMAND ${CMAKE_COMMAND} "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/generated/game/image_symbols.h"
+            "-DOUTPUT=${mod_symbols}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModSymbols.cmake"
+    DEPENDS generated/game/image_symbols.h cmake/ModSymbols.cmake VERBATIM)
+target_sources(Black PRIVATE "${mod_symbols}")
+
+set(mod_sdk "${CMAKE_CURRENT_BINARY_DIR}/mod-sdk")
+configure_file("${SDK}/runtime/cpu/x86_context.h" "${mod_sdk}/include/blackout/Context.hpp" COPYONLY)
+configure_file("${safetyhook_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/SafetyHook.txt" COPYONLY)
+configure_file("${semver_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/cpp-semver.txt" COPYONLY)
+configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
+configure_file(include/blackout/ModAPI.hpp "${mod_sdk}/include/blackout/ModAPI.hpp" COPYONLY)
+
+install(FILES "${mod_sdk}/include/blackout/ModAPI.hpp" "${mod_sdk}/include/blackout/Context.hpp"
+    DESTINATION mod-sdk/include/blackout COMPONENT BlackoutPackages)
+install(FILES "${mod_sdk}/licenses/SafetyHook.txt" "${mod_sdk}/licenses/cpp-semver.txt"
+    DESTINATION mod-sdk/licenses COMPONENT BlackoutPackages)
+install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)
+
+set(BLACKOUT_PACKAGES_DIR "${PROJECT_SOURCE_DIR}/.." CACHE PATH "Directory containing Blackout package repositories")
+function(blackout_add_package name)
+    set(folder "${CMAKE_BINARY_DIR}/mods/${name}")
+    add_library(${name} MODULE ${ARGN})
+    target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SDK}/runtime"
+        "${PROJECT_SOURCE_DIR}/generated/game" "${mod_sdk}/include")
+    target_compile_features(${name} PRIVATE cxx_std_23)
+    set_target_properties(${name} PROPERTIES OUTPUT_NAME mod PREFIX ""
+        LIBRARY_OUTPUT_DIRECTORY "${folder}" RUNTIME_OUTPUT_DIRECTORY "${folder}"
+        ARCHIVE_OUTPUT_DIRECTORY "${folder}/import")
+    configure_file(mod.json "${folder}/mod.json" COPYONLY)
+    add_dependencies(${name} recompile_Black)
+    add_dependencies(Black ${name})
+    install(FILES "$<TARGET_FILE:${name}>" "${CMAKE_CURRENT_SOURCE_DIR}/mod.json"
+        DESTINATION "mods/${name}" COMPONENT BlackoutPackages)
+endfunction()
+foreach(group core ui graphics input interface gameplay development)
+    set(package "blackout-${group}")
+    if(EXISTS "${BLACKOUT_PACKAGES_DIR}/${package}/CMakeLists.txt")
+        add_subdirectory("${BLACKOUT_PACKAGES_DIR}/${package}" "packages/${package}")
+    endif()
+endforeach()
