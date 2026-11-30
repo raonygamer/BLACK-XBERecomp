@@ -222,16 +222,23 @@ void Follow(const Page& p) {
     if (p.mode == kModsMode) {
         const float left = 28.f - G<float>(kStageX);
         const float right = 300.f;
+        // Duplicates retain the alpha from the first frame of the source button's fade.
+        auto place = [&](uint32_t clip, float x, float y, float scale) {
+            if (!clip) return;
+            std::memcpy(HostPtr(clip + flash::kClipColours), HostPtr(p.lead + flash::kClipColours),
+                        flash::kColoursSize);
+            mods::ModBrowser::Place(clip, x, y, scale);
+        };
         for (size_t i = 0; i < p.slots; ++i) {
-            mods::ModBrowser::Place(p.name[i], left, 96.f + 36.f*i, 1.f);
-            mods::ModBrowser::Place(p.value[i], right - 80.f, 96.f + 36.f*i, .78f);
+            place(p.name[i], left, 96.f + 36.f*i, 1.f);
+            place(p.value[i], right - 80.f, 96.f + 36.f*i, .78f);
         }
-        mods::ModBrowser::Place(p.BrowserClips[0], left, 31.f, 1.45f);
+        place(p.BrowserClips[0], left, 31.f, 1.45f);
         for (size_t i = 0; i < mods::ModBrowser::DetailLines; ++i)
-            mods::ModBrowser::Place(p.BrowserClips[1+i], right, 96.f + i*25.f, i ? .9f : 1.1f);
-        mods::ModBrowser::Place(p.BrowserClips[11], right, 363.f, 1.f);
-        mods::ModBrowser::Place(p.BrowserClips[12], left, 434.f, .85f);
-        mods::ModBrowser::Place(p.BrowserClips[13], right, 434.f, .85f);
+            place(p.BrowserClips[1+i], right, 96.f + i*25.f, i ? .9f : 1.1f);
+        place(p.BrowserClips[11], right, 363.f, 1.f);
+        place(p.BrowserClips[12], left, 434.f, .85f);
+        place(p.BrowserClips[13], right, 434.f, .85f);
         return;
     }
     auto follow = [&p](uint32_t clip, float x, float y) {
