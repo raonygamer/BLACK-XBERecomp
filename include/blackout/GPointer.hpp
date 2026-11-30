@@ -40,8 +40,8 @@ public:
         return m_Address && api ? reinterpret_cast<T*>(api->GuestBase + m_Address) : nullptr;
     }
     T* operator->() const requires std::is_object_v<T> { return resolve(); }
-    std::add_lvalue_reference_t<T> operator*() const requires std::is_object_v<T> { return *resolve(); }
-    std::add_lvalue_reference_t<T> operator[](std::ptrdiff_t n) const requires std::is_object_v<T> {
+    decltype(auto) operator*() const requires std::is_object_v<T> { return *resolve(); }
+    decltype(auto) operator[](std::ptrdiff_t n) const requires std::is_object_v<T> {
         return *(*this + n);
     }
 
