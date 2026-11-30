@@ -12,6 +12,7 @@
 #include "mods/menu/MenuFade.hpp"
 #include "mods/import/PackageImporter.hpp"
 #include "app/app.h"
+#include "app/Restart.hpp"
 #include "common/options.h"
 #include <iterator>
 #include <string>
@@ -129,7 +130,7 @@ struct Field {
     uint32_t text;
     uint32_t data;
 };
-enum { kTitle, kEntry, kName = kEntry + kEntries, kValue = kName + kSlots, kBrowser = kValue + kSlots, kBrowserFields = 18, kFields = kBrowser + kBrowserFields };
+enum { kTitle, kEntry, kName = kEntry + kEntries, kValue = kName + kSlots, kBrowser = kValue + kSlots, kBrowserFields = 21, kFields = kBrowser + kBrowserFields };
 constexpr uint32_t kFieldSize = 64;
 Field g_fields[kFields];
 
@@ -159,6 +160,11 @@ struct Page {
     size_t ActionSlot = 0;
     bool ToggleHeld = true;
     bool ImportHeld = true;
+    bool RestartHeld = true;
+    bool ConfirmRestart = false;
+    bool RestartRequested = false;
+    bool WaitForConfirmRelease = false;
+    uint32_t ReturnFocus = 0;
     std::string ImportMessage;
     std::deque<std::string> ModLabels;
     std::deque<Row> ModRows;
@@ -262,6 +268,9 @@ void Follow(const Page& p, uint32_t selector = 0, uint32_t focus = 0) {
         place(p.BrowserClips[15], left+25.f, 393.f, .9f);
         place(p.BrowserClips[16], left, 454.f, .75f);
         place(p.BrowserClips[17], left, 420.f, .75f);
+        place(p.BrowserClips[18], right+25.f, 454.f, .9f);
+        place(p.BrowserClips[19], right, 169.f, 1.f);
+        place(p.BrowserClips[20], right, 196.f, 1.f);
         // Flash colour transforms store alpha, red, green and blue multipliers.
         auto warning = p.BrowserClips[16] + flash::kClipColours;
         G<float>(warning+4) = 2.3f;
@@ -454,9 +463,11 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
         if (!set) return false;
         if (i) Link(ctx, p.name[i - 1], p.name[i]);
     }
-    if (p.mode == kModsMode && !p.Mods.empty()) {
-        auto action = p.BrowserClips[11];
-        if (!Button(ctx, action, like) || !Set(ctx, action, "actionSelectFunction", nothing)) return false;
+    if (p.mode == kModsMode) {
+        for (int field : {11, 19, 20}) {
+            auto action = p.BrowserClips[field];
+            if (!Button(ctx, action, like) || !Set(ctx, action, "actionSelectFunction", nothing)) return false;
+        }
     }
     for (const char* stock : h.stock)
         if (stock) Hide(Member(ctx, holder, stock));
@@ -590,6 +601,10 @@ const Host* FindHost(const char* name) {
     for (const Host& h : kHosts)
         if (std::strcmp(name, h.page) == 0) return &h;
     return nullptr;
+}
+
+bool PendingRestart(const Page& page) {
+    return s_ImportedPackages || std::ranges::any_of(page.Mods, &mods::ModInfo::PendingRestart);
 }
 
 void UpdateModBrowser(X86Context& ctx, Page& page, size_t slot);
@@ -805,8 +820,11 @@ void UpdateModBrowser(X86Context& ctx, Page& page, size_t slot) {
         game::PlaceMenuIcon(ctx, clip, art, true);
     };
     write(0, app::Ui("MODS"));
-    legend(15, "IMPORT", "I", 2);
-    bool pending = s_ImportedPackages || std::ranges::any_of(page.Mods, &mods::ModInfo::PendingRestart);
+    const bool pending = PendingRestart(page);
+    legend(18, pending && !page.ConfirmRestart ? "RESTART GAME" : "", "R", 4);
+    legend(15, page.ConfirmRestart ? "" : "IMPORT", "I", 2);
+    write(19, page.ConfirmRestart ? app::Ui("CANCEL") : "");
+    write(20, page.ConfirmRestart ? app::Ui("RESTART") : "");
     write(16, pending ? app::Ui("Some mod changes require a restart") : "");
     write(17, page.ImportMessage);
     legend(13, "BACK", "BACKSPACE", 1);
@@ -816,6 +834,12 @@ void UpdateModBrowser(X86Context& ctx, Page& page, size_t slot) {
         std::string name = index < page.Mods.size() ? page.Mods[index].Name : "NO MODS INSTALLED";
         Write(g_fields[kName + i], name);
         Write(g_fields[kValue + i], ValueText(page, index));
+    }
+    if (page.ConfirmRestart) {
+        write(1, app::Ui("Restart the game now?"));
+        for (size_t i = 2; i <= 11; ++i) write(i, "");
+        legend(12, "CONFIRM", "ENTER", 0);
+        return;
     }
     if (slot >= page.slots || page.top + slot >= page.Mods.size()) {
         for (size_t i = 1; i <= 12; ++i) write(i, "");
@@ -878,6 +902,52 @@ void Tick(X86Context& ctx, uint32_t ui) {
     uint32_t id = InputTaken(ui) ? R32(ui + kMenuInput) : 0;
     if (p.mode == kModsMode) {
         const auto now = mods::MenuFade::Clock::now();
+        if (p.WaitForConfirmRelease) {
+            if (id == kInputConfirm || id == kInputBack) {
+                W32(ui + kMenuInput, kNoInput);
+                id = kNoInput;
+            } else if (InputTaken(ui)) {
+                p.WaitForConfirmRelease = false;
+            }
+        }
+        const bool held = input::ModRestartHeld();
+        const bool ask = held && !p.RestartHeld && InputTaken(ui) && PendingRestart(p);
+        p.RestartHeld = held;
+        if (p.ConfirmRestart || (ask && !p.Fade.leaving())) {
+            auto focus = Member(ctx, menu, "mFocusButton");
+            if (!p.ConfirmRestart) {
+                p.ReturnFocus = focus;
+                p.ConfirmRestart = true;
+                Focus(ctx, p.BrowserClips[19]);
+                Sound(ctx);
+            } else if (!p.RestartRequested) {
+                if (id == kInputBack || (id == kInputConfirm && focus == p.BrowserClips[19])) {
+                    p.ConfirmRestart = false;
+                    p.WaitForConfirmRelease = true;
+                    Focus(ctx, p.ReturnFocus);
+                    Sound(ctx);
+                } else if (id == kInputConfirm && focus == p.BrowserClips[20]) {
+                    p.RestartRequested = app::RestartGame();
+                    if (!p.RestartRequested) {
+                        p.ImportMessage = app::Ui("Could not restart the game");
+                        p.ConfirmRestart = false;
+                        Focus(ctx, p.ReturnFocus);
+                    }
+                } else if (id == kInputUp || id == kInputDown) {
+                    auto choice = p.BrowserClips[id == kInputDown ? 20 : 19];
+                    if (focus != choice) {
+                        Focus(ctx, choice);
+                        Sound(ctx);
+                    }
+                }
+            }
+            W32(ui + kMenuInput, kNoInput);
+            const size_t slot = p.Browser.Actions ? p.ActionSlot :
+                std::find(p.name, p.name + p.slots, p.ReturnFocus) - p.name;
+            UpdateModBrowser(ctx, p, slot);
+            if (p.ConfirmRestart) StretchBar(ctx, p, root, 160.f);
+            return;
+        }
         if (id == kInputBack && !p.Browser.Actions) p.Fade.leave(now);
         G<float>(p.BrowserMain + flash::kClipColours) = p.Fade.opacity(now);
         if (p.Fade.leaving()) {

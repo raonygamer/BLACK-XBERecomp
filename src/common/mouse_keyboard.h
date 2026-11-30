@@ -31,6 +31,7 @@ void Unbind(size_t action);
 bool TakeDeletePress();
 bool ModToggleHeld();
 bool ModImportHeld();
+bool ModRestartHeld();
 void ResetBindings();
 void LoadBindings();     // after the settings load
 int PressedKey();        // a bindable key or mouse button held now, 0 for none

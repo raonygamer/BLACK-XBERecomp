@@ -526,6 +526,7 @@ void Unbind(size_t action) {
 }
 
 bool ModImportHeld() { return Active() && (Down('I') || controller::ModImportHeld()); }
+bool ModRestartHeld() { return Active() && (Down('R') || controller::ModRestartHeld()); }
 bool ModToggleHeld() { return Active() && (Down('T') || controller::ModToggleHeld()); }
 
 bool TakeDeletePress() {

@@ -156,7 +156,11 @@ void MenuTick(X86Context& ctx, uint8_t*) {
     static clock::time_point last;
     static float carry;
     auto now = clock::now();
-    carry += std::min(std::chrono::duration<float>(now - last).count(), G<float>(kGameFrameTime)) * 1000.0f;
+    const float elapsed = last == clock::time_point{} ? G<float>(kGameFrameTime) :
+        std::chrono::duration<float>(now - last).count();
+    // Allow a slow frontend frame to catch up, while bounding a resume after suspension.
+    const float limit = !gameplay && mods::Service("frontend.timing.1") ? .25f : G<float>(kGameFrameTime);
+    carry += std::min(elapsed, limit) * 1000.f;
     last = now;
     ctx.eax = uint32_t(carry);
     carry -= float(ctx.eax);

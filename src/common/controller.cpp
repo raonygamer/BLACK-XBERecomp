@@ -137,6 +137,7 @@ static bool MenuButtonHeld(SDL_GamepadButton button) {
 }
 bool ModToggleHeld() { return MenuButtonHeld(SDL_GAMEPAD_BUTTON_NORTH); }
 bool ModImportHeld() { return MenuButtonHeld(SDL_GAMEPAD_BUTTON_WEST); }
+bool ModRestartHeld() { return MenuButtonHeld(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER); }
 bool SkipHeld(int port) { return mods::Service("input.bindings.1") && raw_skip[port].load(); }
 void ApplyTriggerPoints(int port, input::Pad& pad, bool gameplay) {
     if (!mods::Service("input.triggers.1")) {

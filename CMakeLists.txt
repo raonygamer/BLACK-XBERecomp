@@ -41,6 +41,7 @@ if(NOT GAME_PARTITIONS)
     set(GAME_PARTITIONS 8)
 endif()
 
+set_source_files_properties("${SDK}/runtime/app/main.cpp" PROPERTIES COMPILE_DEFINITIONS "wWinMain=BlackoutGameMain")
 add_xbe_image(Black default.xbe game.toml ${GAME_PARTITIONS} game)
 
 option(BLACK_ENABLE_DEBUG_TOOLS "Enable flight, spawning, level selection and test boot" ON)

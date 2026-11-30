@@ -14,6 +14,7 @@ void ReadMenuButtons(int port, const input::Pad& physical);
 bool SkipHeld(int port);
 bool ModToggleHeld();
 bool ModImportHeld();
+bool ModRestartHeld();
 void ApplyTriggerPoints(int port, input::Pad& physical, bool gameplay);
 struct AimTrigger {
     float zoom = -1;  // -1 for a digital binding, otherwise travel after actuation
