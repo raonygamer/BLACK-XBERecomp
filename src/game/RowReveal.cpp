@@ -100,7 +100,7 @@ void RowReveal::update(X86Context& ctx, uint32_t holder, bool textAnim, std::spa
             if (!part) continue;
         }
         ShowClip(part,true);
-        m_Geometry.alignFlash(ctx, part, rows[i], widthScale);
+        m_Geometry.alignFlash(ctx, part, rows[i]);
     }
 }
 }

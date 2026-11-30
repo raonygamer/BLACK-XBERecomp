@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cstring>
 
-
 namespace game {
 using namespace kernel;
 namespace {
@@ -24,6 +23,15 @@ MenuBounds LocalBounds(X86Context& ctx, uint32_t clip) {
     MenuBounds bounds;
     std::memcpy(&bounds, HostPtr(result), sizeof(bounds));
     return bounds;
+}
+
+MenuBounds TransformBounds(MenuBounds bounds, const float* m) {
+    const float x0 = bounds.Left*m[0], x1 = bounds.Right*m[0];
+    const float x2 = bounds.Top*m[2], x3 = bounds.Bottom*m[2];
+    const float y0 = bounds.Left*m[1], y1 = bounds.Right*m[1];
+    const float y2 = bounds.Top*m[3], y3 = bounds.Bottom*m[3];
+    return {std::min(x0,x1)+std::min(x2,x3), std::min(y0,y1)+std::min(y2,y3),
+            std::max(x0,x1)+std::max(x2,x3), std::max(y0,y1)+std::max(y2,y3)};
 }
 
 // FVM sprite characters hold one list of commands per frame. PlaceObject (3)
@@ -48,9 +56,10 @@ void Placements(uint32_t sprite, uint32_t limit, Visitor visit) {
 }
 
 void MenuOpeningGeometry::update(X86Context& ctx, uint32_t holder, std::span<const uint32_t> rows, float widthScale, bool showSweep) {
+    auto root = flash::Level(flash::kMenuLevel);
+    auto main = flash::Member(ctx, root, "Main");
+    auto selector = flash::Member(ctx, main, "ButtonSelector");
     if (!m_Row.valid()) {
-        auto root = flash::Level(flash::kMenuLevel);
-        auto selector = flash::Member(ctx, flash::Member(ctx, root, "Main"), "ButtonSelector");
         auto box = flash::ChildAtDepth(selector, 1);
         if (!box) return;
         auto bounds = LocalBounds(ctx, box);
@@ -61,6 +70,31 @@ void MenuOpeningGeometry::update(X86Context& ctx, uint32_t holder, std::span<con
                          matrix[4]+bounds.Right*matrix[0], matrix[5]+bounds.Bottom*matrix[3]};
         });
         if (!m_Row.valid()) return;
+    }
+    m_Axes = {1, 0, 0, 1};
+    m_Target = m_Row;
+    m_Target.Right = m_Row.Left + (m_Row.Right-m_Row.Left)*widthScale;
+    if (showSweep) {
+        // The Mods browser places its selector and rows in stage units.
+        auto rowMatrix = static_cast<const float*>(HostPtr(rows.front() + flash::kClipMatrix));
+        m_Target = TransformBounds(m_Target, rowMatrix);
+    } else if (main && selector && R32(holder + flash::kClipParent) == main) {
+        // The native button script positions ButtonSelector in Main using the button's
+        // local coordinates. Its artwork and the flashes live under different parents.
+        auto selectorData = R32(selector + flash::kClipData);
+        if (selectorData && selectorData != flash::kNoData && R32(selectorData + flash::kDataFrame) == 9) {
+            const auto h = static_cast<const float*>(HostPtr(holder + flash::kClipMatrix));
+            const float det = h[0]*h[3]-h[1]*h[2];
+            if (std::abs(det) > .00001f) {
+                Matrix inverse{h[3]/det, -h[1]/det, -h[2]/det, h[0]/det, 0, 0};
+                std::copy_n(inverse.begin(), m_Axes.size(), m_Axes.begin());
+                m_Target = TransformBounds(m_Target, inverse.data());
+                const float dx = inverse[0]*h[4]+inverse[2]*h[5];
+                const float dy = inverse[1]*h[4]+inverse[3]*h[5];
+                m_Target.Left -= dx; m_Target.Right -= dx;
+                m_Target.Top -= dy; m_Target.Bottom -= dy;
+            }
+        }
     }
     auto frame = R32(R32(holder + flash::kClipData) + flash::kDataFrame);
     if (m_Tracks.front().Depth < 0 && frame != m_LastSearchFrame) {
@@ -87,6 +121,8 @@ void MenuOpeningGeometry::update(X86Context& ctx, uint32_t holder, std::span<con
             std::array<Track, 2> tracks;
             tracks[0].Depth = depth;
             tracks[1].Depth = depth + 2;
+            tracks[0].Artwork = LocalBounds(ctx, part);
+            tracks[1].Artwork = LocalBounds(ctx, other);
             tracks[0].Character = R32(R32(part + flash::kClipData) + flash::kDataCharacter);
             tracks[1].Character = R32(R32(other + flash::kClipData) + flash::kDataCharacter);
             Placements(holder, UINT32_MAX, [&](unsigned f, int layer, const float* m) {
@@ -109,11 +145,14 @@ void MenuOpeningGeometry::update(X86Context& ctx, uint32_t holder, std::span<con
             }
         }
     }
-    auto first = rows.front(), last = rows.back();
-    float left = G<float>(first + flash::kClipX) + m_Row.Left;
-    float right = left + (m_Row.Right - m_Row.Left)*widthScale;
-    float top = G<float>(first + flash::kClipY) + m_Row.Top;
-    float bottom = G<float>(last + flash::kClipY) + m_Row.Bottom;
+    auto list = rowBounds(rows.front());
+    for (auto row : rows.subspan(1)) {
+        auto bounds = rowBounds(row);
+        list.Left = std::min(list.Left, bounds.Left);
+        list.Top = std::min(list.Top, bounds.Top);
+        list.Right = std::max(list.Right, bounds.Right);
+        list.Bottom = std::max(list.Bottom, bounds.Bottom);
+    }
     for (auto& track : m_Tracks) {
         if (track.Positions.empty()) continue;
         auto part = flash::ChildAtDepth(holder, track.Depth);
@@ -123,20 +162,30 @@ void MenuOpeningGeometry::update(X86Context& ctx, uint32_t holder, std::span<con
         if (showSweep) G<uint32_t>(part + flash::kClipFlags) |= flash::kClipShown;
         auto b = track.Extent;
         auto point = track.Positions[std::min<size_t>(frame, track.Positions.size()-1)];
-        G<float>(part + flash::kClipX) = std::lerp(left, right, (point.X-b.Left)/(b.Right-b.Left));
-        G<float>(part + flash::kClipY) = std::lerp(top, bottom, (point.Y-b.Top)/(b.Bottom-b.Top));
+        // Constrain the painted ends of each stroke, including its rotation and pivot.
+        auto ink = TransformBounds(track.Artwork, static_cast<const float*>(HostPtr(part + flash::kClipMatrix)));
+        G<float>(part + flash::kClipX) = std::lerp(list.Left-ink.Left, list.Right-ink.Right, (point.X-b.Left)/(b.Right-b.Left));
+        G<float>(part + flash::kClipY) = std::lerp(list.Top-ink.Top, list.Bottom-ink.Bottom, (point.Y-b.Top)/(b.Bottom-b.Top));
     }
 }
 
-void MenuOpeningGeometry::alignFlash(X86Context& ctx, uint32_t clip, uint32_t row, float widthScale) const {
-    if (!m_Row.valid()) return;
+MenuBounds MenuOpeningGeometry::rowBounds(uint32_t row) const {
+    float x = G<float>(row + flash::kClipX), y = G<float>(row + flash::kClipY);
+    float left = m_Axes[0]*x + m_Axes[2]*y;
+    float top = m_Axes[1]*x + m_Axes[3]*y;
+    return {left+m_Target.Left, top+m_Target.Top, left+m_Target.Right, top+m_Target.Bottom};
+}
+
+void MenuOpeningGeometry::alignFlash(X86Context& ctx, uint32_t clip, uint32_t row) const {
+    if (!m_Target.valid()) return;
     auto art = LocalBounds(ctx, clip);
     if (!art.valid()) return;
-    float sx = widthScale*(m_Row.Right-m_Row.Left)/(art.Right-art.Left);
-    float sy = (m_Row.Bottom-m_Row.Top)/(art.Bottom-art.Top);
+    const auto bounds = rowBounds(row);
+    float sx = (bounds.Right-bounds.Left)/(art.Right-art.Left);
+    float sy = (bounds.Bottom-bounds.Top)/(art.Bottom-art.Top);
     G<float>(clip + flash::kClipScaleX) = sx;
     G<float>(clip + flash::kClipScaleY) = sy;
-    G<float>(clip + flash::kClipX) = G<float>(row + flash::kClipX) + m_Row.Left - sx*art.Left;
-    G<float>(clip + flash::kClipY) = G<float>(row + flash::kClipY) + m_Row.Top - sy*art.Top;
+    G<float>(clip + flash::kClipX) = bounds.Left - sx*art.Left;
+    G<float>(clip + flash::kClipY) = bounds.Top - sy*art.Top;
 }
 }
