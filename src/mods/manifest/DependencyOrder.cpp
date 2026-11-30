@@ -27,7 +27,7 @@ LoadPlan Plan(const std::map<std::string, const Manifest*>& available) {
         for (const auto& dep : mod->Dependencies) {
             auto it = available.find(dep.Reference);
             if (it == available.end() || !Matches(dep.Versions, it->second->Version)) {
-                if (!dep.Optional) plan.errors[id] = "requires " + dep.Reference + " " + dep.Expression;
+                if (!dep.Optional) plan.Errors[id] = "requires " + dep.Reference + " " + dep.Expression;
             } else {
                 (dep.Optional ? optional[id] : required).push_back(dep.Reference);
             }
@@ -39,29 +39,29 @@ LoadPlan Plan(const std::map<std::string, const Manifest*>& available) {
         for (auto& dep : deps) {
             visited.clear();
             if (Reaches(edges, dep, id, visited)) {
-                plan.errors[id] = "required dependency cycle through " + dep;
+                plan.Errors[id] = "required dependency cycle through " + dep;
                 break;
             }
         }
     }
     visited.clear();
-    for (auto& [id, deps] : edges) Visit(id, edges, visited, plan.order);
-    for (const auto& id : plan.order) {
-        if (plan.errors.contains(id)) continue;
+    for (auto& [id, deps] : edges) Visit(id, edges, visited, plan.Order);
+    for (const auto& id : plan.Order) {
+        if (plan.Errors.contains(id)) continue;
         for (const auto& dep : edges.at(id))
-            if (plan.errors.contains(dep)) { plan.errors[id] = "unavailable dependency " + dep; break; }
+            if (plan.Errors.contains(dep)) { plan.Errors[id] = "unavailable dependency " + dep; break; }
     }
     for (auto& [id, deps] : optional) {
-        if (plan.errors.contains(id)) continue;
+        if (plan.Errors.contains(id)) continue;
         for (const auto& dep : deps) {
             visited.clear();
-            if (!plan.errors.contains(dep) && !Reaches(edges, dep, id, visited)) edges.at(id).push_back(dep);
+            if (!plan.Errors.contains(dep) && !Reaches(edges, dep, id, visited)) edges.at(id).push_back(dep);
         }
     }
-    plan.order.clear();
+    plan.Order.clear();
     visited.clear();
-    for (auto& [id, error] : plan.errors) visited.insert(id);
-    for (auto& [id, deps] : edges) Visit(id, edges, visited, plan.order);
+    for (auto& [id, error] : plan.Errors) visited.insert(id);
+    for (auto& [id, deps] : edges) Visit(id, edges, visited, plan.Order);
     return plan;
 }
 }

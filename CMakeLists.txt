@@ -105,10 +105,10 @@ configure_file("${semver_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/cpp-semver.tx
 configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
 configure_file(include/blackout/ModAPI.hpp "${mod_sdk}/include/blackout/ModAPI.hpp" COPYONLY)
 
-foreach(header CaptionRenderer ControlHUD RasterShaders GPointer GAllocator GFunction Padding)
+foreach(header VideoTexture CaptionRenderer ControlHUD RasterShaders GPointer GAllocator GFunction Padding)
     configure_file("include/blackout/${header}.hpp" "${mod_sdk}/include/blackout/${header}.hpp" COPYONLY)
 endforeach()
-install(FILES "${mod_sdk}/include/blackout/RasterShaders.hpp" "${mod_sdk}/include/blackout/CaptionRenderer.hpp" "${mod_sdk}/include/blackout/ControlHUD.hpp"
+install(FILES "${mod_sdk}/include/blackout/VideoTexture.hpp" "${mod_sdk}/include/blackout/RasterShaders.hpp" "${mod_sdk}/include/blackout/CaptionRenderer.hpp" "${mod_sdk}/include/blackout/ControlHUD.hpp"
     "${mod_sdk}/include/blackout/ModAPI.hpp" "${mod_sdk}/include/blackout/Context.hpp"
     "${mod_sdk}/include/blackout/GPointer.hpp" "${mod_sdk}/include/blackout/GAllocator.hpp"
     "${mod_sdk}/include/blackout/GFunction.hpp" "${mod_sdk}/include/blackout/Padding.hpp"
@@ -119,23 +119,8 @@ install(FILES "${mod_sdk}/licenses/SafetyHook.txt" "${mod_sdk}/licenses/cpp-semv
 install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)
 
 set(BLACKOUT_PACKAGES_DIR "${PROJECT_SOURCE_DIR}/.." CACHE PATH "Directory containing Blackout package repositories")
-function(blackout_add_package name)
-    set(folder "${CMAKE_BINARY_DIR}/mods/${name}")
-    add_library(${name} MODULE ${ARGN})
-    target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SDK}/runtime"
-        "${PROJECT_SOURCE_DIR}/generated/game" "${mod_sdk}/include")
-    target_compile_features(${name} PRIVATE cxx_std_23)
-    set_target_properties(${name} PROPERTIES OUTPUT_NAME mod PREFIX ""
-        LIBRARY_OUTPUT_DIRECTORY "${folder}" RUNTIME_OUTPUT_DIRECTORY "${folder}"
-        ARCHIVE_OUTPUT_DIRECTORY "${folder}/import")
-    configure_file(mod.json "${folder}/mod.json" COPYONLY)
-    add_dependencies(${name} recompile_Black)
-    add_dependencies(Black ${name})
-    install(FILES "$<TARGET_FILE:${name}>" "${CMAKE_CURRENT_SOURCE_DIR}/mod.json"
-        DESTINATION "mods/${name}" COMPONENT BlackoutPackages)
-endfunction()
-foreach(group symbols core ui graphics input interface gameplay development)
+include(cmake/BlackoutPackages.cmake)
+foreach(group decoders cinematics symbols core ui graphics input interface gameplay development)
     set(package "blackout-${group}")
     if(EXISTS "${BLACKOUT_PACKAGES_DIR}/${package}/CMakeLists.txt")
         add_subdirectory("${BLACKOUT_PACKAGES_DIR}/${package}" "packages/${package}")

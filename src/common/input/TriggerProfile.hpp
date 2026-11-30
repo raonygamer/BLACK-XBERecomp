@@ -5,16 +5,16 @@ namespace controller {
 enum class AimMode { Linear, Detent, Constant, Off };
 enum class FireMode { Kick, Vibration, Resistance, Off };
 struct TriggerProfile {
-    int aim, fire, recoil, duration;  // strengths in percent, duration in percent of the shot interval
-    int aim_point, fire_point;  // percent of physical travel
-    AimMode aim_mode = AimMode::Linear;
-    FireMode fire_mode = FireMode::Kick;
-    bool follow_resistance = true;
+    int Aim, Fire, Recoil, Duration;  // strengths in percent, duration in percent of the shot interval
+    int AimPoint, FirePoint;  // percent of physical travel
+    AimMode AimMode = AimMode::Linear;
+    FireMode FireMode = FireMode::Kick;
+    bool FollowResistance = true;
 };
 struct Weapon {
-    const char* key;
-    const char* label;
-    TriggerProfile defaults;
+    const char* Key;
+    const char* Label;
+    TriggerProfile Defaults;
 };
 inline constexpr int kWA2000 = 2;
 // Registry order used by the weapon constructor at 0x1C9FAF.

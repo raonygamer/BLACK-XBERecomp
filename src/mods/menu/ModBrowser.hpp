@@ -15,7 +15,7 @@ public:
     void scroll(bool down);
     bool canScroll() const;
     // Coordinates use the Flash stage's 640 by 480 reference space.
-    static void Place(std::uint32_t clip, float x, float y, float scale);
+    static void place(std::uint32_t clip, float x, float y, float scale);
 private:
     std::string m_UUID;
     std::vector<std::string> m_Lines;

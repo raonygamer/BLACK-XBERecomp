@@ -5,7 +5,7 @@ namespace mods {
 void ActivationPolicy::initialize(const LoadPlan& plan, const std::map<std::string, const Manifest*>& manifests,
                                   const std::set<std::string>& enabled) {
     std::set<std::string> available;
-    for (const auto& uuid : plan.order) {
+    for (const auto& uuid : plan.Order) {
         const auto& manifest = *manifests.at(uuid);
         auto& required = m_Required[uuid];
         for (const auto& dep : manifest.Dependencies)

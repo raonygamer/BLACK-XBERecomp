@@ -129,7 +129,7 @@ inline std::atomic<bool> g_fsr_available{false};
 inline std::atomic<bool> g_fsr_active{false};
 inline std::mutex g_fsr_providers_mutex;
 inline std::vector<std::string> g_fsr_providers;
-inline std::vector<std::string> FsrProviders() {
+inline std::vector<std::string> FSRProviders() {
     std::lock_guard lock(g_fsr_providers_mutex);
     return g_fsr_providers;
 }

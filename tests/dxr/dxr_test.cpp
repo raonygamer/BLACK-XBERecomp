@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "core/log.h"
-#include "d3d/raytracing.h"
+#include "d3d/DXREffects.hpp"
 #include "ConvertVertices.h"
 #include "TraceEffects.h"
 #include "TraceVolume.h"
@@ -75,19 +75,19 @@ float Half(uint16_t h) {
 using Pixel = std::array<float, 4>;
 using Image = std::vector<Pixel>;
 
-gpu::DxrSettings TestSettings() {
-    gpu::DxrSettings settings;
-    settings.ao_radius = 3;
-    settings.ao_strength = 0.8f;
-    settings.shadow_distance = settings.reflection_distance = 10;
-    settings.shadow_strength = 0.5f;
-    settings.reflection_strength = 1;
-    settings.light_direction[0] = 0.6f;
-    settings.light_direction[1] = 0;
-    settings.light_direction[2] = -0.8f;
-    settings.sun_color[0] = settings.sun_color[1] = settings.sun_color[2] = 1;
-    settings.sun_angular_radius = 0;
-    settings.shadow_samples = 1;
+gpu::DXRSettings TestSettings() {
+    gpu::DXRSettings settings;
+    settings.AoRadius = 3;
+    settings.AoStrength = 0.8f;
+    settings.ShadowDistance = settings.ReflectionDistance = 10;
+    settings.ShadowStrength = 0.5f;
+    settings.ReflectionStrength = 1;
+    settings.LightDirection[0] = 0.6f;
+    settings.LightDirection[1] = 0;
+    settings.LightDirection[2] = -0.8f;
+    settings.SunColor[0] = settings.SunColor[1] = settings.SunColor[2] = 1;
+    settings.SunAngularRadius = 0;
+    settings.ShadowSamples = 1;
     return settings;
 }
 
@@ -108,7 +108,7 @@ public:
     HANDLE completed = nullptr;
     uint64_t serial = 0;
     uint32_t vertex_count = 0;
-    gpu::DxrEffects effects;
+    gpu::DXREffects effects;
 
     ~Fixture() { if (completed) CloseHandle(completed); }
 
@@ -139,7 +139,7 @@ public:
         Check(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "CreateFence");
         completed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         Require(completed != nullptr, "CreateEventW failed");
-        Require(effects.Initialize(device.Get(), {kDxrConvertVertices, sizeof(kDxrConvertVertices)},
+        Require(effects.initialize(device.Get(), {kDxrConvertVertices, sizeof(kDxrConvertVertices)},
                                   {kDxrTraceEffects, sizeof(kDxrTraceEffects)},
                                   {kDxrCompositeEffects, sizeof(kDxrCompositeEffects)},
                                   {kDxrResolveVolume, sizeof(kDxrResolveVolume)},
@@ -550,44 +550,44 @@ public:
     }
 
     Image Render(bool ao, bool shadows, bool reflections, uint32_t downsample,
-                 const gpu::DxrSettings* custom = nullptr) {
+                 const gpu::DXRSettings* custom = nullptr) {
         Begin();
-        gpu::DxrFrame frame;
-        frame.frame_number = serial;
-        frame.clip_vertices = vertices.Get();
-        frame.capture_count = counter.Get();
-        frame.vertex_count = vertex_count;
-        frame.capture_stride = capture_stride;
+        gpu::DXRFrame frame;
+        frame.FrameNumber = serial;
+        frame.ClipVertices = vertices.Get();
+        frame.CaptureCount = counter.Get();
+        frame.VertexCount = vertex_count;
+        frame.CaptureStride = capture_stride;
         if (alpha) {
-            frame.alpha_count = 1;
-            frame.geometry_ranges = glass_scene ? std::vector<gpu::DxrGeometryRange>{{0,6,false},{6,6,true},{12,6,false,true}} :
-                std::vector<gpu::DxrGeometryRange>{{0,6,false},{6,vertex_count-6,true}};
-            frame.alpha_textures[0].resource = alpha.Get();
-            auto& sv = frame.alpha_textures[0].view;
+            frame.AlphaCount = 1;
+            frame.GeometryRanges = glass_scene ? std::vector<gpu::DXRGeometryRange>{{0,6,false},{6,6,true},{12,6,false,true}} :
+                std::vector<gpu::DXRGeometryRange>{{0,6,false},{6,vertex_count-6,true}};
+            frame.AlphaTextures[0].Resource = alpha.Get();
+            auto& sv = frame.AlphaTextures[0].View;
             sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
             sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             sv.Texture2D.MipLevels = alpha->GetDesc().MipLevels;
         }
-        frame.depth = depth.Get();
-        frame.color = color.Get();
-        frame.reactive = reactive.Get(); frame.reactive_output = reactive_output.Get();
-        frame.color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        frame.width = frame.height = kSize;
-        frame.projection[0] = frame.projection[1] = 1;
-        frame.projection[4] = kZNumerator;
-        frame.projection[5] = kZOffset;
-        std::copy(viewport.begin(), viewport.end(), frame.viewport);
-        std::copy(jitter.begin(), jitter.end(), frame.jitter);
-        std::copy(fog_color.begin(), fog_color.end(), frame.fog_color);
-        auto& settings = frame.settings;
+        frame.Depth = depth.Get();
+        frame.Color = color.Get();
+        frame.Reactive = reactive.Get(); frame.ReactiveOutput = reactive_output.Get();
+        frame.ColorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+        frame.Width = frame.Height = kSize;
+        frame.Projection[0] = frame.Projection[1] = 1;
+        frame.Projection[4] = kZNumerator;
+        frame.Projection[5] = kZOffset;
+        std::copy(viewport.begin(), viewport.end(), frame.Viewport);
+        std::copy(jitter.begin(), jitter.end(), frame.Jitter);
+        std::copy(fog_color.begin(), fog_color.end(), frame.FogColor);
+        auto& settings = frame.Settings;
         settings = custom ? *custom : TestSettings();
-        settings.ambient_occlusion = ao;
-        settings.shadows = shadows;
-        settings.reflections = reflections;
-        settings.downsample = downsample;
-        if (!custom) settings.samples = downsample == 1 ? 8 : 4;
-        ID3D12Resource* output = effects.Render(list.Get(), frame);
+        settings.AmbientOcclusion = ao;
+        settings.Shadows = shadows;
+        settings.Reflections = reflections;
+        settings.Downsample = downsample;
+        if (!custom) settings.Samples = downsample == 1 ? 8 : 4;
+        ID3D12Resource* output = effects.render(list.Get(), frame);
         Require(output != nullptr, "DXR Render returned no output");
         D3D12_RESOURCE_DESC desc = output->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint;
@@ -670,12 +670,12 @@ int main() {
                 images[mask] = fixture.Render(mask & 1, mask & 2, mask & 4, scale);
                 CheckDetail(images[mask]);
             }
-            gpu::DxrSettings ao_settings = TestSettings();
-            ao_settings.samples = 16;
+            gpu::DXRSettings ao_settings = TestSettings();
+            ao_settings.Samples = 16;
             Image reference_ao = fixture.Render(true, false, false, scale, &ao_settings);
             float errors[2] = {};
             for (int preset = 0; preset < 2; ++preset) {
-                ao_settings.samples = preset == 0 ? 2 : 4;
+                ao_settings.Samples = preset == 0 ? 2 : 4;
                 Image sampled = fixture.Render(true, false, false, scale, &ao_settings);
                 for (uint32_t y = 20; y < 44; ++y) for (uint32_t x = 36; x < 48; ++x) {
                     float delta = sampled[y * kSize + x][0] - reference_ao[y * kSize + x][0];
@@ -710,13 +710,13 @@ int main() {
                 for (int channel = 0; channel < 4; ++channel)
                     Require(std::fabs(matte[y * kSize + x][channel] - baseline[y * kSize + x][channel]) < 0.003f,
                             "Reflection leaked across a material boundary onto matte pixels");
-            gpu::DxrSettings gi = TestSettings();
-            gi.global_illumination = true;
-            gi.gi_samples = 8;
-            gi.gi_distance = 10;
-            gi.gi_strength = 1;
+            gpu::DXRSettings gi = TestSettings();
+            gi.GlobalIllumination = true;
+            gi.GISamples = 8;
+            gi.GIDistance = 10;
+            gi.GIStrength = 1;
             Image indirect = fixture.Render(false, false, false, scale, &gi);
-            gi.gi_samples = 1;
+            gi.GISamples = 1;
             Image single_gi = fixture.Render(false, false, false, scale, &gi);
             double error = 0;
             for (int y = 20; y < 44; ++y) for (int x = 32; x < 44; ++x) {
@@ -724,34 +724,34 @@ int main() {
                 error += difference * difference;
             }
             std::printf("Scale 1/%u one-ray GI RMS against 8-ray reference: %.6f\n", scale, std::sqrt(error / 288));
-            gi.gi_samples = 8;
+            gi.GISamples = 8;
             float bounce_red = Mean(indirect, 0) - Mean(baseline, 0);
             float bounce_green = Mean(indirect, 1) - Mean(baseline, 1);
             std::printf("Scale 1/%u diffuse bounce: red %.5f, green %.5f\n", scale, bounce_red, bounce_green);
             Require(bounce_red > 0.001f && bounce_red > bounce_green + 0.001f,
                     "Diffuse GI did not collect red radiance on matte geometry");
-            gi.debug_view = 5;
+            gi.DebugView = 5;
             fixture.TestRegionStencil(0x80);
             Image excluded_gi = fixture.Render(false, false, false, scale, &gi);
             Require(std::fabs(Mean(excluded_gi, 0)) < 0.0001f,
                     "GI diagnostic retained scene color on excluded surfaces");
             fixture.TestRegionStencil(0);
-            gi.debug_view = 0;
+            gi.DebugView = 0;
             fixture.SetCapturedBytes(0);
             Image empty_gi = fixture.Render(false, false, false, scale, &gi);
             Require(std::fabs(Mean(empty_gi, 0) - Mean(baseline, 0)) < 0.003f,
                     "GI adds radiance without a geometric hit");
             fixture.SetCapturedBytes(12 * sizeof(Pixel));
-            gpu::DxrSettings debug = TestSettings();
-            debug.debug_view = 9;
+            gpu::DXRSettings debug = TestSettings();
+            debug.DebugView = 9;
             Image matte_mask = fixture.Render(false, false, false, scale, &debug);
             Require(std::fabs(Mean(matte_mask, 0) - Mean(matte_mask, 1)) < 0.001f, "Material debug view marks matte geometry reflective");
             fixture.TestRegionStencil(0x40);
             Image reflective_mask = fixture.Render(false, false, false, scale, &debug);
             Require(Mean(reflective_mask, 1) > 0.99f && Mean(reflective_mask, 0) < 0.01f, "Material debug view omits reflective geometry");
             for (uint32_t view : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
-                debug.debug_view = view;
-                debug.gi_samples = 8;
+                debug.DebugView = view;
+                debug.GISamples = 8;
                 Image diagnostic = fixture.Render(false, false, false, scale, &debug);
                 if (view == 5)
                     Require(Mean(diagnostic, 0) > Mean(diagnostic, 1) + 0.001f,
@@ -767,7 +767,7 @@ int main() {
             }
         }
         {
-            gpu::DxrSettings debug = TestSettings(); debug.debug_view = 7;
+            gpu::DXRSettings debug = TestSettings(); debug.DebugView = 7;
             fixture.jitter = {0.375f, -0.25f};
             for (uint32_t scale : {1u, 2u}) {
                 Image shifted = fixture.Render(false, false, false, scale, &debug);
@@ -783,18 +783,18 @@ int main() {
             fixture.jitter = {};
         }
         Image base = fixture.Render(false, false, false, 1);
-        gpu::DxrSettings light = TestSettings();
+        gpu::DXRSettings light = TestSettings();
         Image hard = fixture.Render(false, true, false, 1, &light);
-        light.sun_angular_radius = 0.25f;
-        light.shadow_samples = 32;
+        light.SunAngularRadius = 0.25f;
+        light.ShadowSamples = 32;
         Image soft = fixture.Render(false, true, false, 1, &light);
         uint32_t hard_partial = PenumbraPixels(hard), soft_partial = PenumbraPixels(soft);
         std::printf("Shadow penumbra pixels: point sun %u, area sun %u\n", hard_partial, soft_partial);
         Require(soft_partial > hard_partial + 4, "Area sun did not produce a wider penumbra");
-        light.sun_angular_radius = 0;
-        light.sun_color[0] = 1;
-        light.sun_color[1] = 0.85f;
-        light.sun_color[2] = 0.6f;
+        light.SunAngularRadius = 0;
+        light.SunColor[0] = 1;
+        light.SunColor[1] = 0.85f;
+        light.SunColor[2] = 0.6f;
         Image warm_shadow = fixture.Render(false, true, false, 1, &light);
         float red_loss = 1 - Mean(warm_shadow, 0) / Mean(base, 0);
         float green_loss = 1 - Mean(warm_shadow, 1) / Mean(base, 1);
@@ -806,15 +806,15 @@ int main() {
         // Short rays use fewer visibility samples. Unoccluded scattering must
         // keep the same energy instead of changing brightness with the budget.
         fixture.SetCapturedBytes(0);
-        gpu::DxrSettings clear_air = TestSettings();
-        clear_air.volumetrics = true;
-        clear_air.volume_density = 0.2f;
-        clear_air.volume_intensity = 0.5f;
-        clear_air.volume_distance = 30;
+        gpu::DXRSettings clear_air = TestSettings();
+        clear_air.Volumetrics = true;
+        clear_air.VolumeDensity = 0.2f;
+        clear_air.VolumeIntensity = 0.5f;
+        clear_air.VolumeDistance = 30;
         for (uint32_t scale : {1u, 2u}) {
-            clear_air.volume_steps = 2;
+            clear_air.VolumeSteps = 2;
             Image coarse = fixture.Render(false, false, false, scale, &clear_air);
-            clear_air.volume_steps = 32;
+            clear_air.VolumeSteps = 32;
             Image fine = fixture.Render(false, false, false, scale, &clear_air);
             float max_difference = 0;
             for (size_t pixel = 0; pixel < coarse.size(); ++pixel)
@@ -834,8 +834,8 @@ int main() {
         // A thin foreground surface can fall entirely between sparse volume
         // samples. Its air must not disappear when all coarse depths disagree.
         const D3D12_RECT full_depth{0, 0, 64, 64}, thin_depth{32, 32, 33, 33};
-        clear_air.debug_view = 4;
-        clear_air.volumetrics = false; // debug view must request its own resolve
+        clear_air.DebugView = 4;
+        clear_air.Volumetrics = false; // debug view must request its own resolve
         fixture.DepthPatch(1, full_depth);
         Image near_air = fixture.Render(false, false, false, 2, &clear_air);
         fixture.DepthPatch(5, full_depth);
@@ -888,7 +888,7 @@ int main() {
         fixture.viewport = {0, 0, kSize, kSize};
         fixture.DepthPatch(5, full_depth);
         fixture.DepthPatch(1, thin_depth);
-        clear_air.debug_view = 10;
+        clear_air.DebugView = 10;
         Image coverage = fixture.Render(false, false, false, 2, &clear_air);
         Require(coverage[32 * 64 + 32][0] > 0.99f && coverage[32 * 64 + 32][1] < 0.01f,
                 "Coverage debug did not identify the unmatched thin surface");
@@ -897,24 +897,24 @@ int main() {
         fixture.DepthPatch(5, full_depth);
         fixture.SetCapturedBytes(12 * sizeof(Pixel));
 
-        gpu::DxrSettings volume = TestSettings();
-        volume.volumetrics = true;
-        volume.volume_steps = 32;
-        volume.volume_downsample = 2; // Quality surface rays with a separate half-resolution volume grid
-        volume.volume_density = 0.2f;
-        volume.volume_intensity = 4;
-        volume.volume_distance = 8;
-        volume.light_direction[0] = 1;
-        volume.light_direction[1] = volume.light_direction[2] = 0;
-        volume.sun_color[0] = 1;
-        volume.sun_color[1] = 0.85f;
-        volume.sun_color[2] = 0.6f;
+        gpu::DXRSettings volume = TestSettings();
+        volume.Volumetrics = true;
+        volume.VolumeSteps = 32;
+        volume.VolumeDownsample = 2; // Quality surface rays with a separate half-resolution volume grid
+        volume.VolumeDensity = 0.2f;
+        volume.VolumeIntensity = 4;
+        volume.VolumeDistance = 8;
+        volume.LightDirection[0] = 1;
+        volume.LightDirection[1] = volume.LightDirection[2] = 0;
+        volume.SunColor[0] = 1;
+        volume.SunColor[1] = 0.85f;
+        volume.SunColor[2] = 0.6f;
         // With one march cell, the old middle-half offset never samples this
         // opening near the camera. Average a patch to test interval coverage,
         // without requiring any particular pixel's random sample to hit it.
-        gpu::DxrSettings edge_volume = volume;
-        edge_volume.volume_steps = 1;
-        edge_volume.debug_view = 4;
+        gpu::DXRSettings edge_volume = volume;
+        edge_volume.VolumeSteps = 1;
+        edge_volume.DebugView = 4;
         for (uint32_t scale : {1u, 2u}) {
             fixture.WindowGeometry(false);
             Image closed = fixture.Render(false, false, false, scale, &edge_volume);
@@ -930,8 +930,8 @@ int main() {
         // Keep descriptor counts fixed while the SO counter removes/restores a wall.
         // Conversion turns missing vertices into degenerates; refits must revive them.
         fixture.WindowGeometry(false);
-        gpu::DxrSettings counter_volume = volume;
-        counter_volume.debug_view = 4;
+        gpu::DXRSettings counter_volume = volume;
+        counter_volume.DebugView = 4;
         for (unsigned cycle=0;cycle<3;++cycle) {
             fixture.SetCapturedBytes(12 * sizeof(Pixel));
             Image blocked = fixture.Render(false,false,false,1,&counter_volume);
@@ -950,8 +950,8 @@ int main() {
             Image closed = fixture.Render(false, false, false, scale, &volume);
             if (scale == 2) {
                 fixture.DepthPatch(1, thin_depth);
-                gpu::DxrSettings isolated = volume;
-                isolated.debug_view = 4;
+                gpu::DXRSettings isolated = volume;
+                isolated.DebugView = 4;
                 Image thin_closed = fixture.Render(false, false, false, scale, &isolated);
                 Require(std::fabs(thin_closed[32 * 64 + 32][0]) < 0.0001f,
                         "Thin-surface volume fallback leaked through a closed wall");
@@ -961,8 +961,8 @@ int main() {
             Image open = fixture.Render(false, false, false, scale, &volume);
             if (scale == 2) {
                 fixture.DepthPatch(1, thin_depth);
-                gpu::DxrSettings isolated = volume;
-                isolated.debug_view = 4;
+                gpu::DXRSettings isolated = volume;
+                isolated.DebugView = 4;
                 Image before_window = fixture.Render(false, false, false, scale, &isolated);
                 Require(std::fabs(before_window[32 * 64 + 32][0]) < 0.0001f,
                         "Volume prefix included light beyond the foreground surface");
@@ -980,16 +980,16 @@ int main() {
                     "Window opening did not control ray-traced light shafts");
             Require(std::fabs(blocked) < 0.003f, "Closed wall leaked volumetric sunlight");
             Require(red > green + 0.0002f && green > blue + 0.0002f, "Light shaft did not retain warm sunlight color");
-            gpu::DxrSettings stronger = volume;
-            const gpu::DxrSettings defaults;
-            stronger.volume_density = defaults.volume_density;
-            stronger.volume_intensity = defaults.volume_intensity;
-            stronger.volume_distance = defaults.volume_distance;
+            gpu::DXRSettings stronger = volume;
+            const gpu::DXRSettings defaults;
+            stronger.VolumeDensity = defaults.VolumeDensity;
+            stronger.VolumeIntensity = defaults.VolumeIntensity;
+            stronger.VolumeDistance = defaults.VolumeDistance;
             Image brighter = fixture.Render(false, false, false, scale, &stronger);
-            gpu::DxrSettings previous = stronger;
-            previous.volume_density = 0.035f;
-            previous.volume_intensity = 1.1f;
-            previous.volume_distance = 30;
+            gpu::DXRSettings previous = stronger;
+            previous.VolumeDensity = 0.035f;
+            previous.VolumeIntensity = 1.1f;
+            previous.VolumeDistance = 30;
             Image dim = fixture.Render(false, false, false, scale, &previous);
             float old_shaft = center(dim, 0) - center(unlit, 0);
             float new_shaft = center(brighter, 0) - center(unlit, 0);
@@ -1001,13 +1001,13 @@ int main() {
             Require(std::fabs(center(brighter_closed, 0) - center(unlit, 0)) < 0.003f,
                     "Stronger volumetrics leaked through the closed wall");
             fixture.WindowGeometry(true);
-            stronger.volume_intensity = 0;
+            stronger.VolumeIntensity = 0;
             Image no_volume = fixture.Render(false, false, false, scale, &stronger);
             Require(std::fabs(center(no_volume, 0) - center(unlit, 0)) < 0.001f,
                     "Zero brightness did not remove volumetric scattering");
-            volume.global_illumination = true;
+            volume.GlobalIllumination = true;
             fixture.Render(true, true, true, scale, &volume);  // all five effects must also produce finite output
-            volume.global_illumination = false;
+            volume.GlobalIllumination = false;
         }
         for (uint32_t scale : {1u, 2u}) {
             fixture.AlphaWall(true);
@@ -1029,7 +1029,7 @@ int main() {
         }
         fixture.MaterialGeometry();
         auto material_settings=TestSettings();
-        material_settings.debug_view=3;
+        material_settings.DebugView=3;
         for(uint32_t scale:{1u,2u}) {
             Image material=fixture.Render(false,false,true,scale,&material_settings);
             const float cyan[4]={0,1,1,1};fixture.ClearScreenColor(cyan);
@@ -1060,7 +1060,7 @@ int main() {
             Require(std::fabs(RegionMean(foliage,1,28,28,36,36)-RegionMean(glass,1,28,28,36,36))<0.001f,
                     "Excluded foliage behind glass suppressed its reflection");
             for(unsigned debug:{7u,8u,9u}) {
-                gpu::DxrSettings settings=TestSettings();settings.debug_view=debug;
+                gpu::DXRSettings settings=TestSettings();settings.DebugView=debug;
                 Image view=fixture.Render(false,false,false,scale,&settings);
                 float r=RegionMean(view,0,28,28,36,36),g=RegionMean(view,1,28,28,36,36),b=RegionMean(view,2,28,28,36,36);
                 if(debug==7) Require(std::fabs(r-.5f)<.02f && std::fabs(g-.5f)<.02f && b<.02f,
@@ -1088,8 +1088,8 @@ int main() {
         }
         for (uint32_t scale : {1u, 2u}) {
             fixture.GlassGeometry();
-            gpu::DxrSettings coverage = TestSettings();
-            coverage.debug_view = 11;
+            gpu::DXRSettings coverage = TestSettings();
+            coverage.DebugView = 11;
             auto expect = [&](float red, float green, float blue, const char* message) {
                 Image view = fixture.Render(false, false, false, scale, &coverage);
                 Require(std::fabs(RegionMean(view, 0, 28, 28, 36, 36) - red) < .001f &&
@@ -1102,7 +1102,7 @@ int main() {
             expect(0, 1, 0, "Glass coverage omitted a shaded reflection hit");
             fixture.MissingReflectionMaterial();
             expect(1, 0, 1, "Glass coverage confused missing material with a ray miss");
-            coverage.reflection_distance = .1f;
+            coverage.ReflectionDistance = .1f;
             expect(1, 1, 0, "Glass coverage omitted the environment fallback");
         }
         for (uint32_t scale : {1u, 2u}) {
@@ -1116,7 +1116,7 @@ int main() {
                         "Glass reflection lost subtractive lightmap shading or applied vertex tint twice");
             }
             fixture.LightmappedGlassGeometry(true);
-            gpu::DxrSettings coverage=TestSettings(); coverage.debug_view=11;
+            gpu::DXRSettings coverage=TestSettings(); coverage.DebugView=11;
             Image missing=fixture.Render(false,false,false,scale,&coverage);
             Require(RegionMean(missing,0,28,28,36,36)>.999f &&
                     RegionMean(missing,1,28,28,36,36)<.001f &&
@@ -1136,7 +1136,7 @@ int main() {
             for(unsigned channel=0;channel<3;++channel)
                 Require(std::fabs(RegionMean(metal,channel,28,28,36,36)-expected[channel])<.003f,
                         "Metal reflection failed to preserve authored weight, lightmap or fog");
-            gpu::DxrSettings miss=TestSettings();miss.reflection_distance=.1f;
+            gpu::DXRSettings miss=TestSettings();miss.ReflectionDistance=.1f;
             Image absent=fixture.Render(false,false,true,scale,&miss);
             Image native=fixture.Render(false,false,false,scale);
             for(unsigned channel=0;channel<3;++channel)
@@ -1158,7 +1158,7 @@ int main() {
         }
         for(uint32_t scale:{1u,2u}) for(bool lightmapped:{false,true}) for(float wall_z:{-2.f,-62.f}) {
             fixture.ReflectedMipGeometry(wall_z,lightmapped);
-            gpu::DxrSettings settings=TestSettings();settings.debug_view=3;settings.reflection_distance=100;
+            gpu::DXRSettings settings=TestSettings();settings.DebugView=3;settings.ReflectionDistance=100;
             Image reflected=fixture.Render(false,false,true,scale,&settings);
             float expected[3]={wall_z < -10 ? 0.f : 1.f,wall_z < -10 ? 0.f : 128.f/255.f,1.f};
             if(lightmapped) {expected[0]=wall_z < -10 ? 1.f : 0.f;expected[1]=wall_z < -10 ? 128.f/255.f : 0.f;expected[2]=0;}
@@ -1180,7 +1180,7 @@ int main() {
                 float expected=std::max(float(seed),difference*255);
                 Require(std::fabs(float(mask[center])-expected)<2,"Glass reactive mask lost opacity-weighted reflection contrast or existing mask");
                 Require(mask[2*kSize+2]==seed,"Glass reactive mask modified non-receivers");
-                gpu::DxrSettings debug=TestSettings();debug.debug_view=11;
+                gpu::DXRSettings debug=TestSettings();debug.DebugView=11;
                 fixture.Render(false,false,false,scale,&debug);
                 mask=fixture.ReadReactive();
                 Require(std::all_of(mask.begin(),mask.end(),[=](uint8_t v){return v==seed;}),"Debug colors contaminated reactive mask");

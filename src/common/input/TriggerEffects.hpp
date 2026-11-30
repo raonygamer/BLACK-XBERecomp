@@ -1,5 +1,5 @@
 #pragma once
-#include "common/weapon_triggers.h"
+#include "common/input/TriggerProfile.hpp"
 #include <cstdint>
 namespace controller {
 struct TriggerEffects {

@@ -6,6 +6,8 @@ Use the directional buttons to browse the fullscreen MODS page. The highlighted 
 
 The optional boolean `defaultEnabled` controls the initial selection. A saved user choice takes precedence. Set `requiresRestart` to defer enable and disable changes until the next process launch. The menu reports pending restarts. Both fields default to false.
 
+Building a package target writes `<mod-id>.bmod` in the CMake build directory. Declare extra runtime files with `ASSETS` in `blackout_add_package`, using paths relative to the package’s `assets/` directory. Each archive contains `mod.json` and `mod.dll` at its root alongside the declared files. Blackout Enhanced bundles the package archives into `blackout-enhanced.bpack`.
+
 ## Package identity
 
 ```json

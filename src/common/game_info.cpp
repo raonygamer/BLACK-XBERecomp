@@ -223,22 +223,22 @@ void Load(const void* table) {
     o.adaptive_triggers = t["adaptive_triggers"].value_or(true);
     for (int i = 0; i < controller::weapon_count; ++i) {
         const auto& weapon = controller::weapons[i];
-        auto settings = t["weapon_triggers"][weapon.key];
+        auto settings = t["weapon_triggers"][weapon.Key];
         auto percent = [&](const char* key, int fallback) {
             return std::clamp(settings[key].value_or(fallback), 0, 100);
         };
-        auto defaults = weapon.defaults;
+        auto defaults = weapon.Defaults;
         constexpr int original_fire_points[] = {30,55,45,25,35,42,65,50,24,28,50,52,35,58,28,30,38};
         static_assert(std::size(original_fire_points) == controller::weapon_count);
-        int fire_point = percent("fire_point", defaults.fire_point);
+        int fire_point = percent("fire_point", defaults.FirePoint);
         if (t["weapon_trigger_revision"].value_or(0) < 1 && fire_point == original_fire_points[i])
-            fire_point = defaults.fire_point;
-        controller::SetProfile(i, {percent("aim", defaults.aim), percent("fire", defaults.fire),
-            percent("recoil", defaults.recoil), percent("duration", defaults.duration),
-            percent("aim_point", defaults.aim_point), fire_point,
-            controller::AimMode(std::clamp(settings["aim_mode"].value_or(int(defaults.aim_mode)), 0, 3)),
-            controller::FireMode(std::clamp(settings["fire_mode"].value_or(int(defaults.fire_mode)), 0, 3)),
-            settings["follow_resistance"].value_or(defaults.follow_resistance)});
+            fire_point = defaults.FirePoint;
+        controller::SetProfile(i, {percent("aim", defaults.Aim), percent("fire", defaults.Fire),
+            percent("recoil", defaults.Recoil), percent("duration", defaults.Duration),
+            percent("aim_point", defaults.AimPoint), fire_point,
+            controller::AimMode(std::clamp(settings["aim_mode"].value_or(int(defaults.AimMode)), 0, 3)),
+            controller::FireMode(std::clamp(settings["fire_mode"].value_or(int(defaults.FireMode)), 0, 3)),
+            settings["follow_resistance"].value_or(defaults.FollowResistance)});
     }
     o.gyro.sensitivity = float(t["gyro_sensitivity"].value_or(double(o.gyro.sensitivity)));
     std::string language = t["language"].value_or(o.language);
@@ -286,10 +286,10 @@ void Save(void* table) {
     toml::table profiles;
     for (int i = 0; i < controller::weapon_count; ++i) {
         auto p = controller::Profile(i);
-        profiles.insert(controller::weapons[i].key, toml::table{
-            {"aim", p.aim}, {"fire", p.fire}, {"recoil", p.recoil}, {"duration", p.duration},
-            {"aim_point", p.aim_point}, {"fire_point", p.fire_point}, {"follow_resistance", p.follow_resistance},
-            {"aim_mode", int(p.aim_mode)}, {"fire_mode", int(p.fire_mode)}});
+        profiles.insert(controller::weapons[i].Key, toml::table{
+            {"aim", p.Aim}, {"fire", p.Fire}, {"recoil", p.Recoil}, {"duration", p.Duration},
+            {"aim_point", p.AimPoint}, {"fire_point", p.FirePoint}, {"follow_resistance", p.FollowResistance},
+            {"aim_mode", int(p.AimMode)}, {"fire_mode", int(p.FireMode)}});
     }
     t.insert("weapon_trigger_revision", 1);
     t.insert("weapon_triggers", std::move(profiles));

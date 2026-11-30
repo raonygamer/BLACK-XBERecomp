@@ -1,4 +1,4 @@
-#include "d3d/texture_pack_map.h"
+#include "d3d/HDTextureMap.hpp"
 #include "d3d/texture_pack_alpha.h"
 #include <cstdlib>
 #include <vector>
@@ -10,23 +10,23 @@ int main() {
     // Independent two-word expansion of the upstream hash contract.
     uint64_t expected = (0xcbf29ce484222325ull ^ 0x0706050403020100ull) * 0x100000001b3ull;
     expected = (expected ^ 0x0f0e0d0c0b0a0908ull) * 0x100000001b3ull;
-    Check(gpu::HdTextureHash(bytes, sizeof(bytes)) == expected);
-    Check(gpu::HdTextureHash(bytes, 15) == 0);
-    Check(gpu::HdTextureHash(nullptr, 16) == 0);
+    Check(gpu::HDTextureHash(bytes, sizeof(bytes)) == expected);
+    Check(gpu::HDTextureHash(bytes, 15) == 0);
+    Check(gpu::HDTextureHash(nullptr, 16) == 0);
     std::ostringstream rows;
     rows << "# comment\nbad entry\n" << std::hex << expected << " 4 4 0c image.dds\n";
     std::istringstream input(rows.str());
-    gpu::HdTextureMap map;
-    map.Load(input);
-    Check(map.Size() == 1);
-    Check(map.Find(bytes, 16, 4, 4, 0x0c) == expected);
-    Check(map.Find(bytes, 16, 8, 4, 0x0c) == 0);
-    Check(map.Find(bytes, 16, 4, 4, 0x0b) == 0);
+    gpu::HDTextureMap map;
+    map.load(input);
+    Check(map.size() == 1);
+    Check(map.find(bytes, 16, 4, 4, 0x0c) == expected);
+    Check(map.find(bytes, 16, 8, 4, 0x0c) == 0);
+    Check(map.find(bytes, 16, 4, 4, 0x0b) == 0);
     uint8_t changed[16] = {};
-    Check(map.Find(changed, 16, 4, 4, 0x0c) == 0);
+    Check(map.find(changed, 16, 4, 4, 0x0c) == 0);
     std::istringstream empty;
-    map.Load(empty);
-    Check(map.Find(bytes, 16, 4, 4, 0x0c) == 0);
+    map.load(empty);
+    Check(map.find(bytes, 16, 4, 4, 0x0c) == 0);
     uint8_t rgba[] = {1,2,3,0, 4,5,6,128};
     Check(gpu::HdHalfAlphaRgba(rgba, sizeof(rgba)));
     gpu::HdDoubleAlphaRgba(rgba, sizeof(rgba));

@@ -38,7 +38,7 @@ uint64_t Now() {
 std::mutex effect_mutex;
 constexpr auto Defaults() {
     std::array<TriggerProfile, weapon_count> profiles{};
-    for (int i = 0; i < weapon_count; ++i) profiles[i] = weapons[i].defaults;
+    for (int i = 0; i < weapon_count; ++i) profiles[i] = weapons[i].Defaults;
     return profiles;
 }
 auto profiles = Defaults();
@@ -187,12 +187,12 @@ void ApplyTriggerPoints(int port, input::Pad& pad, bool gameplay) {
         float zoom = raw / 255.f;
         if (weapon >= 0 && weapon < weapon_count) {
             const auto& profile = profiles[weapon];
-            int point = action ? profile.fire_point : profile.aim_point;
+            int point = action ? profile.FirePoint : profile.AimPoint;
             int threshold = std::max(1, (point * 255 + 99) / 100);
             int bit = axis == 6 ? 1 : 2;
-            bool use_load = profile.follow_resistance && (feedback & bit) &&
-                (action ? profile.fire && profile.fire_mode != FireMode::Off
-                        : profile.aim && profile.aim_mode != AimMode::Off);
+            bool use_load = profile.FollowResistance && (feedback & bit) &&
+                (action ? profile.Fire && profile.FireMode != FireMode::Off
+                        : profile.Aim && profile.AimMode != AimMode::Off);
             // Once pressed, recoil can move the wall. Only finger travel rearms it.
             down = gates.pressed[action] ? raw >= std::max(1, threshold - 5)
                                          : raw >= threshold && (!use_load || (feedback & (bit << 2)));
@@ -265,8 +265,8 @@ void Shot(int weapon, float interval) {
     SelectWeapon(weapon);
     ++shot_sequence;
     const auto& profile = profiles[weapon];
-    float duration = interval * profile.duration * 10.f;
-    if (profile.fire_mode == FireMode::Kick && profile.duration > 0) {
+    float duration = interval * profile.Duration * 10.f;
+    if (profile.FireMode == FireMode::Kick && profile.Duration > 0) {
         // Give short kicks time to move a held trigger, leaving half a shot cycle for recovery.
         duration = std::max(duration, std::min(45.f, interval * 500.f));
     }
@@ -332,12 +332,12 @@ TriggerGauges Update(bool effects) {
         if (effects) {
             auto layout = Layout();
             char aim = layout[15], fire = layout[7];
-            if (aim == '6' || aim == '7') provider->aim(report.data() + (aim == '7' ? 10 : 21), profile.aim, profile.aim_point, profile.aim_mode);
+            if (aim == '6' || aim == '7') provider->aim(report.data() + (aim == '7' ? 10 : 21), profile.Aim, profile.AimPoint, profile.AimMode);
             if (fire == '6' || fire == '7') {
                 int offset = fire == '7' ? 10 : 21;
-                bool pending = shot != delivered_shot && duration && profile.duration && profile.recoil;
+                bool pending = shot != delivered_shot && duration && profile.Duration && profile.Recoil;
                 // Repeating the same constant-force report leaves the motor pushing continuously.
-                release_first = pending && profile.fire_mode == FireMode::Kick && (previous[offset] == 0x01 || now < recover_until);
+                release_first = pending && profile.FireMode == FireMode::Kick && (previous[offset] == 0x01 || now < recover_until);
                 start_pulse = pending && !release_first;
                 bool firing = duration && !release_first && (start_pulse || now < kick_until);
                 provider->fire(report.data() + offset, profile, firing, pressed[fire - '6']);

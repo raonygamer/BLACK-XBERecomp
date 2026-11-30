@@ -588,7 +588,7 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
                 std::snprintf(text, sizeof(text), "%s (ENV)", override_name);
                 return true;
             }
-            auto names = game::FsrProviders();
+            auto names = game::FSRProviders();
             auto found = std::find(names.begin(), names.end(), o.fsr_provider);
             int index = o.fsr_provider.empty() ? 0 : found == names.end() ? -1 : int(found - names.begin()) + 1;
             if (step) {
@@ -892,17 +892,17 @@ void StepInputRow(int id, int step, char (&text)[64]) {
     static int weapon = 0;
     if (id == kTriggerWeapon) {
         weapon = StepIndex(weapon, step, controller::weapon_count);
-        std::snprintf(text, sizeof(text), "%s", controller::weapons[weapon].label);
+        std::snprintf(text, sizeof(text), "%s", controller::weapons[weapon].Label);
         return;
     }
     if (id == kAimMode || id == kFireMode) {
         auto profile = controller::Profile(weapon);
         constexpr const char* aim[] = {"LINEAR", "MIDPOINT DETENT", "CONSTANT", "OFF"};
         constexpr const char* fire[] = {"KICKBACK", "VIBRATION", "RESISTANCE", "OFF"};
-        int mode = StepIndex(id == kAimMode ? int(profile.aim_mode) : int(profile.fire_mode), step, 4);
+        int mode = StepIndex(id == kAimMode ? int(profile.AimMode) : int(profile.FireMode), step, 4);
         if (step) {
-            if (id == kAimMode) profile.aim_mode = controller::AimMode(mode);
-            else profile.fire_mode = controller::FireMode(mode);
+            if (id == kAimMode) profile.AimMode = controller::AimMode(mode);
+            else profile.FireMode = controller::FireMode(mode);
             controller::SetProfile(weapon, profile);
         }
         std::snprintf(text, sizeof(text), "%s", id == kAimMode ? aim[mode] : fire[mode]);
@@ -911,10 +911,10 @@ void StepInputRow(int id, int step, char (&text)[64]) {
     if (id == kAimPoint || id == kFirePoint || id == kFollowResistance) {
         auto profile = controller::Profile(weapon);
         if (id == kFollowResistance) {
-            if (step) profile.follow_resistance = !profile.follow_resistance;
-            std::snprintf(text, sizeof(text), "%s", OnOff(profile.follow_resistance));
+            if (step) profile.FollowResistance = !profile.FollowResistance;
+            std::snprintf(text, sizeof(text), "%s", OnOff(profile.FollowResistance));
         } else {
-            int& point = id == kAimPoint ? profile.aim_point : profile.fire_point;
+            int& point = id == kAimPoint ? profile.AimPoint : profile.FirePoint;
             if (step) point = std::clamp(point + step, 0, 100);
             std::snprintf(text, sizeof(text), "%d%%", point);
         }
@@ -923,7 +923,7 @@ void StepInputRow(int id, int step, char (&text)[64]) {
     }
     if (id >= kTriggerAim && id <= kTriggerDuration) {
         auto profile = controller::Profile(weapon);
-        int* fields[] = {&profile.aim, &profile.fire, &profile.recoil, &profile.duration};
+        int* fields[] = {&profile.Aim, &profile.Fire, &profile.Recoil, &profile.Duration};
         int& value = *fields[id - kTriggerAim];
         if (step) {
             value = std::clamp(value + 5 * step, 0, 100);

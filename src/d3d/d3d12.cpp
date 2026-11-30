@@ -1,3 +1,5 @@
+#include <blackout/VideoTexture.hpp>
+#include <span>
 #include <blackout/RasterShaders.hpp>
 // The title's Direct3D 8 calls drawn with Direct3D 12
 #ifndef WIN32_LEAN_AND_MEAN
@@ -7,7 +9,7 @@
 #define NOMINMAX
 #endif
 #ifdef BLACK_ENABLE_FSR
-#include "d3d/fsr.h"
+#include "d3d/FSRUpscaler.hpp"
 #include "d3d/temporal_camera.h"
 #include "d3d/temporal_inputs.h"
 #endif
@@ -51,7 +53,7 @@
 #include "d3d/map_textures.h"
 #include "d3d/map_light.h"
 #include "d3d/shader_compat.h"
-#include "d3d/texture_pack_map.h"
+#include "d3d/HDTextureMap.hpp"
 #include "d3d/texture_pack_alpha.h"
 #ifdef BLACK_ENABLE_DXR
 #include "d3d/providers/RayProvider.hpp"
@@ -927,7 +929,7 @@ public:
 private:
 #ifdef BLACK_ENABLE_FSR
     void TestFsrScene(Target& target);
-    std::shared_ptr<const FsrProvider> m_FsrProvider;
+    std::shared_ptr<const FSRProvider> m_FsrProvider;
     std::unique_ptr<UpscalePass> m_Upscaler;
     void updateFsrProvider();
     bool fsr_present_requested_ = false, fsr_hud_open_ = false, fsr_drawing_hud_ = false;
@@ -937,11 +939,11 @@ private:
     bool fsr_present_view_ = false;
     bool fsr_test_enabled_ = false;
     uint64_t fsr_dispatch_frame_ = UINT64_MAX;
-    FsrJitter fsr_jitter_{};
+    FSRJitter fsr_jitter_{};
     std::array<float, 2> fsr_frame_jitter_{};
     uint32_t fsr_scene_rt_ = 0, fsr_scene_ds_ = 0;
     bool fsr_after_hud_ = false;
-    std::array<float, 2> FsrSceneJitter(const State& s, const Target* target) const;
+    std::array<float, 2> FSRSceneJitter(const State& s, const Target* target) const;
     uint64_t fsr_test_provider_ = 0;
     uint32_t fsr_test_width_ = 0, fsr_test_height_ = 0;
     uint32_t fsr_output_width_ = 0, fsr_output_height_ = 0;
@@ -951,7 +953,7 @@ private:
     float SceneRenderScale() const;
     void UpdateFsrQuality();
     void CaptureFsrAlpha(const State& state, bool after);
-    void FsrTimestamp(uint32_t stage, bool end);
+    void FSRTimestamp(uint32_t stage, bool end);
     uint64_t fsr_timestamp_frequency_ = 0;
     ComPtr<ID3D12Resource> fsr_test_output_;
     D3D12_RESOURCE_STATES fsr_test_output_state_ = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -998,7 +1000,7 @@ private:
         ComPtr<ID3D12Resource> ray_vertices, ray_count, ray_readback;
         std::vector<ComPtr<ID3D12Resource>> ray_alpha_resources;
         std::vector<D3D12_SHADER_RESOURCE_VIEW_DESC> ray_alpha_views;
-        std::vector<DxrGeometryRange> ray_ranges;
+        std::vector<DXRGeometryRange> ray_ranges;
         std::vector<std::array<uint32_t, 26>> ray_lights;
         D3D12_RESOURCE_STATES ray_vertices_state = D3D12_RESOURCE_STATE_STREAM_OUT;
         D3D12_RESOURCE_STATES ray_count_state = D3D12_RESOURCE_STATE_COPY_DEST;
@@ -1195,7 +1197,8 @@ private:
     bool CreateTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, uint64_t key);
     void UploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p, const uint32_t* colours,
                        bool same);
-    void UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std::vector<uint8_t>& px, uint32_t pitch);
+    ID3D12Resource* bindVideoTexture(const TextureDesc& descriptor);
+    void UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, std::span<const uint8_t> px, uint32_t pitch);
     void LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint32_t* colours);
     void LatchPackImage(Tex& tx);
     void CreatePackTexture(Tex& r, const texturedumper::Image& img);
@@ -1357,6 +1360,9 @@ private:
     std::unordered_map<uint64_t, Target> targets_;
     std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
     std::shared_ptr<const mods::TextureProvider> m_TextureProvider;
+    std::shared_ptr<const blackout::VideoTexture> m_VideoProvider;
+    Tex m_VideoTexture;
+    uint64_t m_VideoSerial{}, m_LastVideoPresent{};
     std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key, kept for the run
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> blit_psos_;
     Extension* ext_ = nullptr;
@@ -1960,7 +1966,7 @@ float D3D12Backend::SceneRenderScale() const {
 }
 
 void D3D12Backend::updateFsrProvider() {
-    auto next = mods::Service<FsrProvider>("graphics.upscaling.1");
+    auto next = mods::Service<FSRProvider>("graphics.upscaling.1");
     if (next == m_FsrProvider) return;
     if (m_Upscaler) {
         Flush();
@@ -1979,17 +1985,17 @@ void D3D12Backend::updateFsrProvider() {
     const wchar_t* dll = _wgetenv(L"BLACK_FSR_DLL");
     if (!dll && std::filesystem::exists(bundled_fsr)) dll = bundled_fsr.c_str();
     if (dll) {
-        if (m_Upscaler->Load(dev_.Get(), dll)) {
+        if (m_Upscaler->load(dev_.Get(), dll)) {
             const bool inputs_ready = fsr_inputs_.Initialize(dev_.Get());
             if (!inputs_ready) LOGR("FSR camera input shader unavailable");
             std::vector<std::string> names;
-            for (const auto& version : m_Upscaler->Versions()) {
-                LOGR("FSR provider: %016llx %s", (unsigned long long)version.id, version.name.c_str());
-                names.push_back(version.name);
+            for (const auto& version : m_Upscaler->versions()) {
+                LOGR("FSR provider: %016llx %s", (unsigned long long)version.ID, version.Name.c_str());
+                names.push_back(version.Name);
             }
             game::PublishFsrProviders(std::move(names));
-            game::g_fsr_available = inputs_ready && !m_Upscaler->Versions().empty();
-        } else LOGR("FSR unavailable: %s", m_Upscaler->Error().c_str());
+            game::g_fsr_available = inputs_ready && !m_Upscaler->versions().empty();
+        } else LOGR("FSR unavailable: %s", m_Upscaler->error().c_str());
     }
 }
 
@@ -1999,8 +2005,8 @@ void D3D12Backend::UpdateFsrQuality() {
     const std::string requested = override_name ? override_name : game::Opt().fsr_provider;
     uint64_t provider = 0;
     if (game::g_fsr_available) {
-        for (const auto& version : m_Upscaler->Versions()) {
-            if ((requested.empty() && !provider) || version.name == requested) provider = version.id;
+        for (const auto& version : m_Upscaler->versions()) {
+            if ((requested.empty() && !provider) || version.Name == requested) provider = version.ID;
         }
     }
     uint32_t quality = provider ? std::min(game::Opt().fsr_quality, 3u) : 0;
@@ -2010,7 +2016,7 @@ void D3D12Backend::UpdateFsrQuality() {
     fsr_selection_initialized_ = true;
     fsr_requested_provider_ = requested;
     if (fsr_test_output_) Submit(true);
-    m_Upscaler->ResetContext();
+    m_Upscaler->resetContext();
     fsr_test_output_.Reset();
     fsr_present_target_.res.Reset();
     fsr_test_width_ = fsr_test_height_ = fsr_output_width_ = fsr_output_height_ = 0;
@@ -2026,16 +2032,16 @@ void D3D12Backend::UpdateFsrQuality() {
     LOGR("FSR selection: %s, quality %u, render-percent=%u (0=preset), available=%u", requested.empty() ? "auto" : requested.c_str(), quality, percent, unsigned(provider != 0));
 }
 
-std::array<float, 2> D3D12Backend::FsrSceneJitter(const State& s, const Target* target) const {
+std::array<float, 2> D3D12Backend::FSRSceneJitter(const State& s, const Target* target) const {
     // The guest ping-pongs scene color targets while sharing the camera depth.
     // Matching last frame's color address leaves the next world's draws unjittered
     // and starts jittering only after its temporal checkpoint updates that address.
     if (pause_active_ || !fsr_test_enabled_ || fsr_after_hud_ || !target || s.zs.data != fsr_scene_ds_ ||
         target->w != fsr_camera_.width || target->h != fsr_camera_.height) return {};
-    return {fsr_jitter_.x, fsr_jitter_.y};
+    return {fsr_jitter_.X, fsr_jitter_.Y};
 }
 
-void D3D12Backend::FsrTimestamp(uint32_t stage, bool end) {
+void D3D12Backend::FSRTimestamp(uint32_t stage, bool end) {
     static const bool enabled = std::getenv("BLACK_FSR_PROFILE") || std::getenv("BLACK_DXR_PROFILE");
     if (!enabled || presents_ % 120 || stage >= 4) return;
     auto& slot = CurrentFrame();
@@ -2086,13 +2092,13 @@ void D3D12Backend::CaptureFsrAlpha(const State& s, bool after) {
         cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
         Transition(source, *source_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         Transition(slot.fsr_reactive.Get(), slot.fsr_reactive_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        FsrTimestamp(1, false);
-        if (m_Upscaler->GenerateReactive(cl_.Get(), slot.fsr_opaque.Get(), source, slot.fsr_reactive.Get(),
+        FSRTimestamp(1, false);
+        if (m_Upscaler->generateReactive(cl_.Get(), slot.fsr_opaque.Get(), source, slot.fsr_reactive.Get(),
                                   target->w, target->h, uint32_t(frame_ % kFrames))) {
             Transition(slot.fsr_reactive.Get(), slot.fsr_reactive_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             slot.fsr_alpha_end = presents_;
-        } else LOG_FIRST(3, "FSR reactive mask: %s", m_Upscaler->Error().c_str());
-        FsrTimestamp(1, true);
+        } else LOG_FIRST(3, "FSR reactive mask: %s", m_Upscaler->error().c_str());
+        FSRTimestamp(1, true);
         Transition(source, *source_state, old_state);
         Begin();
         bound_rt_ = bound_ds_ = nullptr;
@@ -2115,9 +2121,9 @@ void D3D12Backend::CaptureFsrAlpha(const State& s, bool after) {
     cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
     Transition(source, *source_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     Transition(snapshot.Get(), snapshot_state, D3D12_RESOURCE_STATE_COPY_DEST);
-    FsrTimestamp(0, false);
+    FSRTimestamp(0, false);
     cl_->CopyResource(snapshot.Get(), source);
-    FsrTimestamp(0, true);
+    FSRTimestamp(0, true);
     Transition(snapshot.Get(), snapshot_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     Transition(source, *source_state, old_state);
     bound_rt_ = bound_ds_ = nullptr;
@@ -2135,11 +2141,11 @@ void D3D12Backend::TestFsrScene(Target& target) {
     const uint32_t height = fsr_quality_ ? std::max(16u, uint32_t(std::lround(target.gh * output_scale))) : target.h * 4 / 3;
     if (fsr_test_width_ != target.w || fsr_test_height_ != target.h || fsr_output_width_ != width || fsr_output_height_ != height) {
         if (fsr_test_output_) Submit(true); // Context resources cannot be replaced in flight.
-        m_Upscaler->ResetContext();
+        m_Upscaler->resetContext();
         fsr_test_output_.Reset();
         fsr_test_width_ = fsr_test_height_ = 0;
-        if (!m_Upscaler->Configure(fsr_test_provider_, target.w, target.h, width, height)) {
-            LOGR("FSR test: %s", m_Upscaler->Error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false; return;
+        if (!m_Upscaler->configure(fsr_test_provider_, target.w, target.h, width, height)) {
+            LOGR("FSR test: %s", m_Upscaler->error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false; return;
         }
         D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
         auto desc = Texture2DDesc(DXGI_FORMAT_R16G16B16A16_FLOAT, width, height);
@@ -2159,35 +2165,35 @@ void D3D12Backend::TestFsrScene(Target& target) {
     auto old_color_state = *color_state;
     Transition(color, *color_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     Transition(fsr_test_output_.Get(), fsr_test_output_state_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    FsrFrame frame;
-    frame.sharpness = float(std::min(game::Opt().fsr_sharpness, 100u)) / 100.f;
-    frame.color = color; frame.depth = fsr_input_textures_.depth; frame.motion = fsr_input_textures_.motion;
-    frame.output = fsr_test_output_.Get();
-    frame.composition = fsr_input_textures_.composition;
+    FSRFrame frame;
+    frame.Sharpness = float(std::min(game::Opt().fsr_sharpness, 100u)) / 100.f;
+    frame.Color = color; frame.Depth = fsr_input_textures_.depth; frame.Motion = fsr_input_textures_.motion;
+    frame.Output = fsr_test_output_.Get();
+    frame.Composition = fsr_input_textures_.composition;
     auto& alpha = CurrentFrame();
     if (alpha.fsr_alpha_end == presents_ && alpha.fsr_alpha_rt == target.data && alpha.fsr_reactive &&
         alpha.fsr_reactive->GetDesc().Width == target.w && alpha.fsr_reactive->GetDesc().Height == target.h)
-        frame.reactive = alpha.fsr_ray_reactive_frame == presents_ && alpha.fsr_ray_reactive ?
+        frame.Reactive = alpha.fsr_ray_reactive_frame == presents_ && alpha.fsr_ray_reactive ?
             alpha.fsr_ray_reactive.Get() : alpha.fsr_reactive.Get();
-    frame.jitter_x = fsr_frame_jitter_[0]; frame.jitter_y = fsr_frame_jitter_[1];
-    frame.width = target.w; frame.height = target.h; frame.output_width = width; frame.output_height = height;
+    frame.JitterX = fsr_frame_jitter_[0]; frame.JitterY = fsr_frame_jitter_[1];
+    frame.Width = target.w; frame.Height = target.h; frame.OutputWidth = width; frame.OutputHeight = height;
     auto now = std::chrono::steady_clock::now();
     float elapsed = fsr_test_time_.time_since_epoch().count() ? std::chrono::duration<float,std::milli>(now-fsr_test_time_).count() : 1000.f/15;
     fsr_test_time_ = now;
-    frame.milliseconds = std::clamp(elapsed, 1.f, 1000.f);
+    frame.Milliseconds = std::clamp(elapsed, 1.f, 1000.f);
     const bool dispatch_gap = fsr_dispatch_frame_ == UINT64_MAX || fsr_dispatch_frame_ + 1 != presents_;
-    frame.reset = !fsr_history_valid_ || dispatch_gap || elapsed > 1000;
-    if (frame.reset)
+    frame.Reset = !fsr_history_valid_ || dispatch_gap || elapsed > 1000;
+    if (frame.Reset)
         LOGR("FSR history reset: camera=%u dispatch-gap=%u elapsed=%.1f ms", unsigned(fsr_history_valid_), unsigned(dispatch_gap), elapsed);
     const auto& p = fsr_camera_.projection;
-    frame.near_plane = -p[4]/p[5]; frame.far_plane = -p[4]/(p[5]-1);
-    frame.vertical_fov = 2*std::atan(std::abs(p[1]));
+    frame.NearPlane = -p[4]/p[5]; frame.FarPlane = -p[4]/(p[5]-1);
+    frame.VerticalFOV = 2*std::atan(std::abs(p[1]));
     alpha.fsr_profile_width = target.w; alpha.fsr_profile_height = target.h;
-    FsrTimestamp(3, false);
-    bool dispatched = m_Upscaler->Dispatch(cl_.Get(), frame);
-    FsrTimestamp(3, true);
+    FSRTimestamp(3, false);
+    bool dispatched = m_Upscaler->dispatch(cl_.Get(), frame);
+    FSRTimestamp(3, true);
     if (!dispatched) {
-        LOGR("FSR scene dispatch failed: %s", m_Upscaler->Error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false;
+        LOGR("FSR scene dispatch failed: %s", m_Upscaler->error().c_str()); fsr_test_enabled_ = false; game::g_fsr_active = false;
     } else if (presents_ % 120 == 0) {
         Frame& slot = CurrentFrame();
         if (!slot.fsr_readback) {
@@ -2309,7 +2315,7 @@ void D3D12Backend::ScreenEffects(const State& s, Target& rt, Target& ds, const f
     float c[kAoConstants];
     OcclusionConstants(s.viewport, rect, p, c);
 #ifdef BLACK_ENABLE_FSR
-    auto jitter = FsrSceneJitter(s, &rt);
+    auto jitter = FSRSceneJitter(s, &rt);
     c[6] = jitter[0]; c[7] = jitter[1];
 #endif
     std::copy_n(p+16, 3, c+24);
@@ -2436,15 +2442,15 @@ void D3D12Backend::ScreenEffects(const State& s, Target& rt, Target& ds, const f
         cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
         Transition(frame.ray_vertices.Get(), frame.ray_vertices_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         Transition(frame.ray_count.Get(), frame.ray_count_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        DxrFrame input;
-        input.slot = uint32_t(frame_ % kFrames);
-        input.clip_vertices = frame.ray_vertices.Get(); input.capture_count = frame.ray_count.Get();
-        input.vertex_count = frame.ray_vertex_count; input.capture_stride = frame.ray_capture_stride;
-        input.geometry_ranges = frame.ray_ranges;
-        input.alpha_count = uint32_t(frame.ray_alpha_resources.size());
-        for (unsigned i = 0; i < input.alpha_count; ++i)
-            input.alpha_textures[i] = {frame.ray_alpha_resources[i].Get(), frame.ray_alpha_views[i]};
-        std::copy_n(p, 6, input.projection); std::copy_n(c+24, 3, input.settings.light_direction);
+        DXRFrame input;
+        input.Slot = uint32_t(frame_ % kFrames);
+        input.ClipVertices = frame.ray_vertices.Get(); input.CaptureCount = frame.ray_count.Get();
+        input.VertexCount = frame.ray_vertex_count; input.CaptureStride = frame.ray_capture_stride;
+        input.GeometryRanges = frame.ray_ranges;
+        input.AlphaCount = uint32_t(frame.ray_alpha_resources.size());
+        for (unsigned i = 0; i < input.AlphaCount; ++i)
+            input.AlphaTextures[i] = {frame.ray_alpha_resources[i].Get(), frame.ray_alpha_views[i]};
+        std::copy_n(p, 6, input.Projection); std::copy_n(c+24, 3, input.Settings.LightDirection);
         RasterTimestamp(1, false);
         shadow = shadow_map_.Render(dev_.Get(), cl_.Get(), input, p+20, c+40,
             effects.shader_shadow_resolution, float(effects.shader_shadow_distance), effects.shader_shadow_coverage);
@@ -2521,8 +2527,8 @@ void D3D12Backend::Occlusion(const State& s, const float p[4 * kOcclusionRects])
         temporal.stencil_view=SceneStencilSrvFormat();
         if (cap_) fprintf(cap_, "FSR checkpoint rt=%08X ds=%08X previous=%08X/%08X size=%ux%u previous-size=%ux%u after-hud=%u jitter=%.9g/%.9g\n",
             s.rt.data, s.zs.data, fsr_scene_rt_, fsr_scene_ds_, rt->w, rt->h,
-            fsr_camera_.width, fsr_camera_.height, unsigned(fsr_after_hud_), fsr_jitter_.x, fsr_jitter_.y);
-        fsr_frame_jitter_ = FsrSceneJitter(s, rt);
+            fsr_camera_.width, fsr_camera_.height, unsigned(fsr_after_hud_), fsr_jitter_.X, fsr_jitter_.Y);
+        fsr_frame_jitter_ = FSRSceneJitter(s, rt);
         temporal.jitter_x = fsr_frame_jitter_[0]; temporal.jitter_y = fsr_frame_jitter_[1];
         fsr_scene_rt_ = s.rt.data; fsr_scene_ds_ = s.zs.data;
         fsr_history_valid_ = viewport == fsr_viewport_ &&
@@ -2539,9 +2545,9 @@ void D3D12Backend::Occlusion(const State& s, const float p[4 * kOcclusionRects])
         cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
         auto previous_depth_state = ds->state;
         Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        FsrTimestamp(2, false);
+        FSRTimestamp(2, false);
         fsr_input_textures_ = fsr_inputs_.Render(cl_.Get(), temporal);
-        FsrTimestamp(2, true);
+        FSRTimestamp(2, true);
         Transition(ds->res.Get(), ds->state, previous_depth_state);
         Begin();
         bound_rt_ = bound_ds_ = nullptr;
@@ -2577,7 +2583,7 @@ void D3D12Backend::Occlusion(const State& s, const float p[4 * kOcclusionRects])
     float c[kAoConstants];
     OcclusionConstants(v, rect, p, c);
 #ifdef BLACK_ENABLE_FSR
-    auto jitter = FsrSceneJitter(s, rt);
+    auto jitter = FSRSceneJitter(s, rt);
     c[6] = jitter[0]; c[7] = jitter[1];
 #endif
     const char* entry = p[6] ? "gtao" : "occlusion";
@@ -3172,7 +3178,7 @@ bool D3D12Backend::CreateTexture(Tex& tx, const TextureDesc& d, const FormatInfo
 }
 
 void CopyLevelRows(uint8_t* out, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& fp, UINT rows, UINT64 row_size,
-                   const std::vector<uint8_t>& px, uint32_t pitch) {
+                   std::span<const uint8_t> px, uint32_t pitch) {
     uint32_t slices = fp.Footprint.Depth;
     size_t src_rows = pitch ? px.size() / pitch / std::max(slices, 1u) : 0;
     for (uint32_t z = 0; z < slices; z++) {
@@ -3187,7 +3193,7 @@ void CopyLevelRows(uint8_t* out, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& fp, U
     }
 }
 
-void D3D12Backend::UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std::vector<uint8_t>& px,
+void D3D12Backend::UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, std::span<const uint8_t> px,
                                       uint32_t pitch) {
     D3D12_RESOURCE_DESC rd = tx.res->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
@@ -3385,6 +3391,40 @@ void D3D12Backend::ReleasePackTextures() {
     pack_textures_.clear();
 }
 
+ID3D12Resource* D3D12Backend::bindVideoTexture(const TextureDesc& descriptor) {
+    if (!m_VideoProvider || descriptor.format != 0x12 || !descriptor.linear) return nullptr;
+    blackout::VideoTextureFrame frame{};
+    if (!m_VideoProvider->acquire(mem::PhysicalFromVirtual(descriptor.data), frame)) return nullptr;
+    struct FrameLease {
+        const blackout::VideoTexture& Provider;
+        ~FrameLease() { Provider.release(); }
+    } lease{*m_VideoProvider};
+    m_LastVideoPresent = presents_;
+    auto& texture = m_VideoTexture;
+    if (texture.res && frame.Serial == m_VideoSerial) return texture.res.Get();
+    if (!frame.Pixels || !frame.Width || !frame.Height || frame.Width > 8192 || frame.Height > 8192 ||
+        frame.Pitch < frame.Width * 4 || frame.Pitch > 8192 * 4) return nullptr;
+    if (texture.res && (texture.d.width != frame.Width || texture.d.height != frame.Height))
+        Release(std::move(texture.res));
+    auto state = D3D12_RESOURCE_STATE_COPY_DEST;
+    if (!texture.res) {
+        texture.fmt = DXGI_FORMAT_B8G8R8A8_UNORM;
+        texture.d.width = frame.Width;
+        texture.d.height = frame.Height;
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+        auto desc = Texture2DDesc(texture.fmt, frame.Width, frame.Height);
+        if (FAILED(dev_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr,
+                                                 IID_PPV_ARGS(&texture.res)))) return nullptr;
+    } else {
+        state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        Transition(texture.res.Get(), state, D3D12_RESOURCE_STATE_COPY_DEST);
+    }
+    UploadTextureLevel(texture, 0, 0, {frame.Pixels, std::size_t(frame.Pitch) * frame.Height}, frame.Pitch);
+    Transition(texture.res.Get(), state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    m_VideoSerial = frame.Serial;
+    return texture.res.Get();
+}
+
 ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTextures& stages) {
     TexInfo& info = stages.info[stage];
     D3D12_SHADER_RESOURCE_VIEW_DESC& sv = stages.sv[stage];
@@ -3402,6 +3442,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
     const FormatInfo& fi = Format(d.format);
     info.kind = TextureKind(d);
     info.rect = d.linear;
+    if (auto* video = bindVideoTexture(d)) return video;
 
     // rendered by the GPU: sample the target itself; DXT data loaded over a target's memory is not it
     uint64_t alt = 0;
@@ -3971,7 +4012,7 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
         reflection[9]=float(std::clamp(game::Opt().shader_reflection_steps,8u,96u));
         reflection[10]=float(std::clamp(game::Opt().shader_reflection_distance,2u,40u));
 #ifdef BLACK_ENABLE_FSR
-        auto jitter=FsrSceneJitter(s,bound_rt_);reflection[12]=jitter[0];reflection[13]=jitter[1];
+        auto jitter=FSRSceneJitter(s,bound_rt_);reflection[12]=jitter[0];reflection[13]=jitter[1];
 #endif
         for(int axis=0;axis<3;++axis) {
             for(int j=0;j<3;++j) reflection[16+axis*4+j]=reflection_view_[axis*4+j];
@@ -4015,7 +4056,7 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
 
 #ifdef BLACK_ENABLE_DXR
         if (!tg && !d.cube && !d.linear) {
-            uint64_t hash = HdTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(d.data)), LevelSize(d, 0));
+            uint64_t hash = HDTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(d.data)), LevelSize(d, 0));
             auto name = map_texture_names_.find(hash);
             if (name != map_texture_names_.end()) fprintf(cap_, " name=%s", name->second.c_str());
         }
@@ -4111,7 +4152,7 @@ bool D3D12Backend::PrepareWindowReflection(const State& s, DrawTextures& stages,
     if(!OcclusionFits(bound_rt_,bound_ds_) || !s.textures[0]) return false;
     TextureDesc texture;
     if(!Describe(s.textures[0],texture) || texture.linear || texture.cube) return false;
-    uint64_t hash=HdTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(texture.data)),LevelSize(texture,0));
+    uint64_t hash=HDTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(texture.data)),LevelSize(texture,0));
     auto material=map_texture_names_.find(hash);
     if(material==map_texture_names_.end() ||
        (material->second!="Wilderness_Env_Map" && material->second!="NC_winReflection")) return false;
@@ -4218,7 +4259,7 @@ void D3D12Backend::SetViewportScissor(const State& s, uint32_t gw) {
     D3D12_VIEWPORT vp{0, 0, W, H, 0, 1};
 #ifdef BLACK_ENABLE_FSR
     if (bound_ds_) {
-        auto jitter = FsrSceneJitter(s, bound_rt_);
+        auto jitter = FSRSceneJitter(s, bound_rt_);
         vp.TopLeftX = jitter[0]; vp.TopLeftY = jitter[1];
         if (cap_ && s.rs[kRsZEnable]) fprintf(cap_, "FSR raster rt=%08X ds=%08X jitter=%.9g/%.9g\n",
             s.rt.data, s.zs.data, jitter[0], jitter[1]);
@@ -4364,7 +4405,7 @@ bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const P
         s.textures[0] && stages.res[0] && stages.sv[0].ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D) {
         TextureDesc desc;
         if (Describe(s.textures[0], desc) && !desc.cube && !desc.linear) {
-            uint64_t hash = HdTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(desc.data)), LevelSize(desc, 0));
+            uint64_t hash = HDTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(desc.data)), LevelSize(desc, 0));
             auto name = map_texture_names_.find(hash);
             // Captured Treneska and Dockyard panes share the same sphere-map
             // vertex shader and combiner: env + specular * (1-env), vertex alpha.
@@ -4459,7 +4500,7 @@ bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const P
     // in foliage-heavy scenes even while the captured vertex count is small.
     const bool raster_capture = game::Opt().EnhancedShaders() && !RayTracingRequested();
     if (!raster_capture && (f.ray_ranges.empty() ||
-        f.ray_ranges.back().alpha != cutout || f.ray_ranges.back().glass != ray_glass_) &&
+        f.ray_ranges.back().Alpha != cutout || f.ray_ranges.back().Glass != ray_glass_) &&
         f.ray_ranges.size() >= 256) return false;
     auto capture_texture = [&](unsigned stage, size_t first, size_t limit) -> float {
         if (!s.textures[stage]) return -1;
@@ -4504,9 +4545,9 @@ bool D3D12Backend::PrepareRayCapture(const State& s, const Assembled& a, const P
         LOG_FIRST(2, "DXR: captured subtractive lightmap material");
     }
     const int material = cutout && game::Opt().EnhancedShaders() ? int(ray_material_) : -1;
-    if (!f.ray_ranges.empty() && f.ray_ranges.back().alpha == cutout &&
-        f.ray_ranges.back().glass == ray_glass_ && f.ray_ranges.back().material == material)
-        f.ray_ranges.back().count += uint32_t(n);
+    if (!f.ray_ranges.empty() && f.ray_ranges.back().Alpha == cutout &&
+        f.ray_ranges.back().Glass == ray_glass_ && f.ray_ranges.back().Material == material)
+        f.ray_ranges.back().Count += uint32_t(n);
     else {
         if (!raster_capture && f.ray_ranges.size() >= 256) return false;
         f.ray_ranges.push_back({f.ray_vertex_count, uint32_t(n), cutout, ray_glass_, material});
@@ -4527,107 +4568,107 @@ bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const floa
     Transition(f.ray_count.Get(), f.ray_count_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    DxrFrame input;
-    input.slot = uint32_t(frame_ % kFrames);
-    input.frame_number = presents_;
-    input.clip_vertices = f.ray_vertices.Get();
-    input.capture_count = f.ray_count.Get();
-    input.vertex_count = f.ray_vertex_count;
-    input.capture_stride = f.ray_capture_stride;
-    std::copy_n(projection + 12, 3, input.fog_color);
-    input.geometry_ranges = f.ray_ranges;
+    DXRFrame input;
+    input.Slot = uint32_t(frame_ % kFrames);
+    input.FrameNumber = presents_;
+    input.ClipVertices = f.ray_vertices.Get();
+    input.CaptureCount = f.ray_count.Get();
+    input.VertexCount = f.ray_vertex_count;
+    input.CaptureStride = f.ray_capture_stride;
+    std::copy_n(projection + 12, 3, input.FogColor);
+    input.GeometryRanges = f.ray_ranges;
     for (const auto& raw : f.ray_lights) {
         float v[7][4] = {};
         LightToView(raw, projection + 20, v);
-        DxrLocalLight light;
-        light.type = raw[0];
-        std::copy_n(v[0], 3, light.color);
-        std::copy_n(v[3], 3, light.position);
-        std::copy_n(v[4], 3, light.direction);
-        std::copy_n(v[5], 3, light.attenuation);
-        light.range = v[3][3];
-        light.falloff = v[4][3];
-        light.cos_inner = v[6][0]; light.cos_outer = v[6][1];
+        DXRLocalLight light;
+        light.Type = raw[0];
+        std::copy_n(v[0], 3, light.Color);
+        std::copy_n(v[3], 3, light.Position);
+        std::copy_n(v[4], 3, light.Direction);
+        std::copy_n(v[5], 3, light.Attenuation);
+        light.Range = v[3][3];
+        light.Falloff = v[4][3];
+        light.CosInner = v[6][0]; light.CosOuter = v[6][1];
         bool finite = true;
         for (const auto& row : v) for (float value : row) finite &= std::isfinite(value);
-        if (!finite || light.range <= 0 || light.falloff < 0 ||
-            light.attenuation[0] < 0 || light.attenuation[1] < 0 || light.attenuation[2] < 0 ||
-            light.attenuation[0] + light.attenuation[1] + light.attenuation[2] <= 0) continue;
-        float length = std::sqrt(light.direction[0]*light.direction[0] +
-            light.direction[1]*light.direction[1] + light.direction[2]*light.direction[2]);
-        if (light.type == 2) {
-            if (!std::isfinite(length) || length < 1e-6f || light.cos_inner < light.cos_outer) continue;
-            for (float& value : light.direction) value /= length;
+        if (!finite || light.Range <= 0 || light.Falloff < 0 ||
+            light.Attenuation[0] < 0 || light.Attenuation[1] < 0 || light.Attenuation[2] < 0 ||
+            light.Attenuation[0] + light.Attenuation[1] + light.Attenuation[2] <= 0) continue;
+        float length = std::sqrt(light.Direction[0]*light.Direction[0] +
+            light.Direction[1]*light.Direction[1] + light.Direction[2]*light.Direction[2]);
+        if (light.Type == 2) {
+            if (!std::isfinite(length) || length < 1e-6f || light.CosInner < light.CosOuter) continue;
+            for (float& value : light.Direction) value /= length;
         }
-        for (float& value : light.color) value = std::max(0.f, value);
-        if (light.color[0] + light.color[1] + light.color[2] <= 0) continue;
-        input.local_lights.push_back(light);
+        for (float& value : light.Color) value = std::max(0.f, value);
+        if (light.Color[0] + light.Color[1] + light.Color[2] <= 0) continue;
+        input.LocalLights.push_back(light);
     }
     if (cap_) fprintf(cap_, "RT native local lights: %zu collected, %zu valid\n",
-        f.ray_lights.size(), input.local_lights.size());
-    input.alpha_count = uint32_t(f.ray_alpha_resources.size());
-    for (uint32_t i = 0; i < input.alpha_count; ++i) {
-        input.alpha_textures[i] = {f.ray_alpha_resources[i].Get(), f.ray_alpha_views[i]};
+        f.ray_lights.size(), input.LocalLights.size());
+    input.AlphaCount = uint32_t(f.ray_alpha_resources.size());
+    for (uint32_t i = 0; i < input.AlphaCount; ++i) {
+        input.AlphaTextures[i] = {f.ray_alpha_resources[i].Get(), f.ray_alpha_views[i]};
         D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        bool first = input.alpha_textures[i].resource != nullptr;
-        for (uint32_t j = 0; j < i; ++j) first &= input.alpha_textures[j].resource != input.alpha_textures[i].resource;
-        if (first) Transition(input.alpha_textures[i].resource, state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        bool first = input.AlphaTextures[i].Resource != nullptr;
+        for (uint32_t j = 0; j < i; ++j) first &= input.AlphaTextures[j].Resource != input.AlphaTextures[i].Resource;
+        if (first) Transition(input.AlphaTextures[i].Resource, state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
-    input.depth = ds.res.Get();
-    input.depth_format = SceneDepthSrvFormat();
-    input.color = rt.res.Get();
-    input.color_format = rt.fmt;
-    input.width = rt.w;
-    input.height = rt.h;
-    input.samples = Ms(rt);
-    std::copy_n(projection, 6, input.projection);
+    input.Depth = ds.res.Get();
+    input.DepthFormat = SceneDepthSrvFormat();
+    input.Color = rt.res.Get();
+    input.ColorFormat = rt.fmt;
+    input.Width = rt.w;
+    input.Height = rt.h;
+    input.Samples = Ms(rt);
+    std::copy_n(projection, 6, input.Projection);
     D3D12_RECT rect = ViewRect(s.viewport, rt);
-    input.viewport[0] = float(rect.left);
-    input.viewport[1] = float(rect.top);
-    input.viewport[2] = float(rect.right - rect.left);
-    input.viewport[3] = float(rect.bottom - rect.top);
+    input.Viewport[0] = float(rect.left);
+    input.Viewport[1] = float(rect.top);
+    input.Viewport[2] = float(rect.right - rect.left);
+    input.Viewport[3] = float(rect.bottom - rect.top);
 #ifdef BLACK_ENABLE_FSR
-    auto jitter = FsrSceneJitter(s, &rt);
-    input.jitter[0] = jitter[0]; input.jitter[1] = jitter[1];
+    auto jitter = FSRSceneJitter(s, &rt);
+    input.Jitter[0] = jitter[0]; input.Jitter[1] = jitter[1];
 #endif
-    input.min_depth = s.viewport.min_z;
-    input.max_depth = s.viewport.max_z;
+    input.MinDepth = s.viewport.min_z;
+    input.MaxDepth = s.viewport.max_z;
     const auto& o = game::Opt();
     static const bool profile_rays = std::getenv("BLACK_DXR_PROFILE") != nullptr;
-    input.capture_timing = cap_ != nullptr;
-    if (profile_rays || input.capture_timing) queue_->GetTimestampFrequency(&input.timestamp_frequency);
+    input.CaptureTiming = cap_ != nullptr;
+    if (profile_rays || input.CaptureTiming) queue_->GetTimestampFrequency(&input.TimestampFrequency);
     if (cap_) fprintf(cap_, "RT timing frame=%llu (GPU results follow in logs/black.log)\n",
-        (unsigned long long)input.frame_number);
+        (unsigned long long)input.FrameNumber);
     if (presents_ % 120 == 0) {
         size_t materials = std::count_if(f.ray_alpha_resources.begin(), f.ray_alpha_resources.end(),
             [](const auto& resource) { return resource.Get() != nullptr; });
-        LOGR("DXR materials: %zu textures, capture stride %u", materials, input.capture_stride);
+        LOGR("DXR materials: %zu textures, capture stride %u", materials, input.CaptureStride);
     }
-    input.settings.ambient_occlusion = o.raytraced_ao;
-    input.settings.reflections = o.raytraced_reflections;
-    input.settings.shadows = o.raytraced_shadows;
-    input.settings.volumetrics = o.raytraced_volumetrics;
-    input.settings.volume_intensity = o.raytracing_volume_intensity;
-    input.settings.volume_density = o.raytracing_volume_density;
-    input.settings.volume_distance = o.raytracing_volume_distance;
-    input.settings.global_illumination = o.raytraced_gi;
-    input.settings.gi_samples = o.raytracing_quality == 0 ? 1 : (o.raytracing_quality == 1 ? 2 : 4);
-    input.settings.debug_view = o.raytracing_debug;
-    input.settings.shadow_samples = o.raytracing_quality == 0 ? 4 : (o.raytracing_quality == 1 ? 8 : 16);
-    input.settings.volume_steps = o.raytracing_quality == 0 ? 12 : (o.raytracing_quality == 1 ? 24 : 32);
-    input.settings.sun_angular_radius = o.raytracing_sun_angular_radius * 0.01745329252f;
+    input.Settings.AmbientOcclusion = o.raytraced_ao;
+    input.Settings.Reflections = o.raytraced_reflections;
+    input.Settings.Shadows = o.raytraced_shadows;
+    input.Settings.Volumetrics = o.raytraced_volumetrics;
+    input.Settings.VolumeIntensity = o.raytracing_volume_intensity;
+    input.Settings.VolumeDensity = o.raytracing_volume_density;
+    input.Settings.VolumeDistance = o.raytracing_volume_distance;
+    input.Settings.GlobalIllumination = o.raytraced_gi;
+    input.Settings.GISamples = o.raytracing_quality == 0 ? 1 : (o.raytracing_quality == 1 ? 2 : 4);
+    input.Settings.DebugView = o.raytracing_debug;
+    input.Settings.ShadowSamples = o.raytracing_quality == 0 ? 4 : (o.raytracing_quality == 1 ? 8 : 16);
+    input.Settings.VolumeSteps = o.raytracing_quality == 0 ? 12 : (o.raytracing_quality == 1 ? 24 : 32);
+    input.Settings.SunAngularRadius = o.raytracing_sun_angular_radius * 0.01745329252f;
     const float warm[3] = {1.0f, 0.85f, 0.60f};
-    for (int i = 0; i < 3; ++i) input.settings.sun_color[i] = o.raytracing_sun_color ? warm[i] : 1.0f;
-    input.settings.downsample = o.raytracing_quality == 2 ? 1 : 2;
+    for (int i = 0; i < 3; ++i) input.Settings.SunColor[i] = o.raytracing_sun_color ? warm[i] : 1.0f;
+    input.Settings.Downsample = o.raytracing_quality == 2 ? 1 : 2;
     // Keep Quality surface detail while tracing smooth fog on a half-resolution grid.
-    input.settings.volume_downsample = o.raytracing_quality == 2 ? 2 : 0;
-    input.settings.samples = o.raytracing_quality == 0 ? 4 : (o.raytracing_quality == 1 ? 6 : 8);
+    input.Settings.VolumeDownsample = o.raytracing_quality == 2 ? 2 : 0;
+    input.Settings.Samples = o.raytracing_quality == 0 ? 4 : (o.raytracing_quality == 1 ? 6 : 8);
     // Only the camera-begin-update view is valid here: later draws can replace
     // SetTransform(view) with weapon/HUD transforms. d3d8.cpp caches that camera.
-    if (projection[19] != 0) std::copy_n(projection + 16, 3, input.settings.light_direction);
+    if (projection[19] != 0) std::copy_n(projection + 16, 3, input.Settings.LightDirection);
     else {
-        input.settings.shadows = false;
-        input.settings.volumetrics = false;
+        input.Settings.Shadows = false;
+        input.Settings.Volumetrics = false;
     }
     int mission = int(projection[36]);
     ray_mission_ = mission;
@@ -4656,18 +4697,18 @@ bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const floa
     }
     bool moon = false;
     if (projection[19] != 0)
-        d3d::MapLightDirection(map->second, projection + 20, input.settings.light_direction, &moon);
+        d3d::MapLightDirection(map->second, projection + 20, input.Settings.LightDirection, &moon);
     if (moon) {
         // Artistic moonlight exposure, not radiance recovered from the map.
         // Preserve the user's intensity control as a multiplier for night scenes.
-        input.settings.volume_intensity *= 0.3f;
+        input.Settings.VolumeIntensity *= 0.3f;
         const float cold[3] = {0.55f, 0.70f, 1.0f};
         if (o.raytracing_sun_color)
-            std::copy_n(cold, 3, input.settings.sun_color);
+            std::copy_n(cold, 3, input.Settings.SunColor);
     }
 #ifdef BLACK_ENABLE_FSR
-    if(fsr_test_enabled_ && input.settings.reflections && input.settings.debug_view==0 &&
-       std::any_of(f.ray_ranges.begin(),f.ray_ranges.end(),[](const auto& range){return range.glass;}) &&
+    if(fsr_test_enabled_ && input.Settings.Reflections && input.Settings.DebugView==0 &&
+       std::any_of(f.ray_ranges.begin(),f.ray_ranges.end(),[](const auto& range){return range.Glass;}) &&
        f.fsr_alpha_end==presents_ && f.fsr_alpha_rt==rt.data && f.fsr_reactive &&
        f.fsr_reactive->GetDesc().Width==rt.w && f.fsr_reactive->GetDesc().Height==rt.h) {
         if(!f.fsr_ray_reactive || f.fsr_ray_reactive->GetDesc().Width!=rt.w || f.fsr_ray_reactive->GetDesc().Height!=rt.h) {
@@ -4685,22 +4726,22 @@ bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const floa
         if(f.fsr_ray_reactive && f.fsr_ray_reactive->GetDesc().Width==rt.w && f.fsr_ray_reactive->GetDesc().Height==rt.h) {
             Transition(f.fsr_reactive.Get(),f.fsr_reactive_state,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             Transition(f.fsr_ray_reactive.Get(),f.fsr_ray_reactive_state,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            input.reactive=f.fsr_reactive.Get();input.reactive_output=f.fsr_ray_reactive.Get();
+            input.Reactive=f.fsr_reactive.Get();input.ReactiveOutput=f.fsr_ray_reactive.Get();
         }
     }
 #endif
     ID3D12Resource* result = m_RayPass->render(cl_.Get(), input);
 #ifdef BLACK_ENABLE_FSR
-    if(result && input.reactive_output) {
+    if(result && input.ReactiveOutput) {
         Transition(f.fsr_ray_reactive.Get(),f.fsr_ray_reactive_state,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         f.fsr_ray_reactive_frame=presents_;
     }
 #endif
-    for (uint32_t i = 0; i < input.alpha_count; ++i) {
+    for (uint32_t i = 0; i < input.AlphaCount; ++i) {
         D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        bool first = input.alpha_textures[i].resource != nullptr;
-        for (uint32_t j = 0; j < i; ++j) first &= input.alpha_textures[j].resource != input.alpha_textures[i].resource;
-        if (first) Transition(input.alpha_textures[i].resource, state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        bool first = input.AlphaTextures[i].Resource != nullptr;
+        for (uint32_t j = 0; j < i; ++j) first &= input.AlphaTextures[j].Resource != input.AlphaTextures[i].Resource;
+        if (first) Transition(input.AlphaTextures[i].Resource, state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     }
     Transition(f.ray_count.Get(), f.ray_count_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     cl_->CopyBufferRegion(f.ray_readback.Get(), 0, f.ray_count.Get(), 0, 8);
@@ -4711,8 +4752,8 @@ bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const floa
     Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     if (!result) return false;
-    if (cap_ && (input.settings.debug_view == 4 || input.settings.debug_view == 5 ||
-                 (input.settings.debug_view >= 7 && input.settings.debug_view <= 11))) {
+    if (cap_ && (input.Settings.DebugView == 4 || input.Settings.DebugView == 5 ||
+                 (input.Settings.DebugView >= 7 && input.Settings.DebugView <= 11))) {
         // Capture the isolated lighting before later guest effects/HUD can mix
         // other scene color back in. Gain is diagnostic only, never displayed.
         D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -4722,7 +4763,7 @@ bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const floa
         image.mul = 8;
         CapSave(image, "rt_lighting_gain8");
     }
-    if ((input.settings.volumetrics && input.settings.debug_view == 0) || input.settings.debug_view == 4)
+    if ((input.Settings.Volumetrics && input.Settings.DebugView == 0) || input.Settings.DebugView == 4)
         volumetric_frame_ = presents_;
     auto view = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_);
     cl_->OMSetRenderTargets(1, &view, FALSE, nullptr);
@@ -4733,10 +4774,10 @@ bool D3D12Backend::RayEffects(const State& s, Target& rt, Target& ds, const floa
     if (presents_ % 120 == 0)
         LOGR("DXR: frame %llu, up to %u triangles, AO=%u reflections=%u shadows=%u GI=%u shafts=%u debug=%u, scale=1/%u rays=%u light=%.3f,%.3f,%.3f",
              (unsigned long long)presents_, f.ray_vertex_count / 3,
-             unsigned(input.settings.ambient_occlusion), unsigned(input.settings.reflections), unsigned(input.settings.shadows),
-             unsigned(input.settings.global_illumination), unsigned(input.settings.volumetrics), input.settings.debug_view,
-             input.settings.downsample, input.settings.samples, input.settings.light_direction[0],
-             input.settings.light_direction[1], input.settings.light_direction[2]);
+             unsigned(input.Settings.AmbientOcclusion), unsigned(input.Settings.Reflections), unsigned(input.Settings.Shadows),
+             unsigned(input.Settings.GlobalIllumination), unsigned(input.Settings.Volumetrics), input.Settings.DebugView,
+             input.Settings.Downsample, input.Settings.Samples, input.Settings.LightDirection[0],
+             input.Settings.LightDirection[1], input.Settings.LightDirection[2]);
     return true;
 }
 #endif
@@ -4908,7 +4949,7 @@ void D3D12Backend::CollectBulb(const State& s,const Assembled& a,uint64_t key) {
     if(key!=0xF3B3FC26771C0F72ull||!(a.regs&1))return;
     TextureDesc texture;
     if(!s.textures[0]||!Describe(s.textures[0],texture)||texture.linear||texture.cube) return;
-    auto name=map_texture_names_.find(HdTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(texture.data)),LevelSize(texture,0)));
+    auto name=map_texture_names_.find(HDTextureHash(static_cast<const uint8_t*>(kernel::HostPtr(texture.data)),LevelSize(texture,0)));
     if(name==map_texture_names_.end()||name->second!="Bulb") return;
     uint32_t count=a.index_count?a.index_count:a.draw_count;
     if(!count||count>256) return;
@@ -5974,10 +6015,10 @@ void D3D12Backend::ResetFrame() {
     fsr_jitter_ = {};
     static const bool jitter_requested = std::getenv("BLACK_FSR_JITTER") != nullptr;
     if ((jitter_requested || fsr_quality_) && fsr_test_enabled_ && fsr_test_width_) {
-        if (!m_Upscaler->Jitter(presents_, fsr_jitter_)) LOGR("FSR jitter: %s", m_Upscaler->Error().c_str());
+        if (!m_Upscaler->jitter(presents_, fsr_jitter_)) LOGR("FSR jitter: %s", m_Upscaler->error().c_str());
         else if (presents_ % 120 == 0)
             LOGR("FSR jitter frame %llu: %.6f %.6f (%u phases)", (unsigned long long)presents_,
-                 fsr_jitter_.x, fsr_jitter_.y, fsr_jitter_.phases);
+                 fsr_jitter_.X, fsr_jitter_.Y, fsr_jitter_.Phases);
     }
     if (f.fsr_readback_pending) {
         void* mapped = nullptr; D3D12_RANGE read{0,16*256};
@@ -6149,6 +6190,12 @@ void D3D12Backend::Present(const Surface& front) {
 }
 
 void D3D12Backend::ApplySettings() {
+    auto video = mods::Service<blackout::VideoTexture>(blackout::VideoTextureService);
+    if (m_VideoTexture.res && (video != m_VideoProvider || presents_ - m_LastVideoPresent > 3)) {
+        Release(std::move(m_VideoTexture.res));
+        m_VideoSerial = 0;
+    }
+    m_VideoProvider = std::move(video);
     auto textureProvider = mods::Service<mods::TextureProvider>("graphics.hdtextures.1");
     bool texturesChanged = texturedumper::Update();
     if (texturesChanged || textureProvider != m_TextureProvider) {

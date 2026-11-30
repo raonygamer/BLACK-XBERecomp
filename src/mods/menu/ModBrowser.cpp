@@ -48,7 +48,7 @@ void ModBrowser::scroll(bool down) {
     if (!down && Scroll) --Scroll;
 }
 
-void ModBrowser::Place(std::uint32_t clip, float x, float y, float scale) {
+void ModBrowser::place(std::uint32_t clip, float x, float y, float scale) {
     if (!clip) return;
     using namespace kernel;
     // Convert from stage to parent space, including the authored pauses' and frontend's transforms.

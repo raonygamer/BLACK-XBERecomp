@@ -4,7 +4,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
-#include "d3d/texture_pack_map.h"
+#include "d3d/HDTextureMap.hpp"
 
 namespace d3d {
 // Asset names for diagnostics only; a name is not a material classification.
@@ -33,7 +33,7 @@ inline std::unordered_map<uint64_t,std::string> ReadMapTextureNames(std::span<co
         const char* name=reinterpret_cast<const char*>(bytes.data()+texture+0x44);
         size_t length=0;while(length<32&&name[length]>=32&&name[length]<=126)++length;
         if(!length||length==32||name[length])continue;
-        uint64_t hash=gpu::HdTextureHash(bytes.data()+data,size);
+        uint64_t hash=gpu::HDTextureHash(bytes.data()+data,size);
         if(!hash)continue;
         auto [entry,inserted]=names.try_emplace(hash,std::string(name,length));
         if(!inserted&&entry->second!=std::string(name,length))entry->second="(multiple asset names)";

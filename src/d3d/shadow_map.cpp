@@ -114,9 +114,9 @@ struct ShadowMap::Impl {
 ShadowMap::ShadowMap():impl_(std::make_unique<Impl>()){}
 ShadowMap::~ShadowMap()=default;
 ID3D12Resource* ShadowMap::Render(ID3D12Device* device,ID3D12GraphicsCommandList* cl,
-    const DxrFrame& in,const float view[16],float output[24], unsigned resolution, float distance, unsigned coverage) {
-    auto& p=*impl_;if(!in.clip_vertices||!in.capture_count||!in.vertex_count||in.capture_stride<32||!p.Init(device))return nullptr;
-    const unsigned slot=in.slot%3;
+    const DXRFrame& in,const float view[16],float output[24], unsigned resolution, float distance, unsigned coverage) {
+    auto& p=*impl_;if(!in.ClipVertices||!in.CaptureCount||!in.VertexCount||in.CaptureStride<32||!p.Init(device))return nullptr;
+    const unsigned slot=in.Slot%3;
     const unsigned size=std::clamp(resolution,512u,4096u);
     if(p.maps[slot] && p.maps[slot]->GetDesc().Width!=size) p.maps[slot].Reset();
     if(!p.maps[slot]) {
@@ -129,23 +129,23 @@ ID3D12Resource* ShadowMap::Render(ID3D12Device* device,ID3D12GraphicsCommandList
         p.states[slot]=D3D12_RESOURCE_STATE_DEPTH_WRITE;
     }
     float light[3]{},camera[3]{};
-    for(int i=0;i<3;++i){for(int j=0;j<3;++j)light[i]+=view[i*4+j]*in.settings.light_direction[j];camera[i]=-Dot(view+i*4,view+12);}
+    for(int i=0;i<3;++i){for(int j=0;j<3;++j)light[i]+=view[i*4+j]*in.Settings.LightDirection[j];camera[i]=-Dot(view+i*4,view+12);}
     if(!Normalize(light))return nullptr;
     float seed[3]={0,1,0};if(std::abs(light[1])>.95f){seed[0]=1;seed[1]=0;}
     float right[3],up[3];Cross(seed,light,right);Normalize(right);Cross(light,right,up);
     float axes[3][3]={};for(int i=0;i<3;++i){axes[0][i]=right[i];axes[1][i]=up[i];axes[2][i]=-light[i];}
     struct Constants{float projection[4],depth[4],rows[12];uint32_t info[4];} c{};
-    std::copy_n(in.projection,4,c.projection);c.depth[0]=in.projection[4];c.depth[1]=in.projection[5];
-    c.info[0]=in.vertex_count;c.info[1]=in.capture_stride/16;c.info[2]=in.alpha_count;c.info[3]=std::clamp(coverage,5u,90u);
+    std::copy_n(in.Projection,4,c.projection);c.depth[0]=in.Projection[4];c.depth[1]=in.Projection[5];
+    c.info[0]=in.VertexCount;c.info[1]=in.CaptureStride/16;c.info[2]=in.AlphaCount;c.info[3]=std::clamp(coverage,5u,90u);
     auto cpu=p.heap->GetCPUDescriptorHandleForHeapStart();cpu.ptr+=size_t(slot)*kDescriptors*p.increment;
     auto at=[&](unsigned i){auto h=cpu;h.ptr+=size_t(i)*p.increment;return h;};
     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.ViewDimension=D3D12_SRV_DIMENSION_BUFFER;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srv.Buffer.NumElements=in.vertex_count*(in.capture_stride/16);srv.Buffer.StructureByteStride=16;
-    device->CreateShaderResourceView(in.clip_vertices,&srv,at(0));
+    srv.Buffer.NumElements=in.VertexCount*(in.CaptureStride/16);srv.Buffer.StructureByteStride=16;
+    device->CreateShaderResourceView(in.ClipVertices,&srv,at(0));
     srv.Format=DXGI_FORMAT_R32_TYPELESS;srv.Buffer.NumElements=2;srv.Buffer.StructureByteStride=0;srv.Buffer.Flags=D3D12_BUFFER_SRV_FLAG_RAW;
-    device->CreateShaderResourceView(in.capture_count,&srv,at(1));
+    device->CreateShaderResourceView(in.CaptureCount,&srv,at(1));
     for(unsigned i=0;i<kDxrAlphaTextures;++i){
-        if(i<in.alpha_count&&in.alpha_textures[i].resource)device->CreateShaderResourceView(in.alpha_textures[i].resource,&in.alpha_textures[i].view,at(2+i));
+        if(i<in.AlphaCount&&in.AlphaTextures[i].Resource)device->CreateShaderResourceView(in.AlphaTextures[i].Resource,&in.AlphaTextures[i].View,at(2+i));
         else{D3D12_SHADER_RESOURCE_VIEW_DESC null{};null.Format=DXGI_FORMAT_R8G8B8A8_UNORM;null.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;null.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;null.Texture2D.MipLevels=1;device->CreateShaderResourceView(nullptr,&null,at(2+i));}
     }
     Barrier(cl,p.maps[slot].Get(),p.states[slot],D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -168,13 +168,13 @@ ID3D12Resource* ShadowMap::Render(ID3D12Device* device,ID3D12GraphicsCommandList
         auto dsv=p.dsv->GetCPUDescriptorHandleForHeapStart();dsv.ptr+=size_t(slot*2+cascade)*p.depth_increment;
         D3D12_DEPTH_STENCIL_VIEW_DESC dd{};dd.Format=DXGI_FORMAT_D32_FLOAT;dd.ViewDimension=D3D12_DSV_DIMENSION_TEXTURE2DARRAY;dd.Texture2DArray.ArraySize=1;dd.Texture2DArray.FirstArraySlice=cascade;
         device->CreateDepthStencilView(p.maps[slot].Get(),&dd,dsv);cl->OMSetRenderTargets(0,nullptr,FALSE,&dsv);cl->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
-        for(const auto& range:in.geometry_ranges) {
-            if(range.glass)continue;
+        for(const auto& range:in.GeometryRanges) {
+            if(range.Glass)continue;
             auto texture=gpu;
-            texture.ptr+=size_t(2+std::max(0,range.material))*p.increment;
+            texture.ptr+=size_t(2+std::max(0,range.Material))*p.increment;
             cl->SetGraphicsRootDescriptorTable(2,texture);
-            cl->SetPipelineState(range.alpha?p.cutout.Get():p.opaque.Get());
-            cl->DrawInstanced(range.count,1,range.first,0);
+            cl->SetPipelineState(range.Alpha?p.cutout.Get():p.opaque.Get());
+            cl->DrawInstanced(range.Count,1,range.First,0);
         }
     }
     cl->OMSetRenderTargets(0,nullptr,FALSE,nullptr);

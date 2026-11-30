@@ -241,7 +241,7 @@ void Follow(const Page& p, uint32_t selector = 0, uint32_t focus = 0) {
             const auto& bounds = p.BackdropBounds;
             const float width = 640.f + 2*inset;
             const float scale = std::max(width/(bounds[2]-bounds[0]), 480.f/(bounds[3]-bounds[1]));
-            mods::ModBrowser::Place(p.Backdrop, 320.f-scale*(bounds[0]+bounds[2])*.5f,
+            mods::ModBrowser::place(p.Backdrop, 320.f-scale*(bounds[0]+bounds[2])*.5f,
                                     240.f-scale*(bounds[1]+bounds[3])*.5f, scale);
         }
         const float right = 300.f;
@@ -251,8 +251,8 @@ void Follow(const Page& p, uint32_t selector = 0, uint32_t focus = 0) {
             std::memcpy(HostPtr(clip + flash::kClipColours), HostPtr(p.lead + flash::kClipColours),
                         flash::kColoursSize);
             if (!p.Fade.leaving()) G<float>(clip + flash::kClipColours) = 1.f;
-            mods::ModBrowser::Place(clip, x, y, scale);
-            if (selector && clip == focus) mods::ModBrowser::Place(selector, x, y, scale);
+            mods::ModBrowser::place(clip, x, y, scale);
+            if (selector && clip == focus) mods::ModBrowser::place(selector, x, y, scale);
         };
         for (size_t i = 0; i < p.slots; ++i) {
             place(p.name[i], left, 108.f + 27.f*i, 1.f);
@@ -430,7 +430,7 @@ bool Rows(X86Context& ctx, uint32_t root, uint32_t holder, uint32_t menu) {
         auto panel = flash::ChildAtDepth(main, 122);
         auto artwork = flash::ChildAtDepth(panel, 1);
         if (flash::Type(panel) == flash::kSprite && !*flash::Name(panel) && artwork) {
-            mods::ModBrowser::Place(artwork, 0, 0, 1);
+            mods::ModBrowser::place(artwork, 0, 0, 1);
             game::ClipBox(ctx, artwork, p.BackdropBounds, true);
             if (p.BackdropBounds[2] > p.BackdropBounds[0] && p.BackdropBounds[3] > p.BackdropBounds[1]) {
                 p.Backdrop = artwork;

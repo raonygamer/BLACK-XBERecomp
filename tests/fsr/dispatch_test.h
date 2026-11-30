@@ -13,7 +13,7 @@ inline float Half(uint16_t h) {
     value = exp == 31 ? INFINITY : (exp ? std::ldexp(1 + value, int(exp)-15) : std::ldexp(value,-14));
     return h & 0x8000 ? -value : value;
 }
-inline bool Dispatch(ID3D12Device* device, gpu::FsrUpscaler& upscaler, uint64_t version) {
+inline bool Dispatch(ID3D12Device* device, gpu::FSRUpscaler& upscaler, uint64_t version) {
     ComPtr<ID3D12CommandQueue> queue;
     D3D12_COMMAND_QUEUE_DESC q{};Check(device->CreateCommandQueue(&q,IID_PPV_ARGS(&queue)));
     ComPtr<ID3D12CommandAllocator> allocator;Check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)));
@@ -108,21 +108,21 @@ inline bool Dispatch(ID3D12Device* device, gpu::FsrUpscaler& upscaler, uint64_t 
             list->ClearRenderTargetView(opaque_rtv,changed,1,&patch);
         }
         barrier(opaque.Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        if(frame==0) upscaler.ResetContext(); // Mask generation precedes context creation in the game.
-        if(frame==0 && upscaler.GenerateReactive(list.Get(),opaque.Get(),color.Get(),opaque.Get(),256,144)) {
+        if(frame==0) upscaler.resetContext(); // Mask generation precedes context creation in the game.
+        if(frame==0 && upscaler.generateReactive(list.Get(),opaque.Get(),color.Get(),opaque.Get(),256,144)) {
             puts("Accepted aliased reactive output"); return false;
         }
-        if(frame==0 && (upscaler.GenerateReactive(list.Get(),opaque.Get(),color.Get(),reactive.Get(),256,144,3) ||
-                        upscaler.GenerateReactive(list.Get(),opaque.Get(),color.Get(),reactive.Get(),1024,144))) {
+        if(frame==0 && (upscaler.generateReactive(list.Get(),opaque.Get(),color.Get(),reactive.Get(),256,144,3) ||
+                        upscaler.generateReactive(list.Get(),opaque.Get(),color.Get(),reactive.Get(),1024,144))) {
             puts("Accepted invalid reactive size or slot"); return false;
         }
-        if(!upscaler.GenerateReactive(list.Get(),opaque.Get(),color.Get(),reactive.Get(),256,144,frame%3)) {
-            printf("Reactive generation failed: %s\n",upscaler.Error().c_str()); return false;
+        if(!upscaler.generateReactive(list.Get(),opaque.Get(),color.Get(),reactive.Get(),256,144,frame%3)) {
+            printf("Reactive generation failed: %s\n",upscaler.error().c_str()); return false;
         }
         barrier(reactive.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT reactive_fp{};
         read_texture(reactive.Get(),reactive_readback,reactive_fp);
-        if(frame==0 && !upscaler.Configure(version,256,144,512,288)) return false;
+        if(frame==0 && !upscaler.configure(version,256,144,512,288)) return false;
         gpu::TemporalInputFrame temporal;
         temporal.frame=frame;temporal.depth=depth.Get();temporal.depth_view=DXGI_FORMAT_R32_FLOAT;
         if(frame==5)temporal.depth=depth_ms.Get();
@@ -130,9 +130,9 @@ inline bool Dispatch(ID3D12Device* device, gpu::FsrUpscaler& upscaler, uint64_t 
         temporal.width=256;temporal.height=144;temporal.viewport={0,0,256,144};
         temporal.history_valid=frame!=3;temporal.min_depth=.2f;temporal.max_depth=1;
         for(unsigned i=0;i<4;++i)temporal.reprojection[i*5]=temporal.sky_reprojection[i*5]=1;
-        gpu::FsrJitter jitter;
-        if(!upscaler.Jitter(frame,jitter)){printf("Jitter query failed: %s\n",upscaler.Error().c_str());return false;}
-        temporal.jitter_x=jitter.x;temporal.jitter_y=jitter.y;
+        gpu::FSRJitter jitter;
+        if(!upscaler.jitter(frame,jitter)){printf("Jitter query failed: %s\n",upscaler.error().c_str());return false;}
+        temporal.jitter_x=jitter.X;temporal.jitter_y=jitter.Y;
         if(frame>0){temporal.reprojection[12]=.125f;temporal.reprojection[13]=.25f;}
         if(frame==2)temporal.viewport={16,8,224,128};
         if(frame==4){
@@ -146,22 +146,22 @@ inline bool Dispatch(ID3D12Device* device, gpu::FsrUpscaler& upscaler, uint64_t 
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT motion_fp{},depth_fp{},composition_fp{};
         read_texture(generated.composition,composition_readback,composition_fp);
         read_texture(generated.motion,motion_readback,motion_fp);read_texture(generated.depth,depth_readback,depth_fp);
-        gpu::FsrFrame dispatch;
-        dispatch.jitter_x=jitter.x;dispatch.jitter_y=jitter.y;
-        dispatch.color=color.Get();dispatch.depth=generated.depth;dispatch.motion=generated.motion;dispatch.output=output.Get();dispatch.composition=generated.composition;dispatch.reactive=reactive.Get();
-        dispatch.width=256;dispatch.height=144;dispatch.output_width=512;dispatch.output_height=288;
-        dispatch.milliseconds=1000.f/15;dispatch.reset=frame==0;
-        dispatch.sharpness=frame%3==0 ? 0.f : frame%3==1 ? .5f : 1.f;
-        dispatch.near_plane=0.1f;dispatch.far_plane=100;dispatch.vertical_fov=1;
+        gpu::FSRFrame dispatch;
+        dispatch.JitterX=jitter.X;dispatch.JitterY=jitter.Y;
+        dispatch.Color=color.Get();dispatch.Depth=generated.depth;dispatch.Motion=generated.motion;dispatch.Output=output.Get();dispatch.Composition=generated.composition;dispatch.Reactive=reactive.Get();
+        dispatch.Width=256;dispatch.Height=144;dispatch.OutputWidth=512;dispatch.OutputHeight=288;
+        dispatch.Milliseconds=1000.f/15;dispatch.Reset=frame==0;
+        dispatch.Sharpness=frame%3==0 ? 0.f : frame%3==1 ? .5f : 1.f;
+        dispatch.NearPlane=0.1f;dispatch.FarPlane=100;dispatch.VerticalFOV=1;
         if(frame==0) {
-            auto invalid=dispatch;invalid.width=1024;
-            if(upscaler.Dispatch(list.Get(),invalid)){puts("Accepted oversized FSR input");return false;}
-            invalid=dispatch;invalid.sharpness=NAN;
-            if(upscaler.Dispatch(list.Get(),invalid)){puts("Accepted non-finite FSR sharpness");return false;}
-            invalid=dispatch;invalid.vertical_fov=NAN;
-            if(upscaler.Dispatch(list.Get(),invalid)){puts("Accepted invalid FSR camera");return false;}
+            auto invalid=dispatch;invalid.Width=1024;
+            if(upscaler.dispatch(list.Get(),invalid)){puts("Accepted oversized FSR input");return false;}
+            invalid=dispatch;invalid.Sharpness=NAN;
+            if(upscaler.dispatch(list.Get(),invalid)){puts("Accepted non-finite FSR sharpness");return false;}
+            invalid=dispatch;invalid.VerticalFOV=NAN;
+            if(upscaler.dispatch(list.Get(),invalid)){puts("Accepted invalid FSR camera");return false;}
         }
-        if(!upscaler.Dispatch(list.Get(),dispatch)){printf("Dispatch failed: %s\n",upscaler.Error().c_str());return false;}
+        if(!upscaler.dispatch(list.Get(),dispatch)){printf("Dispatch failed: %s\n",upscaler.error().c_str());return false;}
         barrier(output.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
         D3D12_TEXTURE_COPY_LOCATION src{};src.pResource=output.Get();src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         D3D12_TEXTURE_COPY_LOCATION dst{};dst.pResource=readback.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;dst.PlacedFootprint=footprint;

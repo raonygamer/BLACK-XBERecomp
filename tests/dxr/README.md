@@ -1,6 +1,6 @@
 # DXR GPU regression test
 
-This standalone test needs no game assets. It runs the actual `DxrEffects` module
+This standalone test needs no game assets. It runs the actual `DXREffects` module
 on the GPU and reads back its RGBA16F output. The fixture has a flat surface and
 a closer red quad, with matching D24S8 depth and color buffers. Its captured
 triangles build real BLAS/TLAS acceleration structures.

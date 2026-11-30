@@ -4,8 +4,8 @@
 
 namespace mods {
 struct LoadPlan {
-    std::vector<std::string> order;
-    std::map<std::string, std::string> errors;
+    std::vector<std::string> Order;
+    std::map<std::string, std::string> Errors;
 };
 LoadPlan Plan(const std::map<std::string, const Manifest*>& available);
 }

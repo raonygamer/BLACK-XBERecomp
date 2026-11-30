@@ -14,6 +14,7 @@ foreach(entry ConvertVertices TraceEffects TraceVolume CompositeEffects ResolveV
         DEPENDS "${BLACK_ROOT}/../blackout-graphics/src/raytracing/RayTracing.hlsl" VERBATIM)
 endforeach()
 add_executable(dxr_test dxr_test.cpp "${BLACK_ROOT}/../blackout-graphics/src/raytracing/DXRRenderer.cpp"
+    "${BLACK_ROOT}/../blackout-graphics/src/raytracing/DXRResources.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/ConvertVertices.h" "${CMAKE_CURRENT_BINARY_DIR}/TraceEffects.h"
     "${CMAKE_CURRENT_BINARY_DIR}/TraceVolume.h" "${CMAKE_CURRENT_BINARY_DIR}/CompositeEffects.h" "${CMAKE_CURRENT_BINARY_DIR}/ResolveVolume.h")
 target_include_directories(dxr_test PRIVATE "${BLACK_ROOT}/src" "${XBE_SDK_DIR}/runtime"

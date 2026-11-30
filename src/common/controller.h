@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 #include "core/input.h"
-#include "common/weapon_triggers.h"
+#include "common/input/TriggerProfile.hpp"
 
 namespace controller {
 inline constexpr char kDefault[] = "0123456789abcdef";
