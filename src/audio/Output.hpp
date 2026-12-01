@@ -19,7 +19,7 @@ namespace audio
         BackRight,
     };
 
-    // starts the platform output, which pulls interleaved float frames of kChannels from render.
+    // The platform output pulls interleaved six-channel float frames from render.
     // Returns once the device is open and IsSurround is known.
     void startOutput(std::function<void(float* out, uint32_t frames)> render);
 

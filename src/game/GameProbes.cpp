@@ -24,11 +24,11 @@ namespace
     };
 }
 
-#define BLACKOUT_PROBE(ReturnType, Name, Result)       \
-    ReturnType Name(X86Context& cpu, std::uint8_t*)    \
-    {                                                  \
-        static thread_local ProbeSlot slot;            \
-        Result slot.invoke("guest.probe." #Name, cpu); \
+#define BLACKOUT_PROBE(ReturnType, Name, Result)         \
+    ReturnType Name(X86Context& cpu, std::uint8_t*)      \
+    {                                                    \
+        static thread_local ProbeSlot s_Slot;            \
+        Result s_Slot.invoke("guest.probe." #Name, cpu); \
     }
 BLACKOUT_PROBE(void, DistanceShorter, )
 BLACKOUT_PROBE(void, DistanceShorterSquared, )

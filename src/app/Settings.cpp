@@ -140,9 +140,9 @@ namespace app
     {
         struct Key
         {
-            uint32_t width;
-            uint32_t height;
-            HMONITOR monitor;
+            uint32_t Width;
+            uint32_t Height;
+            HMONITOR Monitor;
             bool operator==(const Key&) const = default;
         };
         static std::mutex s_Lock;
