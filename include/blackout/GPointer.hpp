@@ -12,7 +12,7 @@ namespace blackout
     }
 
     // Bind once in BlackoutLoad before publishing services or starting worker threads.
-    inline bool BindGuestMemory(const ModAPI& api)
+    inline bool bindGuestMemory(const ModAPI& api)
     {
         if (api.Version != APIVersion || api.Size < offsetof(ModAPI, RegisterFunctionAlias) || !api.GuestBase)
             return false;

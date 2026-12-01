@@ -11,7 +11,7 @@ Blackout is an unofficial PC recompilation of the original Xbox version of **BLA
 
 ## Source and packages
 
-This repository contains the game host, Xbox runtime integration, Direct3D renderer and Blackout SDK. The bundled modules are pinned Git submodules under `packages/`. Access to the module repositories is required to clone the full distribution.
+This repository contains the game host, Xbox runtime integration, Direct3D renderer and Blackout SDK. The bundled modules are pinned Git submodules under `packages/`. Use a recursive clone to fetch the module revisions matched to the host.
 
 | Bundled module | Responsibility |
 | --- | --- |
@@ -19,12 +19,15 @@ This repository contains the game host, Xbox runtime integration, Direct3D rende
 | Core | Common guest memory and symbol utilities |
 | Symbols | Named entry points in the original game |
 | UI | Native menu construction, controls and shared categories |
+| TrueType | Font registration, Unicode text layout and output-resolution drawing |
 | Interface | HUD, subtitles and frontend presentation |
 | Display | Window, presentation and camera configuration |
 | Audio | Output speaker layout and Sound Setup integration |
 | I18N | Language selection, game localization and translation services |
 
 Optional graphics, input, cinematics, decoder, gameplay and development modules are maintained as source folders in the companion collection. It builds each module separately and can package the complete set together. [Blackout Mods](https://github.com/raonygamer/blackout-mods) · [Mod author guide](docs/native-mods.md)
+
+To use the original Big and Small typefaces at presentation resolution, point `BLACKOUT_TRUETYPE_FONT_DIR` at a directory containing your licensed `itc-machine-lt-bold.ttf` and `eurostile-lt-bold.ttf` when configuring CMake. The local TrueType package includes the supplied faces. The game retains its original bitmap for an unavailable face. [Blackout TrueType](https://github.com/raonygamer/blackout-truetype)
 
 ## System Requirements
 ### Minimum
@@ -52,7 +55,6 @@ cd blackout
 
 ### 2. Add the Required Game Files
 Place your extracted game data files in the `assets` folder. `default.xbe` from the USA release must be there, with the rest of the game's files beside it.
-
 
 ### 3. Install Dependencies
 The output is a Windows x64 executable on either build host. Linux builds use

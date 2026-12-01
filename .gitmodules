@@ -22,3 +22,6 @@
 [submodule "packages/blackout-runtime"]
 	path = packages/blackout-runtime
 	url = ../blackout-runtime.git
+[submodule "packages/blackout-truetype"]
+	path = packages/blackout-truetype
+	url = ../blackout-truetype.git

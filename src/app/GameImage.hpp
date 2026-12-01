@@ -3,5 +3,5 @@
 
 namespace app
 {
-    const blackout::GameImage& SelectedImage();
+    const blackout::GameImage& selectedImage();
 }

@@ -3,5 +3,5 @@
 #include <vector>
 namespace mods
 {
-    std::vector<std::filesystem::path> RuntimeCandidates(const std::filesystem::path& root);
+    std::vector<std::filesystem::path> runtimeCandidates(const std::filesystem::path& root);
 }

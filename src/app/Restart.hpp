@@ -2,5 +2,5 @@
 
 namespace app
 {
-    bool RestartGame();
+    bool restartGame();
 }

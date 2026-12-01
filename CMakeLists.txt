@@ -21,13 +21,13 @@ else()
 endif()
 # Keep the host/target build orchestration here; the SDK supplies runtime and tool sources.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/XbeRecomp.cmake)
-# src/sound, src/d3d, src/audio, src/app/game_code.cpp and src/common/game_files.cpp replace the SDK ones
+# src/sound, src/d3d, src/audio, src/app/GameCode.cpp and src/common/GameFiles.cpp replace the SDK ones
 list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/texturedumper|gpu/d3d12|gpu/render_thread|audio/xaudio2|app/game_code|app/game_files|app/settings)\\.cpp$")
 
 file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp src/common/input/*.cpp src/mods/*/*.cpp)
 list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/game/")
 # gyro aiming and the compiler window read the controllers through SDL
-set_source_files_properties(src/common/controller.cpp src/common/ControllerSensors.cpp src/app/game_code.cpp
+set_source_files_properties(src/common/Controller.cpp src/common/ControllerSensors.cpp src/app/GameCode.cpp
                             PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 
 # partitions as config/game.toml sets them

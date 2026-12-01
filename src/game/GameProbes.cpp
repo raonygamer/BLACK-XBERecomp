@@ -8,10 +8,10 @@ namespace
     public:
         bool invoke(const char* name, X86Context& cpu)
         {
-            const auto revision = mods::ServiceRevision();
+            const auto revision = mods::serviceRevision();
             if (m_Revision != revision)
             {
-                m_Provider = mods::Service<blackout::GuestProbe>(name);
+                m_Provider = mods::service<blackout::GuestProbe>(name);
                 m_Revision = revision;
             }
             auto provider = m_Provider.lock();

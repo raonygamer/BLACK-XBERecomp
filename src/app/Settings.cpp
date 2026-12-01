@@ -24,7 +24,7 @@ namespace app
     namespace
     {
 
-        std::filesystem::path File()
+        std::filesystem::path file()
         {
             return ExeDir() / kGame.settings;
         }
@@ -33,8 +33,8 @@ namespace app
 
     Settings& Get()
     {
-        static Settings s;
-        return s;
+        static Settings s_S;
+        return s_S;
     }
 
     void Load()
@@ -43,7 +43,7 @@ namespace app
         toml::table t;
         try
         {
-            t = toml::parse_file(File().string());
+            t = toml::parse_file(file().string());
         }
         catch (...)
         {
@@ -64,7 +64,7 @@ namespace app
     namespace
     {
 
-        toml::table Table()
+        toml::table table()
         {
             const Settings& s = Get();
             toml::table t{ { "join_ip", s.join_ip } };
@@ -84,14 +84,14 @@ namespace app
 
     void Save()
     {
-        std::ofstream f(File());
-        f << Table() << "\n";
+        std::ofstream f(file());
+        f << table() << "\n";
     }
 
     void LogSettings()
     {
         std::ostringstream text;
-        text << Table();
+        text << table();
         std::istringstream lines(text.str());
         LOGR("Settings:");
         for (std::string line; std::getline(lines, line);)
@@ -122,21 +122,21 @@ namespace app
     bool Widescreen()
     {
         // asked per frame and per HUD quad: the desktop mode lookup only runs when the resolution setting changes
-        static std::atomic<uint64_t> key{ ~0ull };
-        static std::atomic<bool> wide{ true };
+        static std::atomic<uint64_t> s_Key{ ~0ull };
+        static std::atomic<bool> s_Wide{ true };
         const Settings& s = Get();
         uint64_t k = uint64_t(s.width) << 32 | s.height;
-        if (key.exchange(k) != k)
+        if (s_Key.exchange(k) != k)
         {
             Mode m = Output();
-            wide = m.width * 2 >= m.height * 3; // 3:2 or wider
+            s_Wide = m.width * 2 >= m.height * 3; // 3:2 or wider
         }
-        return wide;
+        return s_Wide;
     }
 
     // Output for every frame: the desktop mode lookup reads the registry, so it runs again only when the resolution
     // setting or the window's monitor changes
-    Mode CachedOutput()
+    Mode cachedOutput()
     {
         struct Key
         {
@@ -145,23 +145,23 @@ namespace app
             HMONITOR monitor;
             bool operator==(const Key&) const = default;
         };
-        static std::mutex lock;
-        static Key key{};
-        static Mode mode{};
+        static std::mutex s_Lock;
+        static Key s_Key{};
+        static Mode s_Mode{};
         const Settings& s = Get();
         Key now{ s.width, s.height, MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY) };
-        std::lock_guard<std::mutex> guard(lock);
-        if (!(now == key) || !mode.height)
+        std::lock_guard<std::mutex> guard(s_Lock);
+        if (!(now == s_Key) || !s_Mode.height)
         {
-            key = now;
-            mode = Output();
+            s_Key = now;
+            s_Mode = Output();
         }
-        return mode;
+        return s_Mode;
     }
 
     float RenderScale(uint32_t guest_height)
     {
-        float h = CachedOutput().height * (Get().render_percent / 100.0f);
+        float h = cachedOutput().height * (Get().render_percent / 100.0f);
         return guest_height ? std::max(h / guest_height, 0.1f) : 1.0f;
     }
 

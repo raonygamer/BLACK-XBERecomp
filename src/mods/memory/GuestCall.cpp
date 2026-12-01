@@ -4,7 +4,7 @@
 
 namespace mods
 {
-    bool InvokeGuest(blackout::GuestFunction function, const std::uint32_t* words, std::size_t count, blackout::GuestCallResult* result, const blackout::GuestRegisterArgument* registers, std::size_t registerCount)
+    bool invokeGuest(blackout::GuestFunction function, const std::uint32_t* words, std::size_t count, blackout::GuestCallResult* result, const blackout::GuestRegisterArgument* registers, std::size_t registerCount)
     {
         auto thread = kernel::Current();
         if (!function || !result || !thread || !thread->ctx || (count && !words) || (registerCount && !registers) || registerCount > 7)

@@ -278,7 +278,7 @@ D3DDevice_SetShaderConstantMode  = ["eax"]
 D3DResource_IsBusy               = ["ecx"]
 Lock2DSurface                    = ["stack", "stack", "stack", "esi", "eax", "stack"]
 
-# src/game/hooks.cpp
+# src/game/Hooks.cpp
 [[hook]]
 at = 0x02B6B0
 call = "AfterCreateDevice"
@@ -512,12 +512,12 @@ call = "GroundCoverFull"
 at = 0x1EE5EA
 call = "DrawListRoom"
 
-# src/game/fps_counter.cpp
+# src/game/FPSCounter.cpp
 [[hook]]
 at = 0x20F8BF
 call = "DrawOverlay"
 
-# src/game/mouse.cpp
+# src/game/Mouse.cpp
 [[hook]]
 at = 0x1BD6A8
 call = "MouseLook"
@@ -540,7 +540,7 @@ call = "HoldAim"
 at = 0x124374
 call = "MenuCursor"
 
-# src/game/prompts.cpp
+# src/game/Prompts.cpp
 [[hook]]
 at = 0x124374
 call = "MenuPrompts"
@@ -564,12 +564,12 @@ call = "ExitMenuSounds"
 at = 0x12437B
 call = "NameEntry"
 
-# src/d3d/d3d8.cpp
+# src/d3d/D3D8Device.cpp
 [[hook]]
 at = 0x16D850
 call = "EndImmediate"
 
-# src/game/hud.cpp
+# src/game/HUD.cpp
 [[hook]]
 at = 0x2139D
 call = "HudItem"
@@ -598,17 +598,17 @@ at = 0x1F813B
 call = "GameLanguage"
 after = true
 
-# src/game/mouse.cpp, the right stick look at the controller sensitivity
+# src/game/Mouse.cpp, the right stick look at the controller sensitivity
 [[hook]]
 at = 0x1BD69F
 call = "StickLook"
 
-# src/game/hooks.cpp, the 0.8 step of the move speed
+# src/game/Hooks.cpp, the 0.8 step of the move speed
 [[hook]]
 at = 0x1CC672
 call = "MoveEase"
 
-# src/game/menu_animations.cpp, before the Flash player's tick
+# src/game/MenuAnimations.cpp, before the Flash player's tick
 [[hook]]
 at = 0x124624
 call = "MenuAnimations"

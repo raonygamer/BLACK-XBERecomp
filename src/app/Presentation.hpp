@@ -2,5 +2,5 @@
 #include <blackout/Presentation.hpp>
 namespace app
 {
-    const blackout::Presentation& Presentation();
+    const blackout::Presentation& presentation();
 }

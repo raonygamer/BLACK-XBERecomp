@@ -1,11 +1,11 @@
 #include "app/app.h"
-#include "common/translations.h"
+#include "common/Translations.hpp"
+#include "game/Flash.hpp"
+#include "game/Layout.hpp"
+#include "game/MenuIcons.hpp"
 #include "game/ModuleScene.hpp"
-#include "game/flash.h"
 #include "game/flash/ClipBounds.hpp"
 #include "game/flash/TextBindings.hpp"
-#include "game/layout.h"
-#include "game/menu_icons.h"
 #include "mods/lifecycle/ModManager.hpp"
 #include <blackout/MenuLayoutPass.hpp>
 #include <blackout/MenuPage.hpp>
@@ -19,37 +19,37 @@ namespace
     using namespace layout;
     using Page = blackout::MenuPage;
 
-    std::shared_ptr<const Page> FindPage(uint32_t ui)
+    std::shared_ptr<const Page> findPage(uint32_t ui)
     {
         if (!ui)
             return {};
-        constexpr size_t nameSize = kPageName - kTargetPage;
+        constexpr size_t nameSize = s_PageName - s_TargetPage;
         char key[sizeof("menu.page.2.") + nameSize] = "menu.page.2.";
-        auto name = static_cast<const char*>(HostPtr(ui + kPageName));
+        auto name = static_cast<const char*>(HostPtr(ui + s_PageName));
         const size_t length = strnlen(name, nameSize);
         if (!length || length == nameSize)
             return {};
         for (size_t i = 0; i < length; ++i)
             key[sizeof("menu.page.2.") - 1 + i] = name[i] >= 'A' && name[i] <= 'Z' ? name[i] + ('a' - 'A') : name[i];
-        return mods::Service<Page>(key);
+        return mods::service<Page>(key);
     }
 
-    bool SetString(X86Context& cpu, uint32_t object, const char* field, const char* value)
+    bool setString(X86Context& cpu, uint32_t object, const char* field, const char* value)
     {
-        return object && flash::Set(cpu, object, field, flash::String(cpu, value));
+        return object && flash::set(cpu, object, field, flash::string(cpu, value));
     }
 
-    uint32_t DuplicateClip(X86Context& cpu, uint32_t holder, const char* path, const char* name, const char* depth)
+    uint32_t duplicateClip(X86Context& cpu, uint32_t holder, const char* path, const char* name, const char* depth)
     {
-        cpu.eax = flash::Text(path);
-        CallGuest(cpu, flash::kCall, { flash::Text("duplicateMovieClip"), 0, 2, flash::Text(name), flash::Text(depth) });
-        auto clip = flash::Member(cpu, holder, name);
-        return flash::Type(clip) == flash::kSprite ? clip : 0;
+        cpu.eax = flash::text(path);
+        CallGuest(cpu, flash::s_Call, { flash::text("duplicateMovieClip"), 0, 2, flash::text(name), flash::text(depth) });
+        auto clip = flash::member(cpu, holder, name);
+        return flash::type(clip) == flash::s_Sprite ? clip : 0;
     }
 
-    void RunActions(X86Context& cpu)
+    void runActions(X86Context& cpu)
     {
-        CallGuest(cpu, flash::kRunActions, { R32(flash::kPlayer) });
+        CallGuest(cpu, flash::s_RunActions, { R32(flash::s_Player) });
     }
 
     struct StringTable
@@ -57,85 +57,85 @@ namespace
         static constexpr uint32_t Current = 0x2D45D8, Lookup = 0x1F3A80, SetBinding = 0x11A4A0;
     };
 
-    void SetLocalizedText(X86Context& cpu, uint32_t binding, uint32_t stringID)
+    void setLocalizedText(X86Context& cpu, uint32_t binding, uint32_t stringID)
     {
         cpu.ecx = R32(StringTable::Current);
         cpu.ebx = CallGuest(cpu, StringTable::Lookup, { stringID });
         cpu.eax = binding;
         CallGuest(cpu, StringTable::SetBinding, {});
     }
-    blackout::MenuScript Script(X86Context& cpu, uint32_t ui, uint32_t root)
+    blackout::MenuScript pageScript(X86Context& cpu, uint32_t ui, uint32_t root)
     {
-        const bool asked = R32(ui + kPageAsked) == 1;
-        return { cpu, root, asked ? static_cast<const char*>(HostPtr(ui + kTargetPage)) : nullptr,
-                 bool(R32(ui + kPageLeaving)), InputTaken(ui) && R32(ui + kMenuInput) == kInputConfirm,
-                 flash::Member, DuplicateClip, SetString, flash::Button, flash::Link, [](uint32_t clip)
+        const bool asked = R32(ui + s_PageAsked) == 1;
+        return { cpu, root, asked ? static_cast<const char*>(HostPtr(ui + s_TargetPage)) : nullptr,
+                 bool(R32(ui + s_PageLeaving)), inputTaken(ui) && R32(ui + s_MenuInput) == kInputConfirm,
+                 flash::member, duplicateClip, setString, flash::button, flash::link, [](uint32_t clip)
         {
-            return flash::FindField(clip, nullptr);
-        }, RunActions, SetLocalizedText, []
+            return flash::findField(clip, nullptr);
+        }, runActions, setLocalizedText, []
         {
             PostMessageW(static_cast<HWND>(app::Window()), WM_CLOSE, 0, 0);
         }, game::TextBindings::bind, [](blackout::FlashText field, const char* text, bool translated)
         {
             if (translated)
-                game::TextBindings::write(field, app::Ui(text).c_str());
+                game::TextBindings::write(field, app::ui(text).c_str());
             else
                 game::TextBindings::write(field, text);
-        }, flash::Focus, flash::Set, flash::Method, [](X86Context& cpu)
+        }, flash::focus, flash::set, flash::method, [](X86Context& cpu)
         {
-            cpu.eax = flash::Text("_level4.MyMenu");
-            CallGuest(cpu, flash::kCall, { flash::Text("PlayChangeSound"), 0, 0 });
-        }, InputTaken(ui) ? R32(ui + kMenuInput) : 0u, [](X86Context& cpu)
+            cpu.eax = flash::text("_level4.MyMenu");
+            CallGuest(cpu, flash::s_Call, { flash::text("PlayChangeSound"), 0, 0 });
+        }, inputTaken(ui) ? R32(ui + s_MenuInput) : 0u, [](X86Context& cpu)
         {
-            cpu.eax = flash::Text("_level4.MyMenu");
-            CallGuest(cpu, flash::kCall, { flash::Text("PlayBackSound"), 0, 0 });
+            cpu.eax = flash::text("_level4.MyMenu");
+            CallGuest(cpu, flash::s_Call, { flash::text("PlayBackSound"), 0, 0 });
         } };
     }
 
-    blackout::MenuFrame Frame(X86Context& cpu, std::uint32_t main)
+    blackout::MenuFrame frame(X86Context& cpu, std::uint32_t main)
     {
-        return { cpu, flash::Level(flash::kMenuLevel), main, flash::Member, flash::Set, DuplicateClip, game::ParentBounds, game::ClipBox };
+        return { cpu, flash::level(flash::s_MenuLevel), main, flash::member, flash::set, duplicateClip, game::parentBounds, game::clipBox };
     }
 
 }
 
-void game::FinalizeMenuLayout(X86Context& cpu, std::uint32_t root)
+void game::finalizeMenuLayout(X86Context& cpu, std::uint32_t root)
 {
-    auto pass = mods::Service<blackout::MenuLayoutPass>(blackout::MenuLayoutPassService);
+    auto pass = mods::service<blackout::MenuLayoutPass>(blackout::MenuLayoutPassService);
     if (root && pass && pass->pending())
     {
         X86Context scratch = cpu;
-        if (auto main = flash::Member(scratch, root, "Main"))
-            pass->commit(Frame(scratch, main));
+        if (auto main = flash::member(scratch, root, "Main"))
+            pass->commit(frame(scratch, main));
     }
 }
 
-void game::PlaceMenuFrame(X86Context& cpu, std::uint32_t main)
+void game::placeMenuFrame(X86Context& cpu, std::uint32_t main)
 {
-    if (auto provider = mods::Service<blackout::MenuTimelineProvider>(blackout::MenuTimelineService))
-        provider->place(Frame(cpu, main));
+    if (auto provider = mods::service<blackout::MenuTimelineProvider>(blackout::MenuTimelineService))
+        provider->place(frame(cpu, main));
 }
-void game::LayoutMenuFrame(X86Context& cpu, std::uint32_t main, const blackout::MenuRowLayout& rows)
+void game::layoutMenuFrame(X86Context& cpu, std::uint32_t main, const blackout::MenuRowLayout& rows)
 {
-    if (auto provider = mods::Service<blackout::MenuFrameProvider>(blackout::MenuFrameService))
-        provider->layout(Frame(cpu, main), rows);
+    if (auto provider = mods::service<blackout::MenuFrameProvider>(blackout::MenuFrameService))
+        provider->layout(frame(cpu, main), rows);
 }
 
-bool game::UpdateModuleScene(X86Context& cpu)
+bool game::updateModuleScene(X86Context& cpu)
 {
-    auto provider = mods::Service<blackout::NativeSceneProvider>(blackout::NativeSceneService);
+    auto provider = mods::service<blackout::NativeSceneProvider>(blackout::NativeSceneService);
     if (!provider || !provider->active())
         return false;
     auto ui = cpu.ebp;
-    if (!ui || R32(ui + kPageReady) != kPageRunning || R32(flash::kPlayerReady) != 1)
+    if (!ui || R32(ui + s_PageReady) != s_PageRunning || R32(flash::s_PlayerReady) != 1)
         return false;
-    auto root = flash::Level(flash::kMenuLevel);
+    auto root = flash::level(flash::s_MenuLevel);
     if (!root)
         return false;
     X86Context scratch = cpu;
-    const auto result = provider->tick(static_cast<const char*>(HostPtr(ui + kPageName)), Script(scratch, ui, root));
+    const auto result = provider->tick(static_cast<const char*>(HostPtr(ui + s_PageName)), pageScript(scratch, ui, root));
     if (result == blackout::SceneResult::Consume)
-        W32(ui + kMenuInput, 0);
+        W32(ui + s_MenuInput, 0);
     return result != blackout::SceneResult::Pass;
 }
 
@@ -145,24 +145,24 @@ void ExitMenu(X86Context& cpu, uint8_t*)
     using namespace kernel;
     using namespace layout;
     const auto ui = cpu.ebp;
-    if (!ui || R32(ui + kPageReady) != kPageRunning || R32(flash::kPlayerReady) != 1)
+    if (!ui || R32(ui + s_PageReady) != s_PageRunning || R32(flash::s_PlayerReady) != 1)
         return;
-    auto page = FindPage(ui);
+    auto page = findPage(ui);
     if (!page || !page->Tick)
         return;
-    auto root = flash::Level(flash::kMenuLevel);
+    auto root = flash::level(flash::s_MenuLevel);
     if (!root)
         return;
     X86Context scratch = cpu;
-    const auto script = Script(scratch, ui, root);
+    const auto script = pageScript(scratch, ui, root);
     if (page->Tick(script))
-        W32(ui + kMenuInput, 0);
+        W32(ui + s_MenuInput, 0);
 }
 
 void ExitMenuSounds(X86Context& cpu, uint8_t*)
 {
     using namespace kernel;
-    auto page = FindPage(R32(layout::kUi));
+    auto page = findPage(R32(layout::s_UI));
     if (page && page->Sound)
         W32(cpu.esp + 4, page->Sound(R32(cpu.esp + 4)));
 }
@@ -171,8 +171,8 @@ void ExitMenuSounds(X86Context& cpu, uint8_t*)
 void OptionsMenu(X86Context& cpu, std::uint8_t*)
 {
     auto saved = cpu;
-    game::UpdateModuleScene(cpu);
-    auto surface = mods::Service<blackout::MenuSurface>(blackout::MenuSurfaceService);
-    game::EndMenuIcons(surface ? surface->opacity() : 1.f);
+    game::updateModuleScene(cpu);
+    auto surface = mods::service<blackout::MenuSurface>(blackout::MenuSurfaceService);
+    game::endMenuIcons(surface ? surface->opacity() : 1.f);
     cpu = saved;
 }

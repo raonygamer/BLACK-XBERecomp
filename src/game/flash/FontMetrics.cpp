@@ -1,6 +1,6 @@
 #include "FontMetrics.hpp"
-#include "game/flash.h"
-#include "game/layout.h"
+#include "game/Flash.hpp"
+#include "game/Layout.hpp"
 #include <blackout/Padding.hpp>
 #include <string_view>
 
@@ -47,10 +47,10 @@ namespace game
                 return last;
             }
         };
-        static_assert(sizeof(Glyph) == layout::kGlyphSize && offsetof(Glyph, Code) == layout::kGlyphCode);
-        static_assert(offsetof(Font, Last) == layout::kFontLastGlyph && offsetof(Font, Buckets) == layout::kFontGlyphs);
+        static_assert(sizeof(Glyph) == layout::s_GlyphSize && offsetof(Glyph, Code) == layout::s_GlyphCode);
+        static_assert(offsetof(Font, Last) == layout::s_FontLastGlyph && offsetof(Font, Buckets) == layout::s_FontGlyphs);
 
-        std::uint16_t Next(std::string_view& text)
+        std::uint16_t next(std::string_view& text)
         {
             unsigned first = static_cast<unsigned char>(text.front());
             text.remove_prefix(1);
@@ -75,7 +75,7 @@ namespace game
     }
     std::uint32_t FontMetrics::current(X86Context& cpu)
     {
-        return kernel::CallGuest(cpu, Font::Find, { kernel::R32(layout::kGame), Font::MenuName });
+        return kernel::CallGuest(cpu, Font::Find, { kernel::R32(layout::s_Game), Font::MenuName });
     }
     float FontMetrics::measure(std::uint32_t address, const char* text)
     {
@@ -83,23 +83,23 @@ namespace game
             return 0;
         const auto& font = *static_cast<const Font*>(kernel::HostPtr(address));
         std::string_view remaining(text);
-        auto glyph = font.glyph(Next(remaining));
+        auto glyph = font.glyph(next(remaining));
         if (!glyph)
             return 0;
         float x = -glyph->Left;
         while (!remaining.empty())
         {
             x += glyph->Advance;
-            glyph = font.glyph(Next(remaining));
+            glyph = font.glyph(next(remaining));
         }
         return font.Scale * (x + glyph->Left + glyph->Width * (glyph->Spaced ? font.Spacing : 1.f));
     }
     const blackout::MenuFont& FontMetrics::service()
     {
-        static constexpr blackout::MenuFont api{ current, measure, []
+        static constexpr blackout::MenuFont s_API{ current, measure, []
         {
-            return kernel::G<float>(layout::kStageX);
+            return kernel::G<float>(layout::s_StageX);
         } };
-        return api;
+        return s_API;
     }
 }

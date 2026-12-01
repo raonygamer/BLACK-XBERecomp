@@ -13,11 +13,11 @@ namespace input
             template <class F>
             bool visit(F&& call)
             {
-                auto revision = mods::ServiceRevision();
+                auto revision = mods::serviceRevision();
                 if (m_Revision != revision)
                 {
                     m_Providers.clear();
-                    for (const auto& service : mods::Services(blackout::InputCapturePrefix))
+                    for (const auto& service : mods::services(blackout::InputCapturePrefix))
                         m_Providers.push_back(std::static_pointer_cast<const blackout::InputCapture>(service));
                     m_Revision = revision;
                 }

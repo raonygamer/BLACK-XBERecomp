@@ -21,7 +21,7 @@ namespace mods
 
         // The SDK owns the native thread and can enter its callback after startup times out.
         // Keep its synchronization object valid through process exit.
-        GuestHeapWorker& Worker()
+        GuestHeapWorker& worker()
         {
             static auto* const s_Worker = new GuestHeapWorker([](GuestHeapWorker& worker)
             {
@@ -34,7 +34,7 @@ namespace mods
         }
 
         template <class... Args>
-        std::uint32_t CallHeap(std::uint32_t routine, Args... args)
+        std::uint32_t callHeap(std::uint32_t routine, Args... args)
         {
             if (!GuestCRT::ready())
                 return 0;
@@ -60,7 +60,7 @@ namespace mods
                 return call();
             try
             {
-                return Worker().submit(GuestHeapWorker::Request(call));
+                return worker().submit(GuestHeapWorker::Request(call));
             }
             catch (const std::exception&)
             {
@@ -69,20 +69,20 @@ namespace mods
         }
     }
 
-    std::uint32_t AllocateGuest(std::uint32_t bytes)
+    std::uint32_t allocateGuest(std::uint32_t bytes)
     {
-        return CallHeap(GuestCRT::Allocate, bytes);
+        return callHeap(GuestCRT::Allocate, bytes);
     }
-    std::uint32_t ReallocateGuest(std::uint32_t address, std::uint32_t bytes)
+    std::uint32_t reallocateGuest(std::uint32_t address, std::uint32_t bytes)
     {
-        return CallHeap(GuestCRT::Reallocate, address, bytes);
+        return callHeap(GuestCRT::Reallocate, address, bytes);
     }
-    bool FreeGuest(std::uint32_t address)
+    bool freeGuest(std::uint32_t address)
     {
-        return !address || CallHeap(GuestCRT::Free, address);
+        return !address || callHeap(GuestCRT::Free, address);
     }
-    void StopGuestHeap()
+    void stopGuestHeap()
     {
-        Worker().stop();
+        worker().stop();
     }
 }

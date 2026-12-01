@@ -19,7 +19,7 @@ namespace blackout
     namespace detail
     {
         template <GuestScalar T>
-        T ReadGuestArgument(const std::uint8_t*& cursor)
+        T readGuestArgument(const std::uint8_t*& cursor)
         {
             using Word = std::conditional_t<sizeof(T) == 8, std::uint64_t, std::uint32_t>;
             Word bits;
@@ -59,19 +59,19 @@ namespace blackout
             static void invoke(const std::uint8_t* stack, GuestCallResult& result)
             {
                 // List initialization consumes the x86 arguments from left to right.
-                std::tuple<Args...> arguments{ ReadGuestArgument<Args>(stack)... };
+                std::tuple<Args...> arguments{ readGuestArgument<Args>(stack)... };
                 if constexpr (std::is_void_v<R>)
                     std::apply(Function, arguments);
                 else if constexpr (std::is_floating_point_v<R>)
                     result.Floating = std::apply(Function, arguments);
                 else
-                    result.Integer = PackGuest(std::apply(Function, arguments));
+                    result.Integer = packGuest(std::apply(Function, arguments));
             }
         };
     }
 
     template <auto Function>
-    auto RegisterGuestCallback(const ModAPI& api, GuestStackCleanup cleanup = GuestStackCleanup::Caller)
+    auto registerGuestCallback(const ModAPI& api, GuestStackCleanup cleanup = GuestStackCleanup::Caller)
     {
         static_assert(Function != nullptr);
         using Adapter = detail::GuestCallbackAdapter<Function>;

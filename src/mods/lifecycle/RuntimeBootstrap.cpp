@@ -22,11 +22,11 @@ namespace mods
             }
         };
     }
-    void Load()
+    void load()
     {
         const auto root = app::ExeDir() / "mods";
         const auto rootText = root.u8string();
-        for (const auto& directory : RuntimeCandidates(root))
+        for (const auto& directory : runtimeCandidates(root))
         {
             const auto file = directory / L"mod.dll";
             Library library{ LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
@@ -40,7 +40,7 @@ namespace mods
             // Once startup runs, its hooks and service leases can outlive a game frame.
             library.Handle = nullptr;
             const auto ownText = directory.u8string();
-            if (!runtime->Start(&HostCapabilities(), reinterpret_cast<const char*>(rootText.c_str()), reinterpret_cast<const char*>(ownText.c_str())))
+            if (!runtime->Start(&hostCapabilities(), reinterpret_cast<const char*>(rootText.c_str()), reinterpret_cast<const char*>(ownText.c_str())))
                 throw std::runtime_error("The selected Blackout runtime could not initialize.");
             s_Runtime.store(runtime);
             LOGR("Blackout runtime: %ls", file.c_str());
@@ -48,17 +48,17 @@ namespace mods
         }
         throw std::runtime_error("No compatible Blackout runtime was found in mods or mods/bundled.");
     }
-    void Tick(bool gameplay, bool focused, int level)
+    void tick(bool gameplay, bool focused, int level)
     {
         if (auto runtime = s_Runtime.load())
             runtime->Tick(gameplay, focused, level);
     }
-    void Shutdown()
+    void shutdown()
     {
         if (auto runtime = s_Runtime.exchange(nullptr))
         {
             runtime->Shutdown();
-            StopGuestHeap();
+            stopGuestHeap();
         }
     }
 }

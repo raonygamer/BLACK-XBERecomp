@@ -7,13 +7,13 @@
 
 namespace
 {
-    constexpr wchar_t kSessionEvent[] = L"BLACKOUT_SESSION_RESTART_EVENT";
+    constexpr wchar_t s_SessionEvent[] = L"BLACKOUT_SESSION_RESTART_EVENT";
     HANDLE s_RestartEvent = nullptr;
 }
 
 namespace app
 {
-    bool RestartGame()
+    bool restartGame()
     {
         if (!s_RestartEvent || !SetEvent(s_RestartEvent))
             return false;
@@ -30,10 +30,10 @@ extern "C" int WINAPI BlackoutGameMain(HINSTANCE, HINSTANCE, PWSTR, int);
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int show)
 {
     wchar_t inherited[128]{};
-    DWORD size = GetEnvironmentVariableW(kSessionEvent, inherited, static_cast<DWORD>(std::size(inherited)));
+    DWORD size = GetEnvironmentVariableW(s_SessionEvent, inherited, static_cast<DWORD>(std::size(inherited)));
     if (size && size < std::size(inherited))
     {
-        SetEnvironmentVariableW(kSessionEvent, nullptr);
+        SetEnvironmentVariableW(s_SessionEvent, nullptr);
         s_RestartEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, inherited);
         if (s_RestartEvent)
         {
@@ -58,7 +58,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     if (!event)
         return 1;
     DWORD result = 1;
-    if (SetEnvironmentVariableW(kSessionEvent, name.c_str()))
+    if (SetEnvironmentVariableW(s_SessionEvent, name.c_str()))
     {
         do
         {

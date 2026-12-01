@@ -5,12 +5,12 @@ namespace settings
 {
     PreferenceStore& PreferenceStore::instance()
     {
-        static PreferenceStore store;
-        return store;
+        static PreferenceStore s_Store;
+        return s_Store;
     }
     const blackout::Preferences& PreferenceStore::service()
     {
-        static constexpr blackout::Preferences service{
+        static constexpr blackout::Preferences s_Service{
             [](blackout::Preference* values, std::size_t count)
         {
             instance().read(values, count);
@@ -20,11 +20,11 @@ namespace settings
             instance().write(values, count);
         }
         };
-        return service;
+        return s_Service;
     }
     const blackout::PreferenceStrings& PreferenceStore::strings()
     {
-        static constexpr blackout::PreferenceStrings strings{
+        static constexpr blackout::PreferenceStrings s_Strings{
             [](const char* key, char* output, std::size_t size)
         {
             if (!key || !output)
@@ -46,11 +46,11 @@ namespace settings
             store.m_Values.insert_or_assign(key, value);
         }
         };
-        return strings;
+        return s_Strings;
     }
     const blackout::PreferenceStringTable& PreferenceStore::stringTable()
     {
-        static constexpr blackout::PreferenceStringTable operations{
+        static constexpr blackout::PreferenceStringTable s_Operations{
             [](const char* name, void* context, blackout::PreferenceStringTable::Visitor visitor)
         {
             if (!name || !visitor)
@@ -84,11 +84,11 @@ namespace settings
             table->insert_or_assign(key, value);
         }
         };
-        return operations;
+        return s_Operations;
     }
     const blackout::PreferenceTables& PreferenceStore::tables()
     {
-        static constexpr blackout::PreferenceTables tables{
+        static constexpr blackout::PreferenceTables s_Tables{
             [](const char* const* path, std::size_t depth, blackout::Preference* values, std::size_t count)
         {
             instance().read(values, count, { path, depth });
@@ -98,7 +98,7 @@ namespace settings
             instance().write(values, count, { path, depth });
         }
         };
-        return tables;
+        return s_Tables;
     }
     void PreferenceStore::load(const toml::table& source)
     {

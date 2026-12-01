@@ -6,3 +6,4 @@ blackout-audio
 blackout-display
 blackout-i18n
 blackout-runtime
+blackout-truetype

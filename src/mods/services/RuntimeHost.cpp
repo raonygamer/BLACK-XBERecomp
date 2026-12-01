@@ -1,11 +1,11 @@
 #include "mods/services/RuntimeHost.hpp"
 #include "app/GameImage.hpp"
 #include "app/Restart.hpp"
-#include "common/controller.h"
+#include "common/Controller.hpp"
+#include "common/MouseKeyboard.hpp"
 #include "common/input/PortReader.hpp"
-#include "common/mouse_keyboard.h"
+#include "game/MenuIcons.hpp"
 #include "game/flash/FontMetrics.hpp"
-#include "game/menu_icons.h"
 #include "kernel/memory.h"
 #include "mods/lifecycle/ModManager.hpp"
 #include "mods/memory/GuestCall.hpp"
@@ -14,7 +14,10 @@
 #include "mods/services/GameDisc.hpp"
 #include "mods/services/ServiceRegistry.hpp"
 
+#include "d3d/GuestResources.hpp"
+#include <bit>
 #include <blackout/ContiguousMemory.hpp>
+#include <blackout/GuestGraphicsMemory.hpp>
 #include <blackout/MenuSurface.hpp>
 #include <blackout/ServiceDirectory.hpp>
 #define WIN32_LEAN_AND_MEAN
@@ -41,7 +44,7 @@ namespace mods
     namespace
     {
         ServiceRegistry s_Services;
-        bool Accessible(uint32_t address, size_t size)
+        bool accessible(uint32_t address, size_t size)
         {
             if (!size || size > (1ull << 32) - address)
                 return false;
@@ -52,7 +55,7 @@ namespace mods
             return true;
         }
 
-        int ReadGuest(uint32_t address, void* out, size_t size)
+        int readGuest(uint32_t address, void* out, size_t size)
         {
             if (!out || !size || size > (1ull << 32) - address)
                 return 0;
@@ -60,7 +63,7 @@ namespace mods
             return ReadProcessMemory(GetCurrentProcess(), mem::Base() + address, out, size, &copied) && copied == size;
         }
 
-        void VisitSymbols(void* context, blackout::RuntimeGuest::SymbolVisitor visit)
+        void visitSymbols(void* context, blackout::RuntimeGuest::SymbolVisitor visit)
         {
             const auto game = GetModuleHandleW(L"Black.dll");
             const auto executable = GetModuleHandleW(nullptr);
@@ -78,63 +81,70 @@ namespace mods
             {
                 const char* Name;
                 uint32_t Address;
-            } aliases[] = {
+            } s_Aliases[] = {
 #include "mod_symbols.inc"
             };
-            for (const auto& alias : aliases) visit(context, alias.Name, alias.Address, nullptr);
+            for (const auto& alias : s_Aliases) visit(context, alias.Name, alias.Address, nullptr);
         }
-        void PublishHostServices()
+        void publishHostServices()
         {
-            static constexpr blackout::ServiceDirectory directory{ ServiceRevision, [](const char* prefix, void* context, blackout::ServiceDirectory::Visitor visit)
+            static constexpr blackout::ServiceDirectory s_Directory{ serviceRevision, [](const char* prefix, void* context, blackout::ServiceDirectory::Visitor visit)
             {
                 if (prefix && visit)
                     for (const auto& name : s_Services.names(prefix))
                         visit(context, name.c_str());
             } };
-            s_Services.publishHost(blackout::ServiceDirectoryService, &directory);
-            s_Services.publishHost(blackout::GameImageService, &app::SelectedImage());
-            s_Services.publishHost(blackout::PresentationService, &app::Presentation());
-            static constexpr blackout::ContiguousMemory memory{ mem::AllocContiguous, mem::FreeContiguous };
-            s_Services.publishHost(blackout::ContiguousMemoryService, &memory);
+            s_Services.publishHost(blackout::ServiceDirectoryService, &s_Directory);
+            s_Services.publishHost(blackout::GameImageService, &app::selectedImage());
+            s_Services.publishHost(blackout::PresentationService, &app::presentation());
+            static constexpr blackout::GuestGraphicsMemory s_SystemMemory{ [](std::uint32_t size, std::uint32_t alignment) -> std::uint32_t
+            {
+                if (!size || size > mem::kSystemSize || alignment > mem::kSystemSize || !std::has_single_bit(alignment))
+                    return 0;
+                return mem::AllocSystem(size, alignment);
+            }, mem::FreeSystem, mem::PhysicalFromVirtual, mem::VirtualFromPhysical, d3d::retireSystemResource };
+            s_Services.publishHost(blackout::GuestGraphicsMemoryService, &s_SystemMemory);
+            static constexpr blackout::ContiguousMemory s_Memory{ mem::AllocContiguous, mem::FreeContiguous };
+            s_Services.publishHost(blackout::ContiguousMemoryService, &s_Memory);
             s_Services.publishHost(blackout::DiscReaderService, &GameDisc::reader());
             s_Services.publishHost(blackout::DiscFilesService, &GameDisc::service());
-            static constexpr blackout::PointerInput pointer{ input::ReadPointer, input::KeyboardActive };
+            static constexpr blackout::PointerInput s_Pointer{ input::readPointer, input::keyboardActive };
             s_Services.publishHost(blackout::NativeStageService, &game::Stage::api());
-            s_Services.publishHost(blackout::PointerInputService, &pointer);
-            s_Services.publishHost(blackout::KeyboardHardwareService, &input::Hardware());
+            s_Services.publishHost(blackout::PointerInputService, &s_Pointer);
+            s_Services.publishHost(blackout::KeyboardHardwareService, &input::hardware());
             s_Services.publishHost(blackout::PreferenceStringTableService, &settings::PreferenceStore::stringTable());
             s_Services.publishHost(blackout::PreferenceStringsService, &settings::PreferenceStore::strings());
-            s_Services.publishHost(blackout::MenuGlyphsService, &game::Glyphs());
+            s_Services.publishHost(blackout::MenuGlyphsService, &game::glyphs());
             s_Services.publishHost(blackout::InputPollingService, &controller::PortReader::service());
-            s_Services.publishHost(blackout::GamepadHardwareService, &controller::Hardware());
-            s_Services.publishHost(blackout::GamepadOutputService, &controller::Output());
+            s_Services.publishHost(blackout::GamepadHardwareService, &controller::hardware());
+            s_Services.publishHost(blackout::GamepadOutputService, &controller::output());
             s_Services.publishHost(blackout::MenuFontService, &game::FontMetrics::service());
-            static constexpr blackout::PreferenceFile preferences{ app::Save };
-            s_Services.publishHost(blackout::PreferenceFileService, &preferences);
+            static constexpr blackout::PreferenceFile s_Preferences{ app::Save };
+            s_Services.publishHost(blackout::PreferenceFileService, &s_Preferences);
             s_Services.publishHost(blackout::PreferenceTablesService, &settings::PreferenceStore::tables());
             s_Services.publishHost(blackout::PreferencesService, &settings::PreferenceStore::service());
         }
     }
-    std::vector<std::shared_ptr<const void>> Services(std::string_view prefix)
+    std::vector<std::shared_ptr<const void>> services(std::string_view prefix)
     {
         return s_Services.matching(prefix);
     }
-    std::uint64_t ServiceRevision()
+    std::uint64_t serviceRevision()
     {
         return s_Services.revision();
     }
-    std::shared_ptr<const void> Service(const char* name)
+    std::shared_ptr<const void> service(const char* name)
     {
         return s_Services.acquire(name);
     }
 
-    const blackout::RuntimeHost& HostCapabilities()
+    const blackout::RuntimeHost& hostCapabilities()
     {
-        static const blackout::RuntimeHost host = []
+        static const blackout::RuntimeHost s_Host = []
         {
-            PublishHostServices();
+            publishHostServices();
             return blackout::RuntimeHost{
-                blackout::RuntimeABIVersion, sizeof(blackout::RuntimeHost), { app::SelectedImage().GuestSHA1, mem::Base(), VisitSymbols, Accessible, ReadGuest, AllocateGuest, FreeGuest, ReallocateGuest, InvokeGuest }, { [](void* owner, bool (*active)(const void*), const char* name, const void* value, void* token, void (*release)(void*))
+                blackout::RuntimeABIVersion, sizeof(blackout::RuntimeHost), { app::selectedImage().GuestSHA1, mem::Base(), visitSymbols, accessible, readGuest, allocateGuest, freeGuest, reallocateGuest, invokeGuest }, { [](void* owner, bool (*active)(const void*), const char* name, const void* value, void* token, void (*release)(void*))
             {
                 std::shared_ptr<void> lifetime(token, release);
                 return s_Services.publish(owner, active, name, { std::move(lifetime), value });
@@ -166,10 +176,10 @@ namespace mods
                     LOGR("Mods: %s", message);
             },
                 app::Window,
-                app::RestartGame,
+                app::restartGame,
                 dispatch::HostThunk
             };
         }();
-        return host;
+        return s_Host;
     }
 }

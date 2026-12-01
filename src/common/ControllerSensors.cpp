@@ -15,7 +15,7 @@ namespace controller
         std::set<std::pair<SDL_JoystickID, SDL_SensorType>> s_Owned;
         std::uint64_t s_LastScan{};
 
-        blackout::AuxiliaryButton Auxiliary(std::uint8_t button)
+        blackout::AuxiliaryButton auxiliary(std::uint8_t button)
         {
             using enum blackout::AuxiliaryButton;
             switch (button)
@@ -39,7 +39,7 @@ namespace controller
     }
     void ControllerSensors::update()
     {
-        auto listener = mods::Service<blackout::ControllerSensors>(blackout::ControllerSensorsService);
+        auto listener = mods::service<blackout::ControllerSensors>(blackout::ControllerSensorsService);
         const bool requested = listener && listener->requested();
         if (!requested && !s_Requested.exchange(false))
             return;
@@ -91,7 +91,7 @@ namespace controller
             return;
         if (event.type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE && event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP && event.type != SDL_EVENT_GAMEPAD_REMOVED)
             return;
-        auto listener = mods::Service<blackout::ControllerSensors>(blackout::ControllerSensorsService);
+        auto listener = mods::service<blackout::ControllerSensors>(blackout::ControllerSensorsService);
         if (!listener)
             return;
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
@@ -102,7 +102,7 @@ namespace controller
             if (reading.sensor == SDL_SENSOR_GYRO || reading.sensor == SDL_SENSOR_ACCEL)
                 listener->receive(reading.which, reading.sensor == SDL_SENSOR_GYRO ? blackout::PadSensor::AngularVelocity : blackout::PadSensor::Acceleration, { reading.data[0], reading.data[1], reading.data[2] }, reading.sensor_timestamp ? reading.sensor_timestamp : reading.timestamp);
         }
-        else if (auto key = Auxiliary(event.gbutton.button); key != blackout::AuxiliaryButton::None)
+        else if (auto key = auxiliary(event.gbutton.button); key != blackout::AuxiliaryButton::None)
             listener->button(event.gbutton.which, key, event.gbutton.down);
     }
 }

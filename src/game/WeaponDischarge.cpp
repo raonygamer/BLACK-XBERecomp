@@ -5,7 +5,7 @@ namespace game
     namespace
     {
         template <class T>
-        const T& Record(blackout::GPointer<T> pointer)
+        const T& record(blackout::GPointer<T> pointer)
         {
             return *static_cast<const T*>(kernel::HostPtr(pointer.address()));
         }
@@ -15,13 +15,13 @@ namespace game
         m_Secondary(weapon.Secondary)
     {
         if (m_Primary)
-            m_Rounds = Record(m_Primary).Rounds;
+            m_Rounds = record(m_Primary).Rounds;
         if (m_Secondary)
-            m_Reserve = Record(m_Secondary).Reserve;
+            m_Reserve = record(m_Secondary).Reserve;
     }
     bool WeaponDischarge::occurred(const retail::WeaponInstance& weapon) const
     {
-        return (m_Primary && m_Primary == weapon.Primary && Record(m_Primary).Rounds + 1 == m_Rounds) ||
-               (m_Secondary && m_Secondary == weapon.Secondary && m_Reserve && Record(m_Secondary).Reserve == m_Reserve - 1);
+        return (m_Primary && m_Primary == weapon.Primary && record(m_Primary).Rounds + 1 == m_Rounds) ||
+               (m_Secondary && m_Secondary == weapon.Secondary && m_Reserve && record(m_Secondary).Reserve == m_Reserve - 1);
     }
 }

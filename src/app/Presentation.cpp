@@ -1,15 +1,15 @@
 #include "app/Presentation.hpp"
 #include "app/app.h"
-#include "common/options.h"
+#include "common/Options.hpp"
 namespace app
 {
-    const blackout::Presentation& Presentation()
+    const blackout::Presentation& presentation()
     {
-        static constexpr blackout::Presentation operations{
+        static constexpr blackout::Presentation s_Operations{
             [](const blackout::WindowPlacement& window)
         {
             std::lock_guard lock(UiLock());
-            game::Opt().monitor = window.Monitor ? window.Monitor : "";
+            game::opt().Monitor = window.Monitor ? window.Monitor : "";
             Get().display_mode = static_cast<DisplayMode>(window.Mode);
             Get().width = window.Width;
             Get().height = window.Height;
@@ -21,13 +21,13 @@ namespace app
             Get().render_percent = scale;
             Get().fps_cap = limit;
             Get().vsync = vsync;
-            game::Opt().hdr_output = hdr;
+            game::opt().HDROutput = hdr;
         },
             []
         {
-            return game::g_hdr_display.load();
+            return game::HDRDisplay.load();
         }
         };
-        return operations;
+        return s_Operations;
     }
 }

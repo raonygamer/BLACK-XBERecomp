@@ -72,12 +72,12 @@ A native mod runs as x64 C++ code in the same process as BLACK. The translated g
 
 | SDK facility | Why it exists | When to use it |
 | --- | --- | --- |
-| `BindGuestMemory(*api)` | Each DLL needs the current guest memory base and call table to translate addresses. | Bind once during `BlackoutLoad`, before starting workers or publishing services. |
+| `bindGuestMemory(*api)` | Each DLL needs the current guest memory base and call table to translate addresses. | Bind once during `BlackoutLoad`, before starting workers or publishing services. |
 | `GPointer<T>` | A Windows pointer is eight bytes. Writing one into a four-byte Xbox pointer field would overwrite the next field. | Use it in guest records and callback arguments. `resolve()` gives native C++ temporary access to the same storage. Its lifetime follows the guest allocation. |
 | `GAllocator` | The game can only follow addresses mapped in its address space. Its CRT also expects its own allocation metadata when it resizes or frees a block. | Allocate strings, records or arrays the game will access or own. For an existing live guest object, a borrowed `GPointer` is sufficient. Keep mod-only containers on the native heap. |
 | `GFunction<R(Args...)>` | A guest code address identifies a translated routine. A native C++ call to that numeric address would use the wrong instruction stream and ABI. | Describe the verified stack signature, then invoke the routine from a guest thread. The bridge packs the arguments and reads the guest return registers. |
 | `GuestRegisterArgument`, `GuestRegister` and `withRegisters` | Some game routines receive their object in ECX or an argument in another register. The same stack signature alone cannot express that. | Supply the verified register inputs separately. For a method taking one stack argument, use `method.withRegisters({{blackout::GuestRegister::ECX, object.address()}}, argument)`. |
-| `GCallback<Signature>` and `RegisterGuestCallback` | The reverse direction needs a 32-bit address the guest indirect-call dispatcher recognizes and a way to retire the native target before its DLL unloads. | Register a named host function once. Put the returned four-byte `Function` in the guest record. Keep the ownership `Registration` on the host. |
+| `GCallback<Signature>` and `registerGuestCallback` | The reverse direction needs a 32-bit address the guest indirect-call dispatcher recognizes and a way to retire the native target before its DLL unloads. | Register a named host function once. Put the returned four-byte `Function` in the guest record. Keep the ownership `Registration` on the host. |
 | `GuestCallbackLayout`, `GuestStackCleanup` and `GuestReturn` | A callback entry must return with the correct guest stack depth and result registers, even after the mod unloads. | The typed helper derives the byte count and return type. Specify the cleanup convention verified at the guest call site. The raw `GuestCallbackBody` receives the stack arguments and a result buffer. |
 | `GuestFunction` and `X86Context` | At a hook entry, the game has already arranged its arguments and return address. The hook receives that live machine state. | A hook can inspect registers through `<blackout/Context.hpp>` and forward the original context and memory base to its trampoline. That trampoline calls the displaced implementation. |
 | `GuestCallResult` | Guest scalars can return in EAX, EDX:EAX, or x87 ST(0). Low-level bridges need a way to carry those results across the native ABI. | Use `GFunction` and the typed callback helper for ordinary calls. They handle the result conversion. |
@@ -113,7 +113,7 @@ A successful read can still return a null device during initialization. Access i
 
 This example calls a small routine in the supported US guest layout. `sub_000C1000` takes a guest pointer to a record, reads a function address from byte 0 and its argument from byte 4, then calls that function. The routine removes the callback's stack argument after the call, so the callback uses caller cleanup. The example owns the entire record. Its third field is a counter the callback can change without touching any game-owned objects.
 
-The call goes from the mod's `s_Dispatch(work)` through the hook, into the original game routine, and back to the native `Increment` callback. The hook calls `s_Original(cpu, base)` to continue the intercepted call. Calling `s_Dispatch` again inside that hook would re-enter the hook.
+The call goes from the mod's `s_Dispatch(work)` through the hook, into the original game routine, and back to the native `increment` callback. The hook calls `s_Original(cpu, base)` to continue the intercepted call. Calling `s_Dispatch` again inside that hook would re-enter the hook.
 
 Save the following as `Mod.cpp`.
 
@@ -144,12 +144,12 @@ namespace
     blackout::GuestFunction s_Original{};
     thread_local unsigned s_Calls{};
 
-    void Increment(WorkPointer work)
+    void increment(WorkPointer work)
     {
         ++work->Count;
     }
 
-    void Observe(X86Context* cpu, std::uint8_t* base)
+    void observe(X86Context* cpu, std::uint8_t* base)
     {
         ++s_Calls;
         s_Original(cpu, base);
@@ -158,17 +158,17 @@ namespace
 
 BLACKOUT_EXPORT bool BlackoutLoad(const blackout::ModAPI* api, const char*)
 {
-    if (!api || !blackout::BindGuestMemory(*api) || !api->ImageSHA1 ||
+    if (!api || !blackout::bindGuestMemory(*api) || !api->ImageSHA1 ||
         std::string_view(api->ImageSHA1) != "c5bfed25449c8212d7a976f15246e87ead57713f")
         return false;
     s_API = api;
     const auto* symbol = api->findSymbol("sub_000C1000");
     if (!symbol || !(s_Dispatch = symbol->toFunction<void(WorkPointer)>()))
         return false;
-    s_Notify = blackout::RegisterGuestCallback<&Increment>(*api);
+    s_Notify = blackout::registerGuestCallback<&increment>(*api);
     if (!s_Notify)
         return false;
-    s_Hook = api->registerHook(symbol->GuestAddress, Observe, &s_Original);
+    s_Hook = api->registerHook(symbol->GuestAddress, observe, &s_Original);
     return s_Hook != 0;
 }
 
@@ -198,7 +198,7 @@ BLACKOUT_EXPORT void BlackoutEvent(const blackout::EventInfo* event)
 }
 ```
 
-Save this manifest beside the DLL as `mod.json`. The dependency makes the minimum runtime version explicit. The SDK's capability check also covers an older host executable paired with a newer runtime.
+Save this manifest beside the DLL as `mod.json`. The dependency makes the minimum runtime version explicit. Registration checks the runtime API and availability of the guest dispatcher.
 
 ```json
 {
@@ -211,7 +211,7 @@ Save this manifest beside the DLL as `mod.json`. The dependency makes the minimu
   "author": "Example",
   "description": "Calls a guest dispatcher with a native callback.",
   "default_enabled": true,
-  "dependencies": [{ "id": "blackout-runtime", "version": "^1.1.0" }]
+  "dependencies": [{ "id": "blackout-runtime", "version": "^1.2.0" }]
 }
 ```
 
@@ -225,12 +225,12 @@ Copy `mod.dll` and `mod.json` into `mods/guest-example/` beside the executable a
 
 ### Callback signatures and lifetime
 
-- Use a free function or static member function with an explicit signature, for example `RegisterGuestCallback<&MyClass::onReady>(*api)`. Pass instance state using a guest context argument when the game API provides one. Register from `BlackoutLoad` or a lifecycle event. A callback can execute once its module is enabled.
+- Use a free function or static member function with an explicit signature, for example `registerGuestCallback<&MyClass::onReady>(*api)`. Pass instance state using a guest context argument when the game API provides one. Register from `BlackoutLoad` or a lifecycle event. A callback can execute once its module is enabled.
 - The typed adapter supports fixed stack signatures with integer and enum values through 64 bits, `float`, `double`, `GPointer`, and `GFunction`. A native pointer or reference has no implicit guest representation. This adapter requires an explicitly verified stack ABI. Variadic, register-argument, and by-value aggregate callbacks need a separate ABI adapter.
 - The default is `GuestStackCleanup::Caller` for cdecl. Pass `blackout::GuestStackCleanup::Callee` as the second argument for stdcall. A mismatch moves the caller's guest stack by the wrong number of bytes. The result type determines which registers receive the answer.
 - Keep one registration for each live callback, and reuse its `Function` across calls. The registration object is a copyable pair of values. Use `api->unregister(callback.Registration)` in a lifecycle callback for early removal. Module retirement also revokes registrations, including after failed initialization. The runtime pins the DLL for calls already in flight. Keep state they might still access until `BlackoutUnload`, or synchronize its earlier release.
 - A retired entry still performs the original stack cleanup. It returns zero for a scalar result and has no effect for a void result. An exception escaping a callback body receives the same neutral result. Handle and log errors in the callback when the guest API needs a different result.
-- Runtime 1.1 provides 1,024 distinct callback addresses per process. Each address keeps its original ABI through process exit because guest code can retain copies. Check the registration result for an unavailable host capability or exhausted capacity. Allocating one registration per frame would consume this pool.
+- Runtime 1.2 allocates a distinct 32-bit guest address per registration. The runtime intercepts guest indirect calls to issued addresses and forwards ordinary calls to the original dispatcher. A retired address keeps its calling convention until process exit so escaped guest pointers return a neutral result. Register once per callback lifetime and check the result.
 
 ## Input capture
 
@@ -240,7 +240,7 @@ Publish a `blackout::InputCapture` from `<blackout/InputCapture.hpp>` under `inp
 
 ## Guest pointers and heap storage
 
-Include `<blackout/GAllocator.hpp>` and call `blackout::BindGuestMemory(*api)` once in `BlackoutLoad`, before publishing services. It returns false on hosts that do not expose the guest memory extension. Existing API v2 mods retain the same table prefix.
+Include `<blackout/GAllocator.hpp>` and call `blackout::bindGuestMemory(*api)` once in `BlackoutLoad`, before publishing services. It returns false on hosts that do not expose the guest memory extension. Existing API v2 mods retain the same table prefix.
 
 `GPointer<T>` occupies four bytes, including in guest structure definitions. Use nested `GPointer` fields for guest pointer-to-pointer layouts. `address()` returns the Xbox address and `resolve()` returns the corresponding native pointer. Null resolves to null. Dereference, arrow, indexing, comparisons, increment, decrement and element-wise arithmetic work like pointers within a live allocation. Resolution does not check whether the guest has mapped or freed the address.
 

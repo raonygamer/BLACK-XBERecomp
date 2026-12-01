@@ -3,8 +3,8 @@
 
 namespace mods
 {
-    std::uint32_t AllocateGuest(std::uint32_t bytes);
-    void StopGuestHeap();
-    std::uint32_t ReallocateGuest(std::uint32_t address, std::uint32_t bytes);
-    bool FreeGuest(std::uint32_t address);
+    std::uint32_t allocateGuest(std::uint32_t bytes);
+    void stopGuestHeap();
+    std::uint32_t reallocateGuest(std::uint32_t address, std::uint32_t bytes);
+    bool freeGuest(std::uint32_t address);
 }

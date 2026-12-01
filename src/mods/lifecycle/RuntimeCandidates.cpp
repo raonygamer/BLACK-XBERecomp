@@ -16,7 +16,7 @@ namespace mods
             bool Bundled, Pinned;
         };
     }
-    std::vector<fs::path> RuntimeCandidates(const fs::path& root)
+    std::vector<fs::path> runtimeCandidates(const fs::path& root)
     {
         std::map<std::string, std::string> pins;
         std::ifstream preferences(root / "preferences.txt");

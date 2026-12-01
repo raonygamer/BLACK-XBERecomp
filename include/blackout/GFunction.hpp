@@ -24,7 +24,7 @@ namespace blackout
                               std::same_as<T, float> || std::same_as<T, double>;
 
         template <GuestScalar T>
-        constexpr std::uint64_t PackGuest(T value)
+        constexpr std::uint64_t packGuest(T value)
         {
             if constexpr (s_GuestPointer<T>)
                 return value.address();
@@ -37,7 +37,7 @@ namespace blackout
         }
 
         template <GuestScalar T>
-        T UnpackGuest(const GuestCallResult& value)
+        T unpackGuest(const GuestCallResult& value)
         {
             if constexpr (s_GuestPointer<T>)
                 return T(static_cast<std::uint32_t>(value.Integer));
@@ -90,7 +90,7 @@ namespace blackout
                 std::size_t index = 0;
                 auto append = [&]<class T>(T arg)
                 {
-                    auto value = detail::PackGuest(arg);
+                    auto value = detail::packGuest(arg);
                     words[index++] = static_cast<std::uint32_t>(value);
                     if constexpr (sizeof(T) == 8)
                         words[index++] = static_cast<std::uint32_t>(value >> 32);
@@ -102,7 +102,7 @@ namespace blackout
             if (!m_Address || !api || !(registers.size() ? api->invokeGuestRegisters(m_Address, words.data(), count, registers.begin(), registers.size(), &result) : api->InvokeGuest && api->invokeGuest(m_Address, words.data(), count, &result)))
                 throw std::runtime_error("Blackout could not invoke the guest function");
             if constexpr (!std::is_void_v<R>)
-                return detail::UnpackGuest<R>(result);
+                return detail::unpackGuest<R>(result);
         }
 
     private:

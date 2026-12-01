@@ -1,5 +1,5 @@
 #include "TextBindings.hpp"
-#include "game/flash.h"
+#include "game/Flash.hpp"
 #include <atomic>
 #include <cstdio>
 #include <forward_list>
@@ -36,7 +36,7 @@ namespace game
     {
         if (!variable || variable[0] != '$' || !variable[1])
             return {};
-        const auto field = flash::FindField(clip, originalVariable);
+        const auto field = flash::findField(clip, originalVariable);
         if (!field)
             return {};
         const auto id = StringTable::hash(variable + 1);
@@ -53,9 +53,9 @@ namespace game
             entry = &s_Entries.emplace_front(variable, id, buffer, s_First.load(std::memory_order_relaxed));
             s_First.store(entry, std::memory_order_release);
         }
-        if (!flash::Set(cpu, field, "variable", flash::String(cpu, variable)))
+        if (!flash::set(cpu, field, "variable", flash::string(cpu, variable)))
             return {};
-        return { entry->Buffer, kernel::R32(field + flash::kClipData) };
+        return { entry->Buffer, kernel::R32(field + flash::s_ClipData) };
     }
 
     void TextBindings::write(blackout::FlashText field, const char* text)
@@ -66,7 +66,7 @@ namespace game
         if (!std::strncmp(text, shown, StringTable::Capacity - 1))
             return;
         std::snprintf(shown, StringTable::Capacity, "%s", text);
-        auto& flags = kernel::G<std::uint32_t>(field.FieldData + flash::kFieldFlags);
+        auto& flags = kernel::G<std::uint32_t>(field.FieldData + flash::s_FieldFlags);
         flags = (flags & ~1u) | 0x204;
     }
 

@@ -49,7 +49,7 @@ int main()
         result->Integer = 0x1122334455667788ull;
         return true;
     };
-    assert(blackout::BindGuestMemory(api));
+    assert(blackout::bindGuestMemory(api));
     const blackout::Symbol dataSymbol{ "item", sizeof(Item), 0 };
     assert(dataSymbol.toPointer<Item>().resolve() == &items[1]);
     assert(!dataSymbol.toFunction<void()>());

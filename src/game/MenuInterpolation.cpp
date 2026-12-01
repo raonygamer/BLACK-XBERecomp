@@ -1,7 +1,7 @@
+#include "game/Flash.hpp"
+#include "game/Layout.hpp"
+#include "game/MenuIcons.hpp"
 #include "game/ModuleScene.hpp"
-#include "game/flash.h"
-#include "game/layout.h"
-#include "game/menu_icons.h"
 #include "mods/lifecycle/ModManager.hpp"
 #include <blackout/MenuDraw.hpp>
 namespace
@@ -28,24 +28,24 @@ X86_FUNC(sub_0010B400)
     // Only the frontend's outer display-list draw. Other callers can draw nested clips.
     if (R32(ctx.esp) != 0x121EC6)
         return __imp__sub_0010B400(ctx, base);
-    const auto page = flash::Level(flash::kMenuLevel);
-    game::FinalizeMenuLayout(ctx, page);
-    const DrawScope scope{ mods::Service<blackout::MenuDrawProvider>(blackout::MenuDrawService) };
+    const auto page = flash::level(flash::s_MenuLevel);
+    game::finalizeMenuLayout(ctx, page);
+    const DrawScope scope{ mods::service<blackout::MenuDrawProvider>(blackout::MenuDrawService) };
     if (scope.Provider)
     {
         const auto movies = R32(ctx.ecx), head = movies ? R32(movies) : 0;
-        const auto first = head ? R32(head + flash::kClipNext) : 0;
-        const auto data = flash::Type(first) == flash::kMovie ? R32(first + flash::kClipData) : 0;
-        const auto character = data && data != flash::kNoData ? R32(data + flash::kDataCharacter) : 0;
-        const auto ui = R32(layout::kUi);
-        const bool menu = ui && G<char>(ui + layout::kPageName);
+        const auto first = head ? R32(head + flash::s_ClipNext) : 0;
+        const auto data = flash::type(first) == flash::s_Movie ? R32(first + flash::s_ClipData) : 0;
+        const auto character = data && data != flash::s_NoData ? R32(data + flash::s_DataCharacter) : 0;
+        const auto ui = R32(layout::s_UI);
+        const bool menu = ui && G<char>(ui + layout::s_PageName);
         // Loading_screen is a separate movie and can draw while there is no active menu page.
-        const auto loading = !menu ? flash::Level(flash::kLoadingLevel) : 0;
+        const auto loading = !menu ? flash::level(flash::s_LoadingLevel) : 0;
         const auto root = loading ? loading : (page ? page : (menu ? first : 0));
-        scope.Provider->begin({ root, menu ? first : 0, R32(DisplayClock::LastTick), character ? R32(character + DisplayClock::Interval) : 0, data && data != flash::kNoData ? R32(data + DisplayClock::Remainder) : 0, game::IsMenuIconAnchor });
+        scope.Provider->begin({ root, menu ? first : 0, R32(DisplayClock::LastTick), character ? R32(character + DisplayClock::Interval) : 0, data && data != flash::s_NoData ? R32(data + DisplayClock::Remainder) : 0, game::isMenuIconAnchor });
     }
     X86Context lookup = ctx;
-    game::ResolveMenuIcons(lookup, page);
-    game::SampleMenuOverlay(page);
+    game::resolveMenuIcons(lookup, page);
+    game::sampleMenuOverlay(page);
     __imp__sub_0010B400(ctx, base);
 }

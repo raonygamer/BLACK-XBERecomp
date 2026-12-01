@@ -1,0 +1,668 @@
+// the keyboard and mouse as the controller on port 0
+#include "common/MouseKeyboard.hpp"
+#include "common/Controller.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <iterator>
+#include <mutex>
+#include <string_view>
+#include <utility>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include "app/app.h"
+#include "common/Aspect.hpp"
+#include "common/Menu.hpp"
+#include "common/Options.hpp"
+#include "common/input/InputCapture.hpp"
+
+namespace input
+{
+
+    namespace
+    {
+
+        HWND s_Hwnd = nullptr;
+        std::atomic<int> s_Dx{ 0 };
+        std::atomic<int> s_Dy{ 0 };
+        std::atomic<uint64_t> s_TakeMs{ 0 };        // TakeMouse, asked every tick in play
+        std::atomic<uint64_t> s_LastCaptureMS{ 0 }; // PressedKey
+        std::atomic<bool> s_Settle{ false };
+        std::atomic<uint64_t> s_ConfirmUntil{ 0 };
+        std::atomic<bool> s_Menu{ false };
+        std::atomic<bool> s_Keyboard{ true };
+        std::atomic<bool> s_Text{ false };
+        std::mutex s_CharsLock;
+        std::u16string s_Chars; // typed, not yet taken
+        constexpr size_t s_MaxChars = 64;
+        std::atomic<int> s_Wheel{ 0 };
+        constexpr uint64_t s_PlayMs = 250;
+        constexpr uint64_t s_TapMs = 80;
+        constexpr uint64_t s_CaptureWindowMS = 250; // PressedKey asked this recently: a key capture is up
+        // The wheel binds as two keys, codes Windows leaves unassigned. A notch holds what is bound to it for one tap.
+        constexpr int s_WheelUp = 0x0E;
+        constexpr int s_WheelDown = 0x0F;
+        std::atomic<uint64_t> s_WheelMs[2] = {}; // the last notch up, down
+
+        uint64_t nowMs()
+        {
+            auto since = std::chrono::steady_clock::now().time_since_epoch();
+            return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count()) + 1;
+        }
+
+        struct Name
+        {
+            int Vk;
+            const char* Name;
+        };
+        constexpr Name s_Names[] = {
+            { VK_LBUTTON, "LMB" },
+            { VK_RBUTTON, "RMB" },
+            { VK_MBUTTON, "MMB" },
+            { VK_XBUTTON1, "Mouse4" },
+            { VK_XBUTTON2, "Mouse5" },
+            { s_WheelUp, "Wheel Up" },
+            { s_WheelDown, "Wheel Down" },
+            { VK_SPACE, "Space" },
+            { VK_RETURN, "Enter" },
+            { VK_ESCAPE, "Escape" },
+            { VK_BACK, "Backspace" },
+            { VK_TAB, "Tab" },
+            { VK_SHIFT, "Shift" },
+            { VK_CONTROL, "Ctrl" },
+            { VK_MENU, "Alt" },
+            { VK_CAPITAL, "CapsLock" },
+            { VK_UP, "Up" },
+            { VK_DOWN, "Down" },
+            { VK_LEFT, "Left" },
+            { VK_RIGHT, "Right" },
+            { VK_INSERT, "Insert" },
+            { VK_DELETE, "Delete" },
+            { VK_HOME, "Home" },
+            { VK_END, "End" },
+            { VK_PRIOR, "PageUp" },
+            { VK_NEXT, "PageDown" },
+            { 'A', "A" },
+            { 'B', "B" },
+            { 'C', "C" },
+            { 'D', "D" },
+            { 'E', "E" },
+            { 'F', "F" },
+            { 'G', "G" },
+            { 'H', "H" },
+            { 'I', "I" },
+            { 'J', "J" },
+            { 'K', "K" },
+            { 'L', "L" },
+            { 'M', "M" },
+            { 'N', "N" },
+            { 'O', "O" },
+            { 'P', "P" },
+            { 'Q', "Q" },
+            { 'R', "R" },
+            { 'S', "S" },
+            { 'T', "T" },
+            { 'U', "U" },
+            { 'V', "V" },
+            { 'W', "W" },
+            { 'X', "X" },
+            { 'Y', "Y" },
+            { 'Z', "Z" },
+            { '0', "0" },
+            { '1', "1" },
+            { '2', "2" },
+            { '3', "3" },
+            { '4', "4" },
+            { '5', "5" },
+            { '6', "6" },
+            { '7', "7" },
+            { '8', "8" },
+            { '9', "9" },
+            { VK_F1, "F1" },
+            { VK_F2, "F2" },
+            { VK_F4, "F4" },
+            { VK_F5, "F5" },
+            { VK_F6, "F6" },
+            { VK_F7, "F7" },
+            { VK_F8, "F8" },
+            { VK_F9, "F9" },
+            { VK_F10, "F10" },
+            { VK_F11, "F11" },
+            { VK_F12, "F12" },
+            { VK_NUMPAD0, "Numpad0" },
+            { VK_NUMPAD1, "Numpad1" },
+            { VK_NUMPAD2, "Numpad2" },
+            { VK_NUMPAD3, "Numpad3" },
+            { VK_NUMPAD4, "Numpad4" },
+            { VK_NUMPAD5, "Numpad5" },
+            { VK_NUMPAD6, "Numpad6" },
+            { VK_NUMPAD7, "Numpad7" },
+            { VK_NUMPAD8, "Numpad8" },
+            { VK_NUMPAD9, "Numpad9" },
+            { VK_ADD, "NumpadPlus" },
+            { VK_SUBTRACT, "NumpadMinus" },
+            { VK_MULTIPLY, "NumpadStar" },
+            { VK_DIVIDE, "NumpadSlash" },
+            { VK_DECIMAL, "NumpadPeriod" },
+            { VK_OEM_3, "Backtick" },
+            { VK_OEM_MINUS, "Minus" },
+            { VK_OEM_PLUS, "Equals" },
+            { VK_OEM_4, "LBracket" },
+            { VK_OEM_6, "RBracket" },
+            { VK_OEM_5, "Backslash" },
+            { VK_OEM_1, "Semicolon" },
+            { VK_OEM_7, "Quote" },
+            { VK_OEM_COMMA, "Comma" },
+            { VK_OEM_PERIOD, "Period" },
+            { VK_OEM_2, "Slash" },
+        };
+
+        // not bindable: in the game's menus the arrows are the dpad, Enter accepts, Backspace backs out
+        constexpr int s_Fixed[] = { VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK };
+
+        // US layout scan codes of the keys that move with the layout: a bind names the US key at that position
+        struct Position
+        {
+            int Vk;
+            UINT Scan;
+        };
+        constexpr Position s_Positions[] = {
+            { '1', 0x02 },
+            { '2', 0x03 },
+            { '3', 0x04 },
+            { '4', 0x05 },
+            { '5', 0x06 },
+            { '6', 0x07 },
+            { '7', 0x08 },
+            { '8', 0x09 },
+            { '9', 0x0A },
+            { '0', 0x0B },
+            { VK_OEM_MINUS, 0x0C },
+            { VK_OEM_PLUS, 0x0D },
+            { 'Q', 0x10 },
+            { 'W', 0x11 },
+            { 'E', 0x12 },
+            { 'R', 0x13 },
+            { 'T', 0x14 },
+            { 'Y', 0x15 },
+            { 'U', 0x16 },
+            { 'I', 0x17 },
+            { 'O', 0x18 },
+            { 'P', 0x19 },
+            { VK_OEM_4, 0x1A },
+            { VK_OEM_6, 0x1B },
+            { 'A', 0x1E },
+            { 'S', 0x1F },
+            { 'D', 0x20 },
+            { 'F', 0x21 },
+            { 'G', 0x22 },
+            { 'H', 0x23 },
+            { 'J', 0x24 },
+            { 'K', 0x25 },
+            { 'L', 0x26 },
+            { VK_OEM_1, 0x27 },
+            { VK_OEM_7, 0x28 },
+            { VK_OEM_3, 0x29 },
+            { VK_OEM_5, 0x2B },
+            { 'Z', 0x2C },
+            { 'X', 0x2D },
+            { 'C', 0x2E },
+            { 'V', 0x2F },
+            { 'B', 0x30 },
+            { 'N', 0x31 },
+            { 'M', 0x32 },
+            { VK_OEM_COMMA, 0x33 },
+            { VK_OEM_PERIOD, 0x34 },
+            { VK_OEM_2, 0x35 },
+        };
+
+        int code(const char* label)
+        {
+            if (label)
+                for (const Name& key : s_Names)
+                    if (_stricmp(key.Name, label) == 0)
+                        return key.Vk;
+            return 0;
+        }
+
+        const char* nameOf(int vk)
+        {
+            for (const Name& n : s_Names)
+                if (n.Vk == vk)
+                    return n.Name;
+            return nullptr;
+        }
+
+        UINT scanOf(int vk)
+        {
+            for (const Position& p : s_Positions)
+                if (p.Vk == vk)
+                    return p.Scan;
+            return 0;
+        }
+
+        // the keyboard layout the player types with, switched per window thread
+        HKL layout()
+        {
+            return GetKeyboardLayout(GetWindowThreadProcessId(s_Hwnd, nullptr));
+        }
+
+        // the key the current layout has at the bind's position
+        int liveVk(int vk)
+        {
+            UINT scan = scanOf(vk);
+            if (!scan)
+                return vk;
+            UINT live = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, layout());
+            return live ? int(live) : vk;
+        }
+
+        // a key the window was sent, as the position bound to it
+        int positionVk(int live)
+        {
+            if (nameOf(live) && !scanOf(live))
+                return live;
+            UINT scan = MapVirtualKeyExW(UINT(live), MAPVK_VK_TO_VSC, layout());
+            for (const Position& p : s_Positions)
+                if (p.Scan == scan)
+                    return p.Vk;
+            return live;
+        }
+
+        // the key as the player's keyboard labels it
+        std::string label(int vk)
+        {
+            int live = liveVk(vk);
+            if (live == vk)
+                return nameOf(vk);
+            bool alnum = (live >= 'A' && live <= 'Z') || (live >= '0' && live <= '9');
+            if (alnum)
+                return std::string(1, char(live));
+            // the top bit flags a dead key
+            UINT c = MapVirtualKeyExW(UINT(live), MAPVK_VK_TO_CHAR, layout()) & 0x7FFF;
+            // a comma would split the key list
+            if (c == ',')
+                return nameOf(VK_OEM_COMMA);
+            if (c > ' ' && c < 0x7F)
+                return std::string(1, char(c));
+            return nameOf(vk);
+        }
+
+        bool foreground()
+        {
+            return s_Hwnd && GetForegroundWindow() == s_Hwnd;
+        }
+        bool active()
+        {
+            return foreground() && !input::InputCapture::showsCursor();
+        }
+        bool wheel(int vk)
+        {
+            return vk == s_WheelUp || vk == s_WheelDown;
+        }
+        bool keyDown(int vk)
+        {
+            if (wheel(vk))
+                return nowMs() - s_WheelMs[vk == s_WheelDown] < s_TapMs;
+            return GetAsyncKeyState(liveVk(vk)) < 0;
+        }
+        bool mouse(int vk)
+        {
+            bool button = vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
+            return button || wheel(vk);
+        }
+        bool inGameplay()
+        {
+            return nowMs() - s_TakeMs < s_PlayMs;
+        }
+        bool keyCaptureUp()
+        {
+            return nowMs() - s_LastCaptureMS <= s_CaptureWindowMS;
+        }
+
+        void clip()
+        {
+            RECT r;
+            RECT cur;
+            GetClientRect(s_Hwnd, &r);
+            MapWindowPoints(s_Hwnd, nullptr, reinterpret_cast<POINT*>(&r), 2);
+            if (!GetClipCursor(&cur) || !EqualRect(&r, &cur))
+                ClipCursor(&r);
+        }
+
+        // Windows asks for the cursor only when the mouse moves
+        void refreshCursor()
+        {
+            if (s_Hwnd)
+                PostMessageW(s_Hwnd, WM_SETCURSOR, WPARAM(s_Hwnd), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+        }
+
+        auto activeMapping()
+        {
+            return mods::service<blackout::KeyboardBindings>(blackout::KeyboardBindingsService);
+        }
+
+        void setKeyboard(bool on)
+        {
+            if (s_Keyboard.exchange(on) != on)
+                refreshCursor();
+        }
+
+        // keys held from before the game had the input wait for release; true once none is held
+        bool updateSettle(const blackout::KeyboardBindings* bindings)
+        {
+            if (!s_Settle)
+                return true;
+            if (bindings ? bindings->anyHeld() : keyDown(VK_ESCAPE))
+                return false;
+            for (int vk : s_Fixed)
+                if (keyDown(vk))
+                    return false;
+            s_Settle = false;
+            return true;
+        }
+
+        void applyPause(Pad& pad, bool pressed, bool menu)
+        {
+            static bool s_Held{}, s_Back{};
+            if (pressed && !s_Held)
+                s_Back = menu;
+            if (pressed && !s_Back)
+                pad.buttons |= 1u << 4;
+            if (pressed && s_Back && menu)
+                pad.analog[1] = 255;
+            s_Held = pressed;
+        }
+
+    } // namespace
+
+    void startMouse(void* hwnd)
+    {
+        s_Hwnd = static_cast<HWND>(hwnd);
+        RAWINPUTDEVICE mouse{ 1, 2, 0, s_Hwnd }; // generic desktop page, mouse usage
+        RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+    }
+
+    void onRawInput(void* handle)
+    {
+        RAWINPUT ri;
+        UINT size = sizeof(ri);
+        HRAWINPUT input = static_cast<HRAWINPUT>(handle);
+        if (GetRawInputData(input, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) == UINT(-1))
+            return;
+        if (ri.header.dwType != RIM_TYPEMOUSE)
+            return;
+        const RAWMOUSE& m = ri.data.mouse;
+        int notch = 0;
+        if (m.usButtonFlags & RI_MOUSE_WHEEL)
+            notch = SHORT(m.usButtonData) > 0 ? 1 : -1;
+        // noted while the settings panel has the input too, so its key capture sees the wheel
+        if (notch && foreground())
+            s_WheelMs[notch < 0] = nowMs();
+        if (!active())
+            return;
+        const bool relative = !(m.usFlags & MOUSE_MOVE_ABSOLUTE);
+        if (input::InputCapture::motion(relative ? m.lLastX : 0, relative ? m.lLastY : 0))
+        {
+            clip();
+            return;
+        }
+        setKeyboard(true);
+        // the cursor is free in the game's menus, where the wheel scrolls unless a key capture takes it
+        if (!inGameplay())
+        {
+            ClipCursor(nullptr);
+            if (!keyCaptureUp())
+                s_Wheel += notch;
+            return;
+        }
+        clip();
+        if (!(m.usFlags & MOUSE_MOVE_ABSOLUTE))
+        {
+            s_Dx += m.lLastX;
+            s_Dy += m.lLastY;
+        }
+    }
+
+    void releaseCursor()
+    {
+        ClipCursor(nullptr);
+        s_Settle = true;
+    }
+
+    bool takeMouse(float& dx, float& dy, bool aim)
+    {
+        uint64_t now = nowMs();
+        bool stale = now - s_TakeMs.exchange(now) >= s_PlayMs;
+        int x = s_Dx.exchange(0);
+        int y = s_Dy.exchange(0);
+        if ((!x && !y) || stale || !active())
+            return false;
+        dx = static_cast<float>(x);
+        dy = static_cast<float>(y);
+        if (auto response = mods::service<mods::KeyboardResponse>(mods::KeyboardResponseService))
+            response->mouseMotion(dx, dy, aim);
+        return true;
+    }
+
+    void keyboard(Pad& p)
+    {
+        if (!active())
+        {
+            s_Settle = true;
+            return;
+        }
+        auto mapping = activeMapping();
+        if (!updateSettle(mapping.get()))
+            return;
+        const bool play = inGameplay();
+        const bool menu = s_Menu;
+        const bool typing = s_Text;
+        const bool fixed_down = std::any_of(std::begin(s_Fixed), std::end(s_Fixed), keyDown);
+        blackout::KeyboardSample sample{};
+        if (mapping)
+            sample = mapping->sample(play, menu, typing);
+        else
+            sample.Pause = keyDown(VK_ESCAPE);
+        applyPause(p, sample.Pause, menu);
+        for (std::size_t i = 0; i < std::size(sample.Analog); ++i)
+            if (sample.Analog[i])
+                p.analog[i] = sample.Analog[i];
+        p.buttons |= sample.Buttons;
+        if (sample.LX)
+            p.lx = sample.LX;
+        if (sample.LY)
+            p.ly = sample.LY;
+        if (sample.RX)
+            p.rx = sample.RX;
+        if (sample.RY)
+            p.ry = sample.RY;
+        // Enter, Space and Backspace act in menus only; in play they do what they are bound to, in a name they type
+        bool confirm = !play && !s_Text && (keyDown(VK_RETURN) || keyDown(VK_SPACE));
+        if (confirm || nowMs() < s_ConfirmUntil)
+            p.analog[0] = 0xFF;
+        if ((!play && !s_Text && keyDown(VK_BACK)) || (s_Menu && keyDown(VK_RBUTTON)))
+            p.analog[1] = 0xFF;
+        // the arrows, kFixed's first four, are the dpad's bits
+        if (!play)
+        {
+            for (int i = 0; i < 4; i++) p.buttons |= uint16_t(keyDown(s_Fixed[i]) << i);
+        }
+        if (fixed_down || sample.Used || sample.Pause)
+            setKeyboard(true);
+    }
+
+    void seenPad(const Pad& p)
+    {
+        constexpr int16_t kStickPushed = 16000;
+        constexpr uint8_t kAnalogPushed = 0x20;
+        auto pushed = [](int16_t v)
+        {
+            return v > kStickPushed || v < -kStickPushed;
+        };
+        auto pressed = [](uint8_t a)
+        {
+            return a > kAnalogPushed;
+        };
+        bool analog = std::any_of(std::begin(p.analog), std::end(p.analog), pressed);
+        bool sticks = pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry);
+        if (p.buttons || analog || sticks || controller::readAimTrigger().Pressed)
+            setKeyboard(false);
+    }
+
+    void setMenu(bool menu)
+    {
+        if (s_Menu.exchange(menu) != menu)
+            refreshCursor();
+    }
+
+    bool keyboardActive()
+    {
+        return s_Keyboard;
+    }
+    bool inMenu()
+    {
+        return s_Menu.load();
+    }
+    bool cursorShown()
+    {
+        return s_Menu && s_Keyboard;
+    }
+
+    bool cursor(float& x, float& y, bool& down)
+    {
+        return active() && cursorShown() && readPointer(x, y, down);
+    }
+
+    bool readPointer(float& x, float& y, bool& down)
+    {
+        POINT p;
+        RECT r;
+        if (!foreground())
+            return false;
+        if (!GetCursorPos(&p) || !ScreenToClient(s_Hwnd, &p) || !GetClientRect(s_Hwnd, &r))
+            return false;
+        if (r.right <= 0 || r.bottom <= 0)
+            return false;
+        // the frame is shown in the middle of the window
+        float aspect = game::aspect();
+        float w = float(r.right);
+        float h = float(r.bottom);
+        float vw = std::min(w, h * aspect);
+        float vh = vw / aspect;
+        x = (float(p.x) - (w - vw) / 2) / vw;
+        y = (float(p.y) - (h - vh) / 2) / vh;
+        down = keyDown(VK_LBUTTON);
+        return true;
+    }
+
+    int takeWheel()
+    {
+        return s_Wheel.exchange(0);
+    }
+
+    bool leftButton()
+    {
+        return active() && !s_Settle && keyDown(VK_LBUTTON);
+    }
+
+    void tapConfirm()
+    {
+        s_ConfirmUntil = nowMs() + s_TapMs;
+    }
+
+    void setTextEntry(bool on)
+    {
+        if (s_Text.exchange(on) == on)
+            return;
+        std::lock_guard lock(s_CharsLock);
+        s_Chars.clear();
+    }
+
+    void onChar(unsigned c)
+    {
+        if (!s_Text || !active() || c > 0xFFFF)
+            return;
+        std::lock_guard lock(s_CharsLock);
+        if (s_Chars.size() < s_MaxChars)
+            s_Chars += char16_t(c);
+    }
+
+    std::u16string takeChars()
+    {
+        std::lock_guard lock(s_CharsLock);
+        return std::exchange(s_Chars, {});
+    }
+
+    std::string binding(size_t action)
+    {
+        auto mapping = activeMapping();
+        return mapping ? mapping->binding(action) : "";
+    }
+
+    void bind(size_t action, int vk, int slot)
+    {
+        if (auto mapping = activeMapping())
+            mapping->bind(action, vk, slot);
+    }
+
+    void unbind(size_t action)
+    {
+        if (auto mapping = activeMapping())
+            mapping->unbind(action);
+    }
+
+    bool capturingKey()
+    {
+        return keyCaptureUp();
+    }
+
+    const blackout::KeyboardHardware& hardware()
+    {
+        static constexpr blackout::KeyboardHardware s_Hardware{ code, nameOf, [](int key) -> const char*
+        {
+            thread_local std::string s_Label;
+            s_Label = nameOf(key) ? label(key) : "";
+            return s_Label.c_str();
+        }, keyDown, mouse, wheel, pressedKey };
+        return s_Hardware;
+    }
+
+    std::string buttonKey(int button)
+    {
+        auto mapping = activeMapping();
+        return mapping ? mapping->buttonKey(button) : "";
+    }
+
+    bool captureCancelled()
+    {
+        s_LastCaptureMS = nowMs();
+        return keyDown(VK_ESCAPE);
+    }
+
+    int pressedKey()
+    {
+        s_LastCaptureMS = nowMs();
+        for (const Name& n : s_Names)
+            if (keyDown(n.Vk))
+                return n.Vk;
+        return 0;
+    }
+
+    bool hudKey(int vk)
+    {
+        auto mapping = activeMapping();
+        return mapping && !keyCaptureUp() && mapping->matches("hide_hud", positionVk(vk));
+    }
+
+} // namespace input

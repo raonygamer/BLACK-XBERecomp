@@ -7,7 +7,7 @@
 #include <optional>
 namespace mods
 {
-    static std::optional<std::string> DiscPath(const char* relativePath)
+    static std::optional<std::string> discPath(const char* relativePath)
     {
         if (!relativePath || !*relativePath)
             return {};
@@ -28,7 +28,7 @@ namespace mods
     }
     bool GameDisc::contains(const char* relativePath)
     {
-        auto name = DiscPath(relativePath);
+        auto name = discPath(relativePath);
         if (!name)
             return false;
         const auto& path = *name;
@@ -43,9 +43,9 @@ namespace mods
     }
     const blackout::DiscReader& GameDisc::reader()
     {
-        static constexpr blackout::DiscReader reader{ [](const char* name, std::uint32_t limit, void* context, blackout::DiscReader::Visitor visitor)
+        static constexpr blackout::DiscReader s_Reader{ [](const char* name, std::uint32_t limit, void* context, blackout::DiscReader::Visitor visitor)
         {
-            auto path = DiscPath(name);
+            auto path = discPath(name);
             if (!visitor || !path)
                 return false;
             std::vector<std::uint8_t> bytes;
@@ -70,11 +70,11 @@ namespace mods
             }
             return visitor(context, bytes.data(), static_cast<std::uint32_t>(bytes.size()));
         } };
-        return reader;
+        return s_Reader;
     }
     const blackout::DiscFiles& GameDisc::service()
     {
-        static constexpr blackout::DiscFiles files{ contains };
-        return files;
+        static constexpr blackout::DiscFiles s_Files{ contains };
+        return s_Files;
     }
 }
