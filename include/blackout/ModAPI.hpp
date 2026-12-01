@@ -1,4 +1,5 @@
 #pragma once
+#include <blackout/GuestCallbackABI.hpp>
 #include <blackout/GuestRegisters.hpp>
 #include <cstddef>
 struct X86Context;
@@ -88,6 +89,15 @@ namespace blackout
         Handle (*TrackRegistration)(void* owner, const char* provider, void* registration, void (*release)(void*));
 
         bool (*InvokeGuestRegisters)(std::uint32_t, const std::uint32_t*, std::size_t, const GuestRegisterArgument*, std::size_t, GuestCallResult*);
+        Handle (*RegisterGuestCallback)(void* owner, GuestCallbackLayout, GuestCallbackBody, std::uint32_t* address);
+
+        Handle registerGuestCallback(GuestCallbackLayout layout, GuestCallbackBody body, std::uint32_t& address) const
+        {
+            address = 0;
+            return Size >= offsetof(ModAPI, RegisterGuestCallback) + sizeof(RegisterGuestCallback) && RegisterGuestCallback
+                       ? RegisterGuestCallback(Owner, layout, body, &address)
+                       : 0;
+        }
         bool invokeGuestRegisters(std::uint32_t address, const std::uint32_t* stack, std::size_t stackCount, const GuestRegisterArgument* registers, std::size_t registerCount, GuestCallResult* result) const
         {
             return Size >= offsetof(ModAPI, InvokeGuestRegisters) + sizeof(InvokeGuestRegisters) && InvokeGuestRegisters &&

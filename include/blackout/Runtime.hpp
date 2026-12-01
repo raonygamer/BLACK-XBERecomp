@@ -32,6 +32,8 @@ namespace blackout
         void (*Changed)();
     };
 
+    using RuntimeGuestEntry = void (*)(X86Context&, std::uint8_t*);
+
     struct RuntimeHost
     {
         std::uint32_t Version, Size;
@@ -40,6 +42,8 @@ namespace blackout
         void (*Log)(const char*);
         void* (*Window)();
         bool (*Restart)();
+        // The dispatcher retains entries through process exit. Only expose resident runtime code.
+        std::uint32_t (*ExposeGuestEntry)(RuntimeGuestEntry);
     };
 
     struct Runtime

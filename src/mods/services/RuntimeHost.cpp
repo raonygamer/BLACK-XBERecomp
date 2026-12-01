@@ -32,6 +32,10 @@
 #include "game/flash/Stage.hpp"
 #include <blackout/PointerInput.hpp>
 #include <cstdio>
+namespace dispatch
+{
+    uint32_t HostThunk(X86Func* function);
+}
 namespace mods
 {
     namespace
@@ -162,7 +166,8 @@ namespace mods
                     LOGR("Mods: %s", message);
             },
                 app::Window,
-                app::RestartGame
+                app::RestartGame,
+                dispatch::HostThunk
             };
         }();
         return host;
