@@ -1,4 +1,3 @@
-#include "game/menu_icons.h"
 #include "app/app.h"
 #include "common/translations.h"
 #include "game/ModuleScene.hpp"
@@ -6,6 +5,7 @@
 #include "game/flash/ClipBounds.hpp"
 #include "game/flash/TextBindings.hpp"
 #include "game/layout.h"
+#include "game/menu_icons.h"
 #include "mods/lifecycle/ModManager.hpp"
 #include <blackout/MenuLayoutPass.hpp>
 #include <blackout/MenuPage.hpp>

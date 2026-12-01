@@ -3860,7 +3860,7 @@ float psmain(O i) : SV_Depth {
                 m_EffectHeight = height;
                 m_EffectReady = program && buildFrameEffect(*program, format, width, height);
                 if (m_EffectReady)
-                    LOGR("Frame effect: %zu passes at %ux%u",program->PassCount,width,height);
+                    LOGR("Frame effect: %zu passes at %ux%u", program->PassCount, width, height);
                 if (program && !m_EffectReady)
                 {
                     releaseEffectTargets();
