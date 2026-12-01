@@ -103,16 +103,16 @@ namespace app
                 end_(data + size)
             {
             }
-            bool Done() const
+            bool done() const
             {
                 return at_ == end_;
             }
-            bool Failed() const
+            bool failed() const
             {
                 return failed_;
             }
 
-            uint8_t Byte()
+            uint8_t byte()
             {
                 if (at_ == end_)
                 {
@@ -123,12 +123,12 @@ namespace app
             }
 
             // 7 bits a byte, low first
-            uint64_t Number()
+            uint64_t number()
             {
                 uint64_t n = 0;
                 for (int shift = 0; shift < 64; shift += 7)
                 {
-                    uint8_t b = Byte();
+                    uint8_t b = byte();
                     n |= uint64_t(b & 0x7F) << shift;
                     if (b < 0x80)
                         return n;
@@ -152,32 +152,32 @@ namespace app
             std::vector<uint8_t> out;
 
             // bytes copied from the Europe xbe with a few of them changed, new bytes, then a move of the read position
-            bool ApplyBlock()
+            bool applyBlock()
             {
-                uint64_t copy = patch.Number();
+                uint64_t copy = patch.number();
                 if (read > from.size() || copy > from.size() - read)
                     return false;
                 size_t start = out.size();
                 out.insert(out.end(), from.begin() + read, from.begin() + read + copy);
-                uint64_t changes = patch.Number();
+                uint64_t changes = patch.number();
                 uint64_t at = 0;
-                for (uint64_t i = 0; i < changes && !patch.Failed(); i++)
+                for (uint64_t i = 0; i < changes && !patch.failed(); i++)
                 {
-                    at += patch.Number();
+                    at += patch.number();
                     if (at >= copy)
                         return false;
-                    out[start + at] += patch.Byte();
+                    out[start + at] += patch.byte();
                     at++;
                 }
-                uint64_t added = patch.Number();
-                for (uint64_t i = 0; i < added && !patch.Failed(); i++) out.push_back(patch.Byte());
-                return MoveRead(read + copy) && !patch.Failed();
+                uint64_t added = patch.number();
+                for (uint64_t i = 0; i < added && !patch.failed(); i++) out.push_back(patch.byte());
+                return moveRead(read + copy) && !patch.failed();
             }
 
             // even moves forward by half, odd back by half plus one
-            bool MoveRead(uint64_t from_end)
+            bool moveRead(uint64_t from_end)
             {
-                uint64_t move = patch.Number();
+                uint64_t move = patch.number();
                 uint64_t distance = move >> 1;
                 if (distance > from.size())
                     return false;
@@ -212,8 +212,8 @@ namespace app
             if (!LoadEuropePatch(data, size))
                 return false;
             EuropePatch europe{ xbe, PatchReader(data, size) };
-            while (!europe.patch.Done())
-                if (!europe.ApplyBlock())
+            while (!europe.patch.done())
+                if (!europe.applyBlock())
                     return false;
             if (Sha1(europe.out) != kUSASHA1)
                 return false;

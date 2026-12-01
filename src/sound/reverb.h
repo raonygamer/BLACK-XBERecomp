@@ -18,7 +18,7 @@ namespace sound
             float a = 0;
             float b = 0;
             float z = 0;
-            float Run(float x)
+            float run(float x)
             {
                 return z = a * z + b * x + 1e-20f;
             } // the offset keeps silence out of denormals
@@ -28,13 +28,13 @@ namespace sound
             std::vector<float> s;
             uint32_t w = 0;
             // a delay of the whole line reads its oldest sample
-            float At(uint32_t delay) const
+            float at(uint32_t delay) const
             {
                 uint32_t size = uint32_t(s.size());
                 uint32_t back = delay < size ? delay : delay % size;
                 return s[w >= back ? w - back : w + size - back];
             }
-            void Put(float x)
+            void put(float x)
             {
                 s[w] = x;
                 if (++w == s.size())
@@ -73,29 +73,29 @@ namespace sound
         {
             for (int i = 0; i < 14; i++) line[i].s.assign(kLen[i], 0.0f);
         }
-        static float Lin(float mb)
+        static float lin(float mb)
         {
             return std::pow(10.0f, mb / 2000.0f);
         }
         // y = a * y1 + b * x: mb millibels at 0 Hz, hf more at ref Hz
-        static Pole Design(int mb, int hf, float ref, float rate)
+        static Pole design(int mb, int hf, float ref, float rate)
         {
             Pole p;
             if (mb <= -10000)
                 return p;
             // 1.0 is past the DSP's fractions and comes out as -1
-            p.b = mb ? Lin(float(mb)) : -1;
+            p.b = mb ? lin(float(mb)) : -1;
             if (hf >= 0)
                 return p;
-            p.b = Lin(float(mb));
-            float g = Lin(2.0f * hf);
+            p.b = lin(float(mb));
+            float g = lin(2.0f * hf);
             float c = std::cos(6.2831853f * ref / rate);
             p.a = (1 - g * c - std::sqrt(2 * g * (1 - c) - g * g * (1 - c * c))) / (1 - g);
             p.b *= 1 - p.a;
             return p;
         }
         // DSI3DL2LISTENER as 12 floats, the library's own conversion
-        void Set(const float* p)
+        void set(const float* p)
         {
             static const float kGain[4] = { 0.57f, 0.52f, 0.54f, 0.6f };
             static const float kTap[4] = { 0.1052f, 0.0673f, 0.1737f, 0.2404f };
@@ -125,19 +125,19 @@ namespace sound
                 float x = n / 24000.0f / decay * -6000.0f;
                 int lf = int(x);
                 int hf = int(ratio < 1 ? x / ratio : x);
-                return Design(lf, hf - lf, p[11], 24000);
+                return design(lf, hf - lf, p[11], 24000);
             };
             Params q;
-            q.in_lp = Design(0, int(p[1]), p[11], 48000);
+            q.in_lp = design(0, int(p[1]), p[11], 48000);
             int refl = al(int(p[6] * 24000));
             int rev = int(p[8] * 24000);
             int echo = int(f * 24000);
             int prev = 0;
             q.refl = tap(refl);
-            q.late = Lin(p[7] + p[0]);
+            q.late = lin(p[7] + p[0]);
             for (int k = 0; k < 4; k++)
             {
-                q.early[k] = Lin(p[5] + p[0]) * kGain[k];
+                q.early[k] = lin(p[5] + p[0]) * kGain[k];
                 q.tap[k] = tap(refl + al(int(rev * kTap[k])));
                 q.in[k] = tap(refl + al(rev) + kInput[k]);
                 q.comb[k] = tap(std::min(al(int((p[8] * kComb[k] + kCombBase[k]) * 24000)), kLen[4 + k] - 1));
@@ -163,12 +163,12 @@ namespace sound
             on = true;
         }
         // one 24 kHz sample in, front left, front right, back left, back right out
-        void Frame(float x, float o[4])
+        void frame(float x, float o[4])
         {
             static const float kFeed[4] = { -0.4f, 0.4f, -0.4f, -0.4f };
             Params& q = now;
             Line* l = line;
-            float t = l[0].At(q.refl);
+            float t = l[0].at(q.refl);
             float e[4];
             float in[4];
             float c[8];
@@ -176,36 +176,36 @@ namespace sound
             float sum = 0;
             for (int k = 0; k < 4; k++)
             {
-                e[k] = t + l[0].At(q.tap[k]) + kFeed[k] * l[4 + k].At(q.comb[k]);
-                in[k] = l[0].At(q.in[k]);
-                c[k * 2] = l[k].At(q.chain[k * 2]);
-                c[k * 2 + 1] = l[k].At(q.chain[k * 2 + 1]);
+                e[k] = t + l[0].at(q.tap[k]) + kFeed[k] * l[4 + k].at(q.comb[k]);
+                in[k] = l[0].at(q.in[k]);
+                c[k * 2] = l[k].at(q.chain[k * 2]);
+                c[k * 2 + 1] = l[k].at(q.chain[k * 2 + 1]);
             }
             // the echoes, front and back
             float sa = c[1] + c[2] + c[4] + c[7];
             float sb = c[0] + c[3] + c[5] + c[6];
-            float ea = q.rest * sa + l[12].At(q.echo);
-            float eb = q.rest * sb + l[13].At(q.echo);
+            float ea = q.rest * sa + l[12].at(q.echo);
+            float eb = q.rest * sb + l[13].at(q.echo);
             // even diffusers read inputs 0 and 1, odd ones 2 and 3
             for (int j = 0; j < 4; j++)
             {
                 const float* pair = j & 1 ? in + 2 : in;
-                u[j] = l[8 + j].At(0) + q.diff[j * 2] * pair[0] + q.diff[j * 2 + 1] * pair[1];
+                u[j] = l[8 + j].at(0) + q.diff[j * 2] * pair[0] + q.diff[j * 2 + 1] * pair[1];
                 sum += u[j];
             }
             for (int j = 0; j < 4; j++)
             {
                 o[j] = q.early[j] * e[j] + q.late * u[j] + q.late * 0.5f * (j < 2 ? ea : eb);
-                l[4 + j].Put(e[j]);
-                l[8 + j].Put(q.loop_lp[j].Run(u[j] - 0.5f * sum + q.cross * (sa + sb)));
+                l[4 + j].put(e[j]);
+                l[8 + j].put(q.loop_lp[j].run(u[j] - 0.5f * sum + q.cross * (sa + sb)));
             }
-            l[0].Put(x);
-            for (int k = 0; k < 3; k++) l[k + 1].Put(q.chain_lp[k].Run(c[k * 2 + 1]));
-            l[12].Put(q.echo_lp[0].Run(ea));
-            l[13].Put(q.echo_lp[1].Run(eb));
+            l[0].put(x);
+            for (int k = 0; k < 3; k++) l[k + 1].put(q.chain_lp[k].run(c[k * 2 + 1]));
+            l[12].put(q.echo_lp[0].run(ea));
+            l[13].put(q.echo_lp[1].run(eb));
         }
         // a pending change fades the output out and swaps, then fades back in
-        void UpdateFade()
+        void updateFade()
         {
             if (!pending)
             {
@@ -220,18 +220,18 @@ namespace sound
             fade = 0;
         }
         // adds the reverb of the 48 kHz send to the front and back pairs
-        void Run(const float* send, float* out, uint32_t frames)
+        void run(const float* send, float* out, uint32_t frames)
         {
             static const audio::Speaker kOut[4] = { audio::FrontLeft, audio::FrontRight, audio::BackLeft, audio::BackRight };
             for (uint32_t i = 0; on && i < frames; i++)
             {
-                float x = now.in_lp.Run(send[i] * 0.5f);
+                float x = now.in_lp.run(send[i] * 0.5f);
                 float o[4];
                 // the core runs at 24 kHz, every other 48 kHz frame
                 if (!(tick++ & 1))
                 {
-                    UpdateFade();
-                    Frame(x, o);
+                    updateFade();
+                    frame(x, o);
                     for (int k = 0; k < 4; k++) held[k] = o[k] * fade;
                 }
                 for (int k = 0; k < 4; k++) out[i * audio::kChannels + kOut[k]] += held[k];

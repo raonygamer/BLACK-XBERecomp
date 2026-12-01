@@ -173,10 +173,10 @@ namespace gpu
                 ranges_(StateRanges())
             {
                 ring_ = mem::AllocSystem(kHeaderRing, 64);
-                cur_ = NewBatch();
+                cur_ = newBatch();
                 std::thread([this]
                 {
-                    Run();
+                    run();
                 }).detach();
             }
             ~Threaded() override
@@ -203,7 +203,7 @@ namespace gpu
             void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override
             {
                 auto t = Clock::now();
-                SendState(s);
+                sendState(s);
                 Cmd c{ Op::Draw };
                 c.a = prim;
                 c.b = start;
@@ -211,24 +211,24 @@ namespace gpu
                 if (indices)
                 {
                     c.d = 1;
-                    c.data = Put(indices, size_t(count) * 2);
+                    c.data = put(indices, size_t(count) * 2);
                 }
                 cur_->cmds.push_back(c);
-                for (uint32_t tex : s.textures) Use(tex);
-                for (uint32_t pal : s.palettes) Use(pal);
-                for (const auto& st : s.streams) Use(st.vb);
-                Use(s.rt.header);
-                Use(s.zs.header);
-                Written(s.rt);
+                for (uint32_t tex : s.textures) use(tex);
+                for (uint32_t pal : s.palettes) use(pal);
+                for (const auto& st : s.streams) use(st.vb);
+                use(s.rt.header);
+                use(s.zs.header);
+                written(s.rt);
                 if (cur_->cmds.size() >= kBatchCommands)
-                    Submit();
+                    submit();
                 g_perf_capture_ns += Ns(t);
             }
 
             void Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) override
             {
                 auto t = Clock::now();
-                SendState(s);
+                sendState(s);
                 Cmd c{ Op::Clear };
                 c.a = count;
                 c.b = flags;
@@ -237,14 +237,14 @@ namespace gpu
                 c.f = z;
                 if (count && rects)
                 {
-                    c.data = Put(rects, size_t(count) * 16);
+                    c.data = put(rects, size_t(count) * 16);
                     c.size = count * 16;
                 }
                 cur_->cmds.push_back(c);
-                Use(s.rt.header);
-                Use(s.zs.header);
+                use(s.rt.header);
+                use(s.zs.header);
                 if (flags & kClearTarget)
-                    Written(s.rt);
+                    written(s.rt);
                 g_perf_capture_ns += Ns(t);
             }
 
@@ -254,16 +254,16 @@ namespace gpu
                 auto t = Clock::now();
                 Cmd c{ Op::Copy };
                 c.a = count;
-                c.b = count && src_rects ? Scratch(kernel::HostPtr(src_rects), count * 16) : 0;
-                c.c = count && dst_points ? Scratch(kernel::HostPtr(dst_points), count * 8) : 0;
+                c.b = count && src_rects ? scratch(kernel::HostPtr(src_rects), count * 16) : 0;
+                c.c = count && dst_points ? scratch(kernel::HostPtr(dst_points), count * 8) : 0;
                 c.s1 = src;
-                c.s1.header = Header(src.header);
+                c.s1.header = header(src.header);
                 c.s2 = dst;
-                c.s2.header = Header(dst.header);
+                c.s2.header = header(dst.header);
                 cur_->cmds.push_back(c);
-                Use(src.header);
-                Use(dst.header);
-                Written(dst);
+                use(src.header);
+                use(dst.header);
+                written(dst);
                 g_perf_capture_ns += Ns(t);
             }
 
@@ -272,20 +272,20 @@ namespace gpu
                 auto t = Clock::now();
                 Cmd c{ Op::Present };
                 c.s1 = front;
-                c.s1.header = Header(front.header);
+                c.s1.header = header(front.header);
                 cur_->cmds.push_back(c);
-                Use(front.header);
+                use(front.header);
                 cur_->MenuIcons = game::MenuIcons();
-                uint64_t id = Submit();
+                uint64_t id = submit();
                 g_perf_capture_ns += Ns(t);
                 // the title records one frame while the one before it draws
-                Wait(last_present_, WaitFor::Frame, nullptr);
+                wait(last_present_, WaitFor::Frame, nullptr);
                 last_present_ = id;
             }
 
             void Sync(uint32_t data, uint32_t) override
             {
-                ReadBack(data, false);
+                readBack(data, false);
             }
 
             void SyncLate(uint32_t data) override
@@ -297,7 +297,7 @@ namespace gpu
                         LOG_FIRST(16, "render thread: no finished copy of %08X for a NOOVERWRITE lock, reading it back now", data);
                     }
                     written_.insert(data);
-                    ReadBack(data, true);
+                    readBack(data, true);
                 }
                 Cmd c{ Op::RecordLate };
                 c.a = data;
@@ -307,13 +307,13 @@ namespace gpu
             void Flush() override
             {
                 cur_->cmds.push_back(Cmd{ Op::Flush });
-                Wait(Submit(), WaitFor::Flush, "flush");
+                wait(submit(), WaitFor::Flush, "flush");
             }
 
             void SetGamma(const uint8_t* ramp) override
             {
                 Cmd c{ Op::Gamma };
-                c.data = Put(ramp, 768);
+                c.data = put(ramp, 768);
                 cur_->cmds.push_back(c);
             }
 
@@ -338,7 +338,7 @@ namespace gpu
             }
             void WaitFence(uint32_t fence) override
             {
-                Wait(fence, WaitFor::Fence, "fence");
+                wait(fence, WaitFor::Fence, "fence");
             }
             bool Busy(uint32_t resource) override
             {
@@ -349,11 +349,11 @@ namespace gpu
             {
                 auto it = last_use_.find(resource);
                 if (it != last_use_.end())
-                    Wait(it->second, WaitFor::Resource, "resource");
+                    wait(it->second, WaitFor::Resource, "resource");
             }
 
         private:
-            Batch* NewBatch()
+            Batch* newBatch()
             {
                 Batch* b;
                 {
@@ -372,7 +372,7 @@ namespace gpu
                 return b;
             }
 
-            uint32_t Put(const void* p, size_t n)
+            uint32_t put(const void* p, size_t n)
             {
                 size_t at = (cur_->bytes.size() + 3) & ~size_t(3);
                 cur_->bytes.resize(at + n);
@@ -380,7 +380,7 @@ namespace gpu
                 return uint32_t(at);
             }
 
-            void ReadBack(uint32_t data, bool late)
+            void readBack(uint32_t data, bool late)
             {
                 // only surfaces the GPU wrote since the last read-back hold anything newer than guest memory
                 if (!written_.erase(data))
@@ -394,11 +394,11 @@ namespace gpu
                 Cmd c{ Op::Sync };
                 c.a = data;
                 cur_->cmds.push_back(c);
-                Wait(Submit(), WaitFor::ReadBack, "read-back");
+                wait(submit(), WaitFor::ReadBack, "read-back");
             }
 
             // bytes the render thread reads through a guest address, in the header ring
-            uint32_t Scratch(const void* p, uint32_t n)
+            uint32_t scratch(const void* p, uint32_t n)
             {
                 uint32_t size = (n + kHeaderSlot - 1) & ~(kHeaderSlot - 1);
                 if (ring_pos_ % kHeaderRing + size > kHeaderRing)
@@ -411,7 +411,7 @@ namespace gpu
 
             // A header as it is now. The console's push buffer takes a texture's format and address, and a surface's or vertex
             // buffer's address, when they are set; the title points the same header elsewhere before the GPU gets there.
-            uint32_t Header(uint32_t header)
+            uint32_t header(uint32_t header)
             {
                 if (!header || !ring_)
                     return header;
@@ -424,14 +424,14 @@ namespace gpu
                 r = { header, &c };
                 if (c.made && !std::memcmp(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2)
                     return c.at;
-                c.at = Scratch(now, kHeaderBytes);
+                c.at = scratch(now, kHeaderBytes);
                 c.made = ring_pos_;
                 std::memcpy(c.bytes, now, kHeaderBytes);
                 return c.at;
             }
 
             // a field of the render thread's State, when it differs from what was sent
-            void Delta(const void* field, const void* value, size_t n)
+            void delta(const void* field, const void* value, size_t n)
             {
                 uint8_t* sent = reinterpret_cast<uint8_t*>(&sent_) + At(sent_, field);
                 if (Same(sent, static_cast<const uint8_t*>(value), n))
@@ -445,7 +445,7 @@ namespace gpu
             }
 
             // the pieces of a range that changed, the last one shorter when the range ends inside it
-            void SendRange(const uint8_t* now, const Range& r)
+            void sendRange(const uint8_t* now, const Range& r)
             {
                 const uint8_t* sent = reinterpret_cast<const uint8_t*>(&sent_);
                 size_t off = r.off;
@@ -453,34 +453,34 @@ namespace gpu
                 for (; off + kPiece <= end; off += kPiece)
                 {
                     if (!SamePiece(sent + off, now + off))
-                        Delta(sent + off, now + off, kPiece);
+                        delta(sent + off, now + off, kPiece);
                 }
                 if (off < end)
-                    Delta(sent + off, now + off, end - off);
+                    delta(sent + off, now + off, end - off);
             }
 
             // what changed since the last command, in 64 byte pieces
-            void SendState(const State& s)
+            void sendState(const State& s)
             {
                 const uint8_t* now = reinterpret_cast<const uint8_t*>(&s);
                 Cmd c{ Op::State };
                 size_t first = cur_->bytes.size();
-                for (const Range& r : ranges_) SendRange(now, r);
+                for (const Range& r : ranges_) sendRange(now, r);
                 std::array<uint32_t, 4> textures;
-                for (size_t i = 0; i < 4; i++) textures[i] = Header(s.textures[i]);
-                Delta(&sent_.textures, &textures, sizeof(textures));
+                for (size_t i = 0; i < 4; i++) textures[i] = header(s.textures[i]);
+                delta(&sent_.textures, &textures, sizeof(textures));
                 std::array<uint32_t, 4> palettes;
-                for (size_t i = 0; i < 4; i++) palettes[i] = Header(s.palettes[i]);
-                Delta(&sent_.palettes, &palettes, sizeof(palettes));
+                for (size_t i = 0; i < 4; i++) palettes[i] = header(s.palettes[i]);
+                delta(&sent_.palettes, &palettes, sizeof(palettes));
                 auto streams = s.streams;
-                for (auto& st : streams) st.vb = Header(st.vb);
-                Delta(&sent_.streams, &streams, sizeof(streams));
+                for (auto& st : streams) st.vb = header(st.vb);
+                delta(&sent_.streams, &streams, sizeof(streams));
                 Surface rt = s.rt;
                 Surface zs = s.zs;
-                rt.header = Header(rt.header);
-                zs.header = Header(zs.header);
-                Delta(&sent_.rt, &rt, sizeof(rt));
-                Delta(&sent_.zs, &zs, sizeof(zs));
+                rt.header = header(rt.header);
+                zs.header = header(zs.header);
+                delta(&sent_.rt, &rt, sizeof(rt));
+                delta(&sent_.zs, &zs, sizeof(zs));
                 if (s.vs.get() != sent_.vs.get())
                 {
                     sent_.vs = s.vs;
@@ -501,7 +501,7 @@ namespace gpu
             }
 
             // resources by guest header: the batch that last read them
-            void Use(uint32_t header)
+            void use(uint32_t header)
             {
                 if (!header)
                     return;
@@ -510,13 +510,13 @@ namespace gpu
                     r = { header, &last_use_[header] };
                 *r.value = cur_->id;
             }
-            void Written(const Surface& s)
+            void written(const Surface& s)
             {
                 if (s.header)
                     written_.insert(mem::VirtualFromPhysical(s.data));
             }
 
-            uint64_t Submit()
+            uint64_t submit()
             {
                 uint64_t id = cur_->id;
                 {
@@ -524,16 +524,16 @@ namespace gpu
                     queue_.push_back(cur_);
                 }
                 cv_.notify_one();
-                cur_ = NewBatch();
+                cur_ = newBatch();
                 return id;
             }
 
-            void Wait(uint64_t id, WaitFor kind, const char* why)
+            void wait(uint64_t id, WaitFor kind, const char* why)
             {
                 if (!id || done_.load() >= id)
                     return;
                 if (id >= cur_->id)
-                    id = Submit();
+                    id = submit();
                 auto t = Clock::now();
                 {
                     std::unique_lock lock(m_);
@@ -553,7 +553,7 @@ namespace gpu
                 }
             }
 
-            void Run()
+            void run()
             {
                 using SetDescription = HRESULT(WINAPI*)(HANDLE, PCWSTR);
                 if (auto set = reinterpret_cast<SetDescription>(
@@ -574,7 +574,7 @@ namespace gpu
                         b = queue_.front();
                         queue_.pop_front();
                     }
-                    for (const Cmd& c : b->cmds) Execute(*b, c);
+                    for (const Cmd& c : b->cmds) execute(*b, c);
                     uint64_t id = b->id;
                     b->cmds.clear();
                     b->bytes.clear();
@@ -592,7 +592,7 @@ namespace gpu
                 done_cv_.notify_all();
             }
 
-            void Execute(Batch& b, const Cmd& c)
+            void execute(Batch& b, const Cmd& c)
             {
                 const uint8_t* data = b.bytes.data() + c.data;
                 switch (c.op)

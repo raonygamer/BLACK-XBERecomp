@@ -82,7 +82,7 @@ BUFFER(SetBufferData, 3)
     v.data = a[1];
     if (!a[1] && a[2])
         v.data = v.owned = mem::AllocContiguous(a[2], 0, 0xFFFFFFFF, 4); // a size with no data
-    v.filter.Reset();
+    v.filter.reset();
     v.bytes = v.play_len = v.loop_len = a[2];
     v.play_start = v.loop_start = 0;
     v.pos = 0;
@@ -92,7 +92,7 @@ BUFFER(SetBufferData, 3)
 BUFFER(Play, 4)
 {
     if (!v.playing || (a[3] & 2))
-        v.filter.Reset();
+        v.filter.reset();
     v.playing = true;
     v.looping = a[3] & 1;
     if (a[3] & 2)

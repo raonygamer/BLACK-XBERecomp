@@ -319,7 +319,7 @@ namespace app
             }
 
             // null when it did not start; its output goes to logs\compile.log
-            HANDLE Start(std::wstring command, const fs::path& dir)
+            HANDLE start(std::wstring command, const fs::path& dir)
             {
                 STARTUPINFOW si{ sizeof(si) };
                 si.dwFlags = STARTF_USESTDHANDLES;
@@ -339,28 +339,28 @@ namespace app
             }
 
             // closes the process; 0 when it exited cleanly
-            static DWORD ExitCode(HANDLE process)
+            static DWORD exitCode(HANDLE process)
             {
                 DWORD code = 1;
                 GetExitCodeProcess(process, &code);
                 CloseHandle(process);
                 return code;
             }
-            static bool Succeeded(HANDLE process)
+            static bool succeeded(HANDLE process)
             {
-                return ExitCode(process) == 0;
+                return exitCode(process) == 0;
             }
 
             // false when cancelled, which ends every process of the build
-            bool WaitAll(std::vector<HANDLE>& processes)
+            bool waitAll(std::vector<HANDLE>& processes)
             {
                 while (WaitForMultipleObjects(DWORD(processes.size()), processes.data(), TRUE, 250) == WAIT_TIMEOUT)
                     if (g_progress.cancel)
-                        return Cancel();
+                        return cancel();
                 return true;
             }
 
-            bool Cancel()
+            bool cancel()
             {
                 TerminateJobObject(job_, 1);
                 return false;
@@ -382,19 +382,19 @@ namespace app
                 std::ofstream(xbe, std::ios::binary).write(reinterpret_cast<const char*>(target.xbe.data()), target.xbe.size());
                 std::wstring command = Quote(CompilerDir() / "xbe_recomp.exe") + L" " + Quote(target.image->config);
                 command += L" " + Quote(xbe) + L" " + Quote(work) + L" --xdk " + Quote(CompilerDir() / "xdk");
-                HANDLE process = run.Start(command, work);
+                HANDLE process = run.start(command, work);
                 if (!process)
                     return RecordFailure(L"xbe_recomp.exe could not be started.");
                 processes.push_back(process);
             }
-            if (!run.WaitAll(processes))
+            if (!run.waitAll(processes))
                 return false;
             bool ok = true;
             constexpr DWORD kDllNotFound = 0xC0000135; // STATUS_DLL_NOT_FOUND, the process never started
             const wchar_t* missing_runtime = L"xbe_recomp.exe needs msvcp140.dll and vcruntime140.dll beside it in the compiler folder. Extract the whole release again, then start the game.";
             for (size_t i = 0; i < processes.size(); i++)
             {
-                DWORD code = Processes::ExitCode(processes[i]);
+                DWORD code = Processes::exitCode(processes[i]);
                 const std::string& xbe = targets[i].image->xbe;
                 if (code == kDllNotFound)
                     ok = RecordFailure(missing_runtime);
@@ -416,7 +416,7 @@ namespace app
         bool FinishJob(const Job& job, HANDLE process)
         {
             std::wstring name = job.source.parent_path().filename().wstring() + L"\\" + job.source.filename().wstring();
-            if (!Processes::Succeeded(process))
+            if (!Processes::succeeded(process))
                 return RecordFailure(L"Compiling " + name + L" failed.");
             fs::path temp = job.object;
             temp += ".tmp";
@@ -451,28 +451,28 @@ namespace app
             {
                 for (; running.size() < slots && next < jobs.size(); next++)
                 {
-                    HANDLE process = run.Start(CompileCommand(jobs[next]), jobs[next].source.parent_path());
+                    HANDLE process = run.start(CompileCommand(jobs[next]), jobs[next].source.parent_path());
                     if (!process)
                     {
                         RecordFailure(L"clang.exe could not be started.");
-                        return run.Cancel();
+                        return run.cancel();
                     }
                     running.push_back(process);
                     running_jobs.push_back(&jobs[next]);
                 }
                 DWORD wait = WaitForMultipleObjects(DWORD(running.size()), running.data(), FALSE, 250);
                 if (g_progress.cancel)
-                    return run.Cancel();
+                    return run.cancel();
                 if (wait == WAIT_TIMEOUT)
                     continue;
                 size_t done = wait - WAIT_OBJECT_0;
                 if (done >= running.size())
                 {
                     RecordFailure(L"Waiting on the compilers failed.");
-                    return run.Cancel();
+                    return run.cancel();
                 }
                 if (!FinishJob(*running_jobs[done], running[done]))
-                    return run.Cancel();
+                    return run.cancel();
                 running.erase(running.begin() + done);
                 running_jobs.erase(running_jobs.begin() + done);
             }
@@ -489,12 +489,12 @@ namespace app
             command += L" " + Quote(CompilerDir() / (image.exe + L".lib")) + L" x86_func_mapping.obj";
             for (uint32_t i = 0; i < PartitionCount(image); i++) command += L" x86_recomp." + std::to_wstring(i) + L".obj";
             std::wstring dll = CodeDll(image).filename().wstring();
-            std::vector<HANDLE> process{ run.Start(command, work) };
+            std::vector<HANDLE> process{ run.start(command, work) };
             if (!process[0])
                 return RecordFailure(L"lld-link.exe could not be started.");
-            if (!run.WaitAll(process))
+            if (!run.waitAll(process))
                 return false;
-            if (!Processes::Succeeded(process[0]))
+            if (!Processes::succeeded(process[0]))
             {
                 std::wstring hint = L" If the game is already running, close it, then start it again.";
                 return RecordFailure(L"Linking " + dll + L" failed." + hint);

@@ -66,7 +66,7 @@ static void FlushStream(Voice& v)
 {
     for (auto& pk : v.packets) Complete(v, pk, kFlushed);
     v.packets.clear();
-    v.filter.Reset();
+    v.filter.reset();
     v.pos = 0;
     for (auto it = g_done.begin(); it != g_done.end();)
     {
@@ -128,7 +128,7 @@ STREAM(Process, 3)
     if (pk.status_ptr)
         W32(pk.status_ptr, kPacketPending);
     if (!v.active)
-        v.filter.Reset();
+        v.filter.reset();
     v.packets.push_back(pk);
     v.active = true;
     v.ending = false;

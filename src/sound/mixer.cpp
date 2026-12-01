@@ -509,7 +509,7 @@ namespace sound
             if (!more)
                 break;
             // before the ears, the bins and the reverb send, as the voice processor does
-            v.filter.Run(s, v.channels);
+            v.filter.run(s, v.channels);
             s[kDry] = s[0];
             if (ears)
             {
@@ -538,7 +538,7 @@ namespace sound
                 continue;
             MixVoice(v, out, send.data(), frames);
         }
-        g_reverb.Run(send.data(), out, frames);
+        g_reverb.run(send.data(), out, frames);
     }
 
     int64_t NowMs()
@@ -588,7 +588,7 @@ namespace sound
     {
         if (!wfx)
             return;
-        v.filter.Reset();
+        v.filter.reset();
         v.tag = R16(wfx);
         v.channels = std::max<uint16_t>(R16(wfx + kWfxChannels), 1);
         v.rate = R32(wfx + kWfxRate);
@@ -609,7 +609,7 @@ namespace sound
         uint32_t mode = R32(desc + kFilterDescMode) & 3;
         uint32_t coefficients[4];
         for (int i = 0; i < 4; i++) coefficients[i] = R32(desc + kFilterDescCoefficients + i * 4);
-        bool applied = v.filter.Set(mode, coefficients, v.is3d, v.channels);
+        bool applied = v.filter.set(mode, coefficients, v.is3d, v.channels);
         if (!applied)
             LOG_FIRST(8, "dsound: filter mode %u not supported", mode);
         return 0;

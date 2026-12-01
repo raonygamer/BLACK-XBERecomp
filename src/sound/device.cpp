@@ -194,7 +194,7 @@ HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3)
     }
     LOG_FIRST(32, "dsound: listener room %.0f reflections %.0f after %.3f s, reverb %.0f after %.3f s, decay %.2f s", p[0], p[5], p[6], p[7], p[8], p[3]);
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    g_reverb.Set(p);
+    g_reverb.set(p);
     return 0;
 }
 HLE_STDCALL(IDirectSound_SetPosition, 5)

@@ -21,7 +21,7 @@ namespace sound
         float band = 0;
 
         // only the low word of each coefficient reaches the register
-        void Configure(uint32_t cutoff, uint32_t resonance)
+        void configure(uint32_t cutoff, uint32_t resonance)
         {
             float octaves = float(int16_t(cutoff & 0xFFFF)) / 4096.0f;
             frequency = std::clamp(std::exp2(octaves), 1.0f / 256, 1.0f);
@@ -29,7 +29,7 @@ namespace sound
         }
 
         // state variable low pass at the mixer rate
-        float Run(float input)
+        float run(float input)
         {
             float high = input - low - damping * band;
             band += frequency * high;
@@ -48,7 +48,7 @@ namespace sound
         bool enabled = false;
 
         // false for PEQ, which keeps the last accepted filter
-        bool Set(uint32_t mode, const uint32_t coefficients[4], bool is3d, uint32_t channels)
+        bool set(uint32_t mode, const uint32_t coefficients[4], bool is3d, uint32_t channels)
         {
             bool mono_peq = mode == kFilterI3dl2 && !is3d && channels == 1;
             if (mode == kFilterPeq || mono_peq)
@@ -56,13 +56,13 @@ namespace sound
             bool was_enabled = enabled;
             enabled = mode == kFilterDls2;
             if (enabled && !was_enabled)
-                Reset(); // no tail left over from the last time it was on
-            channel[0].Configure(coefficients[0], coefficients[1]);
-            channel[1].Configure(coefficients[2], coefficients[3]);
+                reset(); // no tail left over from the last time it was on
+            channel[0].configure(coefficients[0], coefficients[1]);
+            channel[1].configure(coefficients[2], coefficients[3]);
             return true;
         }
 
-        void Reset()
+        void reset()
         {
             for (FilterChannel& c : channel)
             {
@@ -71,17 +71,17 @@ namespace sound
             }
         }
 
-        void Run(float samples[2], uint32_t channels)
+        void run(float samples[2], uint32_t channels)
         {
             if (!enabled)
                 return;
-            samples[0] = channel[0].Run(samples[0]);
+            samples[0] = channel[0].run(samples[0]);
             if (channels == 1)
             {
                 samples[1] = samples[0];
                 return;
             }
-            samples[1] = channel[1].Run(samples[1]);
+            samples[1] = channel[1].run(samples[1]);
         }
     };
 
