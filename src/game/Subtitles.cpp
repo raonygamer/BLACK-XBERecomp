@@ -1,5 +1,5 @@
 #include "mods/lifecycle/ModManager.hpp"
-#include "mods/services/SubtitleProvider.hpp"
+#include <blackout/SubtitleProvider.hpp>
 void MissionSubtitle(X86Context& ctx, uint8_t* base)
 {
     if (auto p = mods::service<subtitles::Provider>("hud.subtitles.1"))

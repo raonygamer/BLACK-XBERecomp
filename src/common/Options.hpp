@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "mods/lifecycle/ModManager.hpp"
-#include "mods/services/Providers.hpp"
+#include <blackout/PresentationServices.hpp>
 
 // the game's own settings, in the settings file through app::kGame.options
 namespace game

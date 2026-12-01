@@ -1,27 +1,3 @@
-[submodule "packages/blackout-core"]
-	path = packages/blackout-core
-	url = ../blackout-core.git
-[submodule "packages/blackout-ui"]
-	path = packages/blackout-ui
-	url = ../blackout-ui.git
-[submodule "packages/blackout-interface"]
-	path = packages/blackout-interface
-	url = ../blackout-interface.git
-[submodule "packages/blackout-symbols"]
-	path = packages/blackout-symbols
-	url = ../blackout-symbols.git
-[submodule "packages/blackout-audio"]
-	path = packages/blackout-audio
-	url = ../blackout-audio.git
-[submodule "packages/blackout-display"]
-	path = packages/blackout-display
-	url = ../blackout-display.git
-[submodule "packages/blackout-i18n"]
-	path = packages/blackout-i18n
-	url = ../blackout-i18n.git
 [submodule "packages/blackout-runtime"]
 	path = packages/blackout-runtime
 	url = ../blackout-runtime.git
-[submodule "packages/blackout-truetype"]
-	path = packages/blackout-truetype
-	url = ../blackout-truetype.git

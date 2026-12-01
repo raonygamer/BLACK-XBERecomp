@@ -8,21 +8,18 @@
 #include "app/app.h"
 #include "mods/lifecycle/ModManager.hpp"
 #include <blackout/MovieCommands.hpp>
-#include <blackout/WeaponEvents.hpp>
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
-#include "common/MouseKeyboard.hpp"
 #include "common/Options.hpp"
 #include "core/input.h"
 #include "d3d/RenderMarkers.hpp"
 #include "game/Layout.hpp"
-#include "game/WeaponDischarge.hpp"
-#include "game/layouts/FilmDefinition.hpp"
-#include "game/layouts/GameState.hpp"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
-#include <optional>
+#include <blackout/RetailFilmDefinition.hpp>
+#include <blackout/RetailGameState.hpp>
+#include <blackout/RetailWeaponInstance.hpp>
 #include <windows.h>
 
 using namespace kernel;
@@ -129,49 +126,6 @@ void AfterCreateDevice(X86Context& ctx, uint8_t* base)
     s_Started = true;
 }
 
-constexpr uint32_t s_FrameCount = 0x2F4368;
-
-// seconds the last frame took, the frame time the game was made for at most
-static float FrameTime()
-{
-    using clock = std::chrono::steady_clock;
-    static clock::time_point s_Last;
-    static uint32_t s_Frame;
-    static float s_Dt = G<float>(s_GameFrameTime);
-    if (uint32_t f = R32(s_FrameCount); f != s_Frame)
-    {
-        auto now = clock::now();
-        s_Dt = std::min(std::chrono::duration<float>(now - s_Last).count(), G<float>(s_GameFrameTime));
-        s_Frame = f;
-        s_Last = now;
-    }
-    return s_Dt;
-}
-
-// The game's timers step one fixed frame time a frame: they step the real one, so any frame rate plays at speed
-X86_EXTERN_FUNC(__imp__sub_000BE3F0);
-X86_FUNC(sub_000BE3F0)
-{
-    uint32_t t = ctx.ecx;
-    auto steps = [t]
-    {
-        double parts = double(R32(t + s_TimerPartSteps)) / std::max(R32(t + s_TimerDivisor), 1u);
-        return R32(t + s_TimerWholeSteps) + parts;
-    };
-    double before = steps();
-    float time = G<float>(t + s_TimerTime);
-    __imp__sub_000BE3F0(ctx, base);
-    float dt = FrameTime();
-    G<float>(t + s_TimerDt) = dt / std::max(R32(t + s_TimerDivisor), 1u);
-    G<float>(t + s_TimerTime) = time + float((steps() - before) * dt);
-}
-
-// frame throttle: sleeps that gave the console's one CPU to the loader
-X86_FUNC(sub_001F9130)
-{
-    Return(ctx, ctx.eax, 1);
-}
-
 // The Flash menus and HUD tick in milliseconds, 33 a call: the real ones, the part of one carried over
 void MenuTick(X86Context& ctx, uint8_t*)
 {
@@ -191,44 +145,11 @@ void MenuTick(X86Context& ctx, uint8_t*)
     s_Carry -= float(ctx.eax);
 }
 
-// what a step made once a frame at 30 becomes over the real frame: factor to the power of this
-static float FrameShare()
-{
-    return FrameTime() / G<float>(s_GameFrameTime);
-}
-
 // weapon
 constexpr uint32_t s_WeaponOwner = 0xF0;
 // player
 constexpr uint32_t s_PlayerForward = 0xF0;
 constexpr uint32_t s_PlayerEye = 0x100;
-constexpr uint32_t s_PlayerWeapon = 0x29C;
-constexpr uint32_t s_PlayerZoom = 0x2A4;
-constexpr uint32_t s_PlayerFireRequest = 0x32C;
-
-// The zoom of the aim grows or shrinks by a fixed share a frame
-void ZoomStep(X86Context& ctx, uint8_t*)
-{
-    uint32_t weapon = ctx.ecx;
-    const auto& instance = *static_cast<const retail::WeaponInstance*>(HostPtr(weapon));
-    uint32_t owner = instance.Owner;
-    float old = G<float>(owner + s_PlayerZoom);
-    float& next = ctx.xmm[0].f[0];
-    if (old <= 0)
-        return;
-    bool aiming = instance.Aiming;
-    if (next != old)
-    {
-        next = !aiming && old > 1
-                   ? 1 + (old - 1) * std::pow((next - 1) / (old - 1), FrameShare())
-                   : old * std::pow(next / old, FrameShare());
-    }
-    if (owner != R32(s_World) + s_WorldPlayer || R32(owner + s_PlayerWeapon) != weapon)
-        return;
-    if (auto events = mods::service<blackout::WeaponEvents>(blackout::WeaponEventsService))
-        events->zoom(weapon, old, next, FrameShare(), input::keyboardActive());
-}
-
 static thread_local blackout::Projection s_Projection{};
 
 void FieldOfView(X86Context& ctx, uint8_t*)
@@ -371,341 +292,6 @@ X86_FUNC(sub_001D2860)
         OnGun(out + s_MatrixPosition, true);
 }
 
-// recoil dies away by a factor a frame
-void RecoilDecay(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[0].f[0] = std::pow(ctx.xmm[0].f[0], FrameShare());
-}
-
-constexpr uint32_t s_DataSwayShares = 0x104;
-
-// The gun trails the stick by two shares a frame, read from the weapon's data: scaled for the four blends
-static uint32_t s_Sway;
-static float s_SwayShare[2];
-void SwayBegin(X86Context& ctx, uint8_t*)
-{
-    s_Sway = ctx.eax + s_DataSwayShares;
-    for (int i = 0; i < 2; i++)
-    {
-        float& k = G<float>(s_Sway + i * 4);
-        s_SwayShare[i] = k;
-        k = 1 - std::pow(1 - k, FrameShare());
-    }
-}
-void SwayEnd(X86Context&, uint8_t*)
-{
-    if (!s_Sway)
-        return;
-    for (int i = 0; i < 2; i++) G<float>(s_Sway + i * 4) = s_SwayShare[i];
-    s_Sway = 0;
-}
-
-// The player's move speed eases to the stick's by at most a fixed step a frame: the step of a frame at 30
-void MoveEase(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[1].f[0] *= FrameShare();
-}
-
-static float Dt()
-{
-    return G<float>(R32(s_World) + s_TimerDt);
-}
-
-// A wait set and tested once a frame lasts whole frames of the game's frame time: as many at any frame rate.
-// rest is added, what the last wait ran over by
-static float WholeFrames(float wait, float rest)
-{
-    float step = G<float>(s_GameFrameTime) / std::max(R32(R32(s_World) + s_TimerDivisor), 1u);
-    if (!(Dt() < step))
-        return wait;
-    int frames = 0;
-    for (float left = wait; left > 0 && frames < 4096; left -= step) frames++;
-    return std::max(frames, 1) * step + rest;
-}
-
-static bool s_IdleEarly;
-
-// weapon
-constexpr uint32_t s_WeaponState = 0xD8;
-
-// the wait between a weapon's shots. The frame of a first shot is part of it: the fire clip runs that frame too
-// and holds its next shot where the wait ends
-X86_EXTERN_FUNC(__imp__sub_001EEFD0);
-X86_FUNC(sub_001EEFD0)
-{
-    uint32_t weapon = R32(ctx.esp + 4);
-    auto& instance = *static_cast<retail::WeaponInstance*>(HostPtr(weapon));
-    float& wait = instance.Wait;
-    float rest = wait;
-    float dt = Dt();
-    const uint32_t player = Player();
-    auto events = mods::service<blackout::WeaponEvents>(blackout::WeaponEventsService);
-    std::optional<game::WeaponDischarge> discharge;
-    if (events && instance.Owner == player && R32(player + s_PlayerWeapon) == weapon)
-        discharge.emplace(instance);
-    __imp__sub_001EEFD0(ctx, base);
-    if (discharge && discharge->occurred(instance))
-        events->shot(weapon, wait);
-    uint32_t me = instance.Owner;
-    if (me == Player())
-    {
-        if (instance.State != 1 || wait != rest)
-            s_IdleEarly = false;
-        else if (s_IdleEarly)
-            W32(me + s_PlayerFireRequest, 0); // the fire request is spent, as on the console
-    }
-    if (wait == rest)
-        return;
-    wait = WholeFrames(wait, rest <= 0 && rest > -dt ? rest : -dt);
-}
-
-// animation controller
-constexpr uint32_t s_AnimOwner = 0;
-constexpr uint32_t s_AnimClip = 0x54;
-constexpr uint32_t s_AnimName = 0x5C;
-constexpr uint32_t s_AnimFrom = 0x90;
-// animation clip
-constexpr uint32_t s_AnimClipHash = 0x18;
-constexpr uint32_t s_AnimClipFades = 0x88;
-constexpr uint32_t s_FadeSize = 0x28;
-constexpr uint32_t s_AnimClipFadeSlot = 0x1C8; // the current fade
-constexpr uint32_t s_FireLoopHash = 0x6D9D2AC0;
-
-static bool IsFireClip(const std::string& name)
-{
-    static const char* s_Fire[] = { "S_100", "S_110", "S_114", "S_130", "S_170", "S_176" };
-    bool fired = false;
-    for (auto f : s_Fire) fired |= name.size() >= 5 && name.compare(name.size() - 5, 5, f) == 0;
-    return fired;
-}
-
-// A fire clip that ends before the wait does hands over to the idle early: the request would start it again.
-// An idle fading in over a looping fire clip holds it still instead of running it into its next shot
-X86_EXTERN_FUNC(__imp__sub_0017B130);
-X86_FUNC(sub_0017B130)
-{
-    uint32_t ac = R32(ctx.esp + 4);
-    uint32_t from = R32(ac + s_AnimFrom);
-    uint32_t clip = R32(ac + s_AnimClip);
-    if (R32(ac + s_AnimOwner) != Player() || !clip)
-        return __imp__sub_0017B130(ctx, base);
-    int16_t slot = G<int16_t>(clip + s_AnimClipFadeSlot);
-    uint32_t fade = clip + s_AnimClipFades + slot * s_FadeSize;
-    __imp__sub_0017B130(ctx, base);
-    if (G<int16_t>(clip + s_AnimClipFadeSlot) == slot || FrameShare() >= 1)
-        return;
-    uint32_t weapon = R32(R32(ac + s_AnimOwner) + s_PlayerWeapon);
-    if (weapon && R32(weapon + s_WeaponState) == 1)
-    {
-        if (!IsFireClip(ReadCString(ac + s_AnimName, 13)))
-            s_IdleEarly = true;
-    }
-    // from +0x10 3 and its hash: the looping fire clip
-    bool fire = from && R32(from + 0x10) == 3 && R32(from + s_AnimClipHash) == s_FireLoopHash;
-    if (fire && G<uint16_t>(fade + 0x24))
-        W32(fade + 0x18, 2);
-}
-
-// how long a shot holds an enemy's gun sound: past the wait
-X86_EXTERN_FUNC(__imp__sub_0013FC20);
-X86_FUNC(sub_0013FC20)
-{
-    float& hold = G<float>(ctx.esp + 8);
-    hold = WholeFrames(hold, Dt());
-    __imp__sub_0013FC20(ctx, base);
-}
-
-// physics [kPhysics]: +0 the solver
-constexpr uint32_t s_Physics = 0x2D45F4;
-constexpr uint32_t s_SolverWorld = 0x18;
-// physics world
-constexpr uint32_t s_PhysicsBodyEnd = 0x270;
-constexpr uint32_t s_PhysicsBodies = 0x29C;
-constexpr uint32_t s_PhysicsGravity = 0x360;
-constexpr uint32_t s_PhysicsGravityStep = 0x370; // gravity a step squared
-constexpr uint32_t s_PhysicsStep = 0x380;
-constexpr uint32_t s_PhysicsRate = 0x384;
-constexpr uint32_t s_PhysicsRestLimit = 0x390;
-// body
-constexpr uint32_t s_BodyNext = 0x2C;
-constexpr uint32_t s_BodyImpulse = 0x90;
-
-// bodies stepped by the old step move by the new one
-static void ScaleBodies(uint32_t world, float by)
-{
-    static const uint32_t s_Move[] = { 0x20, 0x24, 0x28, 0x30, 0x34, 0x38, 0xA0, 0xA4, 0xA8 };
-    uint32_t body = R32(world + s_PhysicsBodies);
-    for (int left = 4096; body && body != world + s_PhysicsBodyEnd && left; left--, body = R32(body + s_BodyNext))
-    {
-        for (uint32_t at : s_Move) G<float>(body + at) *= by;
-        // gravity a step squared, an impulse on top of it a step
-        for (int i = 0; i < 12; i += 4)
-        {
-            float g = G<float>(world + s_PhysicsGravityStep + i);
-            float& impulse = G<float>(body + s_BodyImpulse + i);
-            impulse = (impulse - g) * by + g * by * by;
-        }
-        G<float>(body + 0x9C) *= by * by;
-    }
-}
-
-// The physics world steps once a frame by the frame time of the level's start and bodies hold their move a step:
-// both follow the real frame time, before the characters write theirs
-static bool s_RestTick;
-void PhysicsTime(X86Context&, uint8_t*)
-{
-    uint32_t physics = R32(s_Physics);
-    uint32_t solver = physics ? R32(physics) : 0;
-    uint32_t world = solver ? R32(solver + s_SolverWorld) : 0;
-    float dt = FrameTime();
-    float share = FrameShare();
-    if (!world || !(dt > 0))
-        return;
-    float& step = G<float>(world + s_PhysicsStep);
-    if (step > 0 && step != dt)
-        ScaleBodies(world, dt / step);
-    step = dt;
-    G<float>(world + s_PhysicsRate) = 1 / dt;
-    for (int i = 0; i < 16; i += 4)
-    {
-        G<float>(world + s_PhysicsGravityStep + i) = G<float>(world + s_PhysicsGravity + i) * dt * dt;
-    }
-    // a body rests once its move a step stays under a limit for a count of steps: the limit shrinks with the
-    // step, the count runs at the game's frame rate
-    static float s_Limit;
-    static float s_Written;
-    static float s_Ticks;
-    float& now = G<float>(world + s_PhysicsRestLimit);
-    if (now != s_Written)
-        s_Limit = now;
-    now = s_Written = s_Limit * share * share;
-    s_Ticks += share;
-    s_RestTick = s_Ticks >= 1;
-    if (s_RestTick)
-        s_Ticks -= 1;
-}
-bool BodyRestTick(X86Context&, uint8_t*)
-{
-    return s_RestTick;
-}
-
-// a body's damping is a factor a step, its top speed a move a step
-void BodyDamping(X86Context& ctx, uint8_t*)
-{
-    for (int i = 0; i < 2; i++)
-        if (float& keep = ctx.xmm[i].f[0]; keep > 0)
-            keep = std::pow(keep, FrameShare());
-}
-void BodyTopSpeed(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[1].f[0] *= FrameShare();
-}
-
-// a joint lets its bodies turn apart by at most a set angle a step
-void JointTurnCap(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[0].f[0] *= FrameShare();
-}
-void JointTurnCapNext(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[6].f[0] *= FrameShare();
-}
-
-// contacts are searched this far ahead at least: twice the fall of a step at the game's frame rate
-void ContactReach(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[1].f[0] = 1 / G<float>(s_GameFrameTime);
-}
-
-// a ragdoll brakes for a wall within 8 frames of its speed: frames of the game's frame rate
-void RagdollLookAhead(X86Context& ctx, uint8_t*)
-{
-    if (float share = FrameShare(); share > 0)
-        ctx.xmm[0].f[0] /= share;
-}
-
-// A joint's error, its anchors apart or a turn past its limit or lock, is put right within one step and that push
-// stays on as speed: put right within a frame of the game's frame rate instead.
-// xmm1 the gap of the anchors after the step, xmm2 the part of it the bodies' own motion makes
-void JointAnchorGap(X86Context& ctx, uint8_t*)
-{
-    float share = FrameShare();
-    for (int i = 0; i < 4; i++)
-    {
-        float motion = ctx.xmm[2].f[i];
-        ctx.xmm[1].f[i] = motion + (ctx.xmm[1].f[i] - motion) * share;
-    }
-}
-
-// the turn a step may make on each of three axes, from [esp+0x60] to [esp+0x80]: a lock, or a limit already
-// passed, asks for a turn back
-constexpr uint32_t s_JointTurnLow = 0x60;
-constexpr uint32_t s_JointTurnHigh = 0x80;
-void JointTurnBack(X86Context& ctx, uint8_t*)
-{
-    float share = FrameShare();
-    for (uint32_t axis = 0; axis < 12; axis += 4)
-    {
-        float& low = G<float>(ctx.esp + s_JointTurnLow + axis);
-        float& high = G<float>(ctx.esp + s_JointTurnHigh + axis);
-        bool locked = low == high;
-        if (locked || high < 0)
-            high *= share;
-        if (locked || low > 0)
-            low *= share;
-    }
-}
-
-constexpr uint32_t s_ShardAngle = 0xF4;
-
-// Glass shards (0x1690D0, 0x110 bytes each) move, turn and count down once a frame of the game's frame rate
-static bool s_ShardTick;
-X86_EXTERN_FUNC(__imp__sub_001690D0);
-X86_FUNC(sub_001690D0)
-{
-    static float s_Ticks;
-    s_Ticks += FrameShare();
-    s_ShardTick = s_Ticks >= 1;
-    if (s_ShardTick)
-        s_Ticks -= 1;
-    __imp__sub_001690D0(ctx, base);
-}
-bool ShardTick(X86Context&, uint8_t*)
-{
-    return s_ShardTick;
-}
-
-// The sound manager counts its glass shard sound slots (0x2AB27C) and four timers down once a call, made for 30 calls
-// a second: they count once a game frame, or shard sounds pile up at high frame rates
-bool SoundCountdownTick(X86Context&, uint8_t*)
-{
-    static float s_Ticks;
-    s_Ticks += FrameShare();
-    if (s_Ticks < 1)
-        return false;
-    s_Ticks -= 1;
-    return true;
-}
-
-// xmm1 the gain of a shard's turn a frame
-void ShardSpinGain(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[1].f[0] *= FrameShare();
-}
-
-// xmm1 the new turn a frame: the angle takes a share of it
-void ShardTurn(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[0].f[0] = G<float>(ctx.ebx + s_ShardAngle) + ctx.xmm[1].f[0] * FrameShare();
-}
-
-// xmm0 the gain of a shard's move a frame, then the new move
-void ShardStep(X86Context& ctx, uint8_t*)
-{
-    float share = FrameShare();
-    for (int i = 0; i < 4; i++) ctx.xmm[0].f[i] *= share;
-}
-
 constexpr uint32_t s_ViewportFOV = 0x6C; // a copy of the camera's
 
 // eax the viewport, xmm1 one over its view window width: particle fades scale with it. A wide view ends the
@@ -713,14 +299,6 @@ constexpr uint32_t s_ViewportFOV = 0x6C; // a copy of the camera's
 void ParticleView(X86Context& ctx, uint8_t*)
 {
     ctx.xmm[1].f[0] /= GameViewShare(G<float>(ctx.eax + s_ViewportFOV));
-}
-
-// the blur holds for the animation's frames times the last frame's time: frames of the game's frame rate instead
-constexpr uint32_t s_AnimationFrames = 0x1C;
-void ReloadBlurHold(X86Context& ctx, uint8_t*)
-{
-    float frames = G<float>(ctx.ecx + s_AnimationFrames);
-    ctx.xmm[0].f[0] = frames * G<float>(s_GameFrameTime);
 }
 
 // The next guest instruction takes &frontend.Player from EBP. Queue the

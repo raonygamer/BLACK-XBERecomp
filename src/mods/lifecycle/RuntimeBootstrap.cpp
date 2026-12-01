@@ -26,13 +26,7 @@ namespace mods
     {
         const auto root = app::ExeDir() / "mods";
         const auto rootText = root.u8string();
-        const auto candidates = runtimeCandidates(root);
-        if (candidates.empty())
-        {
-            LOGR("No Blackout runtime found. Starting the original game.");
-            return;
-        }
-        for (const auto& directory : candidates)
+        for (const auto& directory : runtimeCandidates(root))
         {
             const auto file = directory / L"mod.dll";
             Library library{ LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
@@ -52,7 +46,14 @@ namespace mods
             LOGR("Blackout runtime: %ls", file.c_str());
             return;
         }
-        throw std::runtime_error("No compatible Blackout runtime was found in mods or mods/bundled.");
+        LOGR("No compatible runtime provider found. Continuing without a runtime.");
+        MessageBoxW(
+            static_cast<HWND>(app::Window()),
+            L"No runtime provider was found. The game may lack essential desktop integration, compatibility fixes, input support, "
+            L"and other functionality normally provided by a runtime. Gameplay may be difficult or impossible.\n\n"
+            L"Restore the bundled runtime or install a compatible runtime provider for the intended gameplay experience.",
+            L"No runtime provider found", MB_OK | MB_ICONWARNING
+        );
     }
     void tick(bool gameplay, bool focused, int level)
     {

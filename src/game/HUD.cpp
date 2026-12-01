@@ -11,10 +11,10 @@
 #include "common/Options.hpp"
 #include "d3d/RenderMarkers.hpp"
 #include "game/Layout.hpp"
-#include "game/layouts/FilmDefinition.hpp"
-#include "game/layouts/GameState.hpp"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
+#include <blackout/RetailFilmDefinition.hpp>
+#include <blackout/RetailGameState.hpp>
 
 using namespace kernel;
 using namespace layout;

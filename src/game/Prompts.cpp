@@ -17,8 +17,8 @@
 #include "game/MenuIcons.hpp"
 #include "game/flash/TextBindings.hpp"
 #include "mods/lifecycle/ModManager.hpp"
-#include "mods/services/Providers.hpp"
 #include "xdk/hle.h"
+#include <blackout/PresentationServices.hpp>
 
 using namespace kernel;
 

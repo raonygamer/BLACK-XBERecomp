@@ -1,9 +1,1 @@
-blackout-core
-blackout-ui
-blackout-interface
-blackout-symbols
-blackout-audio
-blackout-display
-blackout-i18n
 blackout-runtime
-blackout-truetype

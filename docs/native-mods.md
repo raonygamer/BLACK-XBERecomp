@@ -4,16 +4,18 @@ Install a package in its own folder under `mods/` beside `BLACK.exe`. Each folde
 
 Distributions can include modules under `mods/bundled/` beside the executable. To update a bundled module, place its newer package under `mods/` or import its `.bmod` and restart. The loader compares semantic versions for matching UUIDs and IDs, uses one package directory for both code and assets, and keeps the saved enable choice. The bundled copy wins a version tie. Removing the user copy restores the bundled version at the next launch. Required dependency ranges still apply to the selected versions. Equal versions are skipped. Importing a different version opens a native review, with one confirmation for the whole pack. The review shows upgrades, downgrades and enabled dependents that would be disabled at restart. An incompatible change to an always-active mod is refused. An approved downgrade selects that version at the next launch, including when a newer bundled copy is present. Subsequent updates install alongside the previous user version so an in-use DLL can finish its session.
 
-Startup recognizes the boolean manifest field `is_runtime`. The host looks only at direct children of `mods/` and `mods/bundled/` and negotiates the selected DLL’s `BlackoutQueryRuntime` export using `<blackout/Runtime.hpp>`. The runtime registers its own package, loads the dependencies needed by its UI, and then initializes the remaining bundled and user modules in dependency order. Ordinary modules omit `is_runtime`.
+Startup recognizes the boolean manifest field `is_runtime`. The host looks only at direct children of `mods/` and `mods/bundled/` and negotiates the selected DLL’s `BlackoutQueryRuntime` export using `<blackout/Runtime.hpp>`. The selected provider registers its own package and initializes its subsystems before ordinary dependent modules. Ordinary modules omit `is_runtime`.
 
 
-The default release bundles Blackout Runtime, Core, UI, Interface, Symbols, Audio, Display, I18N and TrueType. To customize the bundle, configure CMake with a list such as `"-DBLACKOUT_BUNDLED_MODS=blackout-runtime;blackout-interface"`. Packaging includes their required dependencies. Configure with `-DBLACKOUT_BUNDLED_MODS=` to provide the runtime separately. With an empty mod installation the host starts the original game. Loading modules and opening the Mods page require a compatible runtime.
+The default release bundles Runtime 2.x at `mods/bundled/blackout-runtime/`. It publishes the original subsystem service identifiers directly from its DLL. Configure with `-DBLACKOUT_BUNDLED_MODS=` to supply the provider separately. A launch without a compatible provider shows a warning and allows the player to continue.
+
+A runtime manifest can list former package UUIDs in `supersedes`. Runtime skips these legacy directories during discovery, including separately installed copies. New consumers declare their dependency on `blackout-runtime` and acquire only the services they use.
 
 Use the directional buttons to browse the fullscreen MODS page. The highlighted mod’s information appears on the right. Confirm selects its actions in place. The top face button (Y on Xbox, Triangle on PlayStation, X on Nintendo) or T on a keyboard toggles it from the list.
 
 The optional boolean `default_enabled` controls the initial selection. A saved user choice takes precedence. Set `requires_restart` to defer enable and disable changes until the next process launch. The menu reports pending restarts. Both fields default to false.
 
-Set `"always_active": true` to keep a mod enabled in every game context. This overrides saved disable choices and enables its required dependency chain. The loader rejects disable requests from the menu and API. The flag defaults to false. Bundled Core, UI, Interface, Symbols, Audio, Display and I18N and their standalone packages set it. A newer override inherits this requirement from the bundled version. Missing dependencies or initialization errors still appear in the Mods menu.
+Set `"always_active": true` to keep a mod enabled in every game context. This overrides saved disable choices and enables its required dependency chain. The loader rejects disable requests from the menu and API. The flag defaults to false. The bundled Runtime sets it. A newer override inherits this requirement from the bundled version. Missing dependencies or initialization errors still appear in the Mods menu.
 
 Building a package target writes `<mod-id>@<version>.bmod` in the CMake build directory. Declare extra runtime files with `ASSETS` in `blackout_add_package`, using paths relative to the package’s `assets/` directory. Each archive contains `mod.json` and `mod.dll` at its root alongside the declared files. Blackout Mods bundles the package archives into `blackout-mods@<version>.bpack`.
 
@@ -34,8 +36,7 @@ Building a package target writes `<mod-id>@<version>.bmod` in the CMake build di
   "default_enabled": false,
   "requires_restart": false,
   "dependencies": [
-    {"id": "blackout-core", "version": "^1.0.0"},
-    {"id": "blackout-ui", "version": ">=1.0.0 <2.0.0", "optional": true}
+    {"id": "blackout-runtime", "version": "^2.0.0"}
   ]
 }
 ```
@@ -107,7 +108,7 @@ blackout::GPointer<Device> ReadCurrentDevice(const blackout::ModAPI& api)
 }
 ```
 
-A successful read can still return a null device during initialization. Access individual fields only after verifying the object's layout and lifetime. For repeated checked reads, `blackout-core` also exposes typed copies through `Core::readValue` and named reads through `Core::readSymbol`.
+A successful read can still return a null device during initialization. Access individual fields only after verifying the object's layout and lifetime. For repeated checked reads, Runtime’s Core service also exposes typed copies through `Core::readValue` and named reads through `Core::readSymbol`.
 
 ## A working callback mod
 
@@ -211,7 +212,7 @@ Save this manifest beside the DLL as `mod.json`. The dependency makes the minimu
   "author": "Example",
   "description": "Calls a guest dispatcher with a native callback.",
   "default_enabled": true,
-  "dependencies": [{ "id": "blackout-runtime", "version": "^1.2.0" }]
+  "dependencies": [{ "id": "blackout-runtime", "version": "^2.0.0" }]
 }
 ```
 
@@ -275,6 +276,6 @@ auto movie = api->findSymbol("loadGameMovie"); // movie->GuestAddress == 0x000D3
 
 The member function checks whether the host provides alias registration and returns zero when unavailable. All mods can look up active aliases through `findSymbol`. The `Symbols` array enumerates the built-in table. Registration returns zero for an occupied name or an unknown or non-function target. The original name remains available. Pass the handle to `api->unregister(handle)` for early removal. Blackout also removes the mod’s registrations on retirement, including failed initialization.
 
-`registerSymbol(simpleName, mangledName, target)` accepts a guest address or an existing function name as the target. Both spellings become visible together under one handle. A collision on either spelling rejects the registration. Omit the mangled argument for a single name. Blackout uses the exact supplied spelling, including C++ decoration. The Blackout Symbols package supplies the movie example above. Declare a dependency on `blackout-symbols` to use its names during initialization.
+`registerSymbol(simpleName, mangledName, target)` accepts a guest address or an existing function name as the target. Both spellings become visible together under one handle. A collision on either spelling rejects the registration. Omit the mangled argument for a single name. Blackout uses the exact supplied spelling, including C++ decoration. Runtime’s Symbols subsystem registers the movie aliases before external modules initialize. Declare a dependency on `blackout-runtime` to use those names.
 
 Include `<blackout/GPointer.hpp>` to use `symbol->toPointer<T>()` for a guest address, or `<blackout/GFunction.hpp>` to use `symbol->toFunction<Signature>()`. Data symbols yield an empty function pointer. The caller supplies the verified signature and calling convention.

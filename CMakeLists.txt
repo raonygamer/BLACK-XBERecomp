@@ -74,15 +74,12 @@ add_dependencies(Black build_info)
 set_target_properties(Black PROPERTIES OUTPUT_NAME BLACK)
 
 
-FetchContent_Declare(safetyhook GIT_REPOSITORY https://github.com/cursey/safetyhook.git
-                     GIT_TAG c3f3f306a0f12d1811c0b713ad2ed2a8ddc6cf55)
-FetchContent_Declare(semver GIT_REPOSITORY https://github.com/z4kn4fein/cpp-semver.git
-                     GIT_TAG 48ba35ebe3588906d623739e760de2b3529e97af)
-FetchContent_Declare(miniz GIT_REPOSITORY https://github.com/richgel999/miniz.git
-                     GIT_TAG d10b03cc73475af673df40f06e5cefd1d5f940d9)
-FetchContent_MakeAvailable(safetyhook semver miniz)
-target_link_libraries(Black PRIVATE semver)
-target_include_directories(Black PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}")
+set(BLACKOUT_PACKAGES_DIR "${PROJECT_SOURCE_DIR}/packages" CACHE PATH "Directory containing Blackout packages")
+set(BLACKOUT_SDK_SOURCE "${BLACKOUT_PACKAGES_DIR}/blackout-runtime" CACHE PATH "Blackout Runtime SDK source directory")
+include("${BLACKOUT_SDK_SOURCE}/cmake/BlackoutSDK.cmake")
+include("${BLACKOUT_SDK_SOURCE}/cmake/Semver.cmake")
+target_link_libraries(Black PRIVATE semver Blackout::SDK)
+target_include_directories(Black PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 set_source_files_properties(src/mods/lifecycle/RuntimeCandidates.cpp PROPERTIES INCLUDE_DIRECTORIES "${tomlplusplus_SOURCE_DIR}/vendor")
 
 set(mod_symbols "${CMAKE_CURRENT_BINARY_DIR}/mod_symbols.inc")
@@ -92,31 +89,15 @@ add_custom_command(OUTPUT "${mod_symbols}"
     DEPENDS generated/game/image_symbols.h cmake/ModSymbols.cmake VERBATIM)
 target_sources(Black PRIVATE "${mod_symbols}")
 
-set(mod_sdk "${CMAKE_CURRENT_BINARY_DIR}/mod-sdk")
-configure_file("${SDK}/runtime/cpu/x86_context.h" "${mod_sdk}/include/blackout/Context.hpp" COPYONLY)
-configure_file("${safetyhook_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/SafetyHook.txt" COPYONLY)
-configure_file("${semver_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/cpp-semver.txt" COPYONLY)
 configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
-file(GLOB public_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/blackout/*.hpp")
-foreach(header IN LISTS public_headers)
-    get_filename_component(filename "${header}" NAME)
-    configure_file("${header}" "${mod_sdk}/include/blackout/${filename}" COPYONLY)
-endforeach()
-install(FILES ${public_headers} "${mod_sdk}/include/blackout/Context.hpp"
-    DESTINATION mod-sdk/include/blackout COMPONENT BlackoutPackages)
-install(FILES "${miniz_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME miniz.txt COMPONENT BlackoutPackages)
-install(FILES "${mod_sdk}/licenses/SafetyHook.txt" "${mod_sdk}/licenses/cpp-semver.txt"
-    DESTINATION mod-sdk/licenses COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)
-
-set(BLACKOUT_PACKAGES_DIR "${PROJECT_SOURCE_DIR}/packages" CACHE PATH "Directory containing Blackout package repositories")
-include(cmake/BlackoutPackages.cmake)
 add_custom_target(blackout-release
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/release.py"
         "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/BLACK-XBERecomp.zip"
     DEPENDS Black xbe_recomp
     VERBATIM)
-file(GLOB package_manifests CONFIGURE_DEPENDS "${BLACKOUT_PACKAGES_DIR}/blackout-*/mod.json")
+set(BLACKOUT_OPTIONAL_PACKAGES "" CACHE STRING "Additional package IDs to build from BLACKOUT_PACKAGES_DIR")
+set(package_manifests)
 set(BLACKOUT_BUNDLED_MODS "default" CACHE STRING "Release bundle: default, a semicolon-separated list of module IDs, or empty to supply runtime packages separately")
 set(bundle_selection "${BLACKOUT_BUNDLED_MODS}")
 if(bundle_selection STREQUAL "default")
@@ -133,6 +114,14 @@ if(bundle_selection STREQUAL "default")
     endforeach()
 endif()
 set(bundled_packages "")
+foreach(package IN LISTS bundle_selection BLACKOUT_OPTIONAL_PACKAGES)
+    set(manifest "${BLACKOUT_PACKAGES_DIR}/${package}/mod.json")
+    if(NOT EXISTS "${manifest}")
+        message(FATAL_ERROR "Missing package manifest: ${manifest}")
+    endif()
+    list(APPEND package_manifests "${manifest}")
+endforeach()
+list(REMOVE_DUPLICATES package_manifests)
 if(bundle_selection)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${package_manifests} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bundled_mods.py")
     execute_process(
@@ -146,5 +135,6 @@ foreach(manifest IN LISTS package_manifests)
     get_filename_component(package "${package_dir}" NAME)
     if(EXISTS "${package_dir}/CMakeLists.txt")
         add_subdirectory("${package_dir}" "packages/${package}")
+        add_dependencies(Black ${package})
     endif()
 endforeach()

@@ -6,28 +6,16 @@ Blackout is an unofficial PC recompilation of the original Xbox version of **BLA
 
 1. Put the USA or European Xbox game files in `assets/` beside `BLACK.exe`. The launcher accepts a disc image or extracted data. Supply your own copy of the game.
 2. Keep the distribution’s `mods/bundled/` folder beside the executable. Launch `BLACK.exe`. Distributions with the compiler can prepare the game DLL on first launch.
-3. Open **Options**. Picture Setup contains display controls, Sound Setup contains audio controls, and General contains language selection. Optional modules contribute their own settings.
+3. Open **Options → General** to select a language. **Input**, **Audio**, and **Display** open their respective settings. Optional modules contribute their own settings.
 4. Use **Options → Mods → Import** to install a versioned `.bmod` or a `.bpack`. The Mods page identifies the selected package and shows when a restart is required.
 
 ## Source and packages
 
-This repository contains the game host, Xbox runtime integration, Direct3D renderer and Blackout SDK. The bundled modules are pinned Git submodules under `packages/`. Use a recursive clone to fetch the module revisions matched to the host.
+The host translates and executes the Xbox game and provides its Direct3D renderer. The baseline distribution includes one module, Runtime, pinned at `packages/blackout-runtime/`. Runtime provides the native Mods page, input, audio, display configuration, simulation timing, localization, UI, subtitles, fonts and cinematic playback. Mod authors use its C++23 SDK. [Blackout Runtime](https://github.com/raonygamer/blackout-runtime) · [Native mod guide](docs/native-mods.md)
 
-| Bundled module | Responsibility |
-| --- | --- |
-| Runtime | Discovers modules, resolves dependencies, manages their lifetime and provides the Mods page |
-| Core | Common guest memory and symbol utilities |
-| Symbols | Named entry points in the original game |
-| UI | Native menu construction, controls and shared categories |
-| TrueType | Font registration, Unicode text layout and output-resolution drawing |
-| Interface | HUD, subtitles and frontend presentation |
-| Display | Window, presentation and camera configuration |
-| Audio | Output speaker layout and Sound Setup integration |
-| I18N | Language selection, game localization and translation services |
+Graphics, Gameplay, Development and Enhanced FMVs are independently installable. Blackout Mods can build each one separately or combine them into a versioned pack. Building the host requires only the baseline Runtime and your retail game input. [Blackout Mods](https://github.com/raonygamer/blackout-mods)
 
-Optional graphics, input, cinematics, decoder, gameplay and development modules are maintained as source folders in the companion collection. It builds each module separately and can package the complete set together. [Blackout Mods](https://github.com/raonygamer/blackout-mods) · [Mod author guide](docs/native-mods.md)
-
-To package the Big and Small typefaces at presentation resolution, set `BLACKOUT_TRUETYPE_FONT_DIR` to the directory containing `itc-machine-lt-bold.ttf` and `eurostile-lt-bold.ttf`. Include the corresponding redistribution license beside each font as `<font-name>.license.txt`. Each pair is packaged under `assets/fonts/`. For personal use, you can place licensed fonts directly in the installed module’s `assets/fonts/` directory. The game uses its original bitmap for any unavailable face. [Blackout TrueType](https://github.com/raonygamer/blackout-truetype)
+Runtime obtains its Big and Small typefaces from the game’s original bitmap atlases. Mods can register additional TTF or OTF faces through the public font service.
 
 ## System Requirements
 ### Minimum
