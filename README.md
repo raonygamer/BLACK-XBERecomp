@@ -27,7 +27,7 @@ This repository contains the game host, Xbox runtime integration, Direct3D rende
 
 Optional graphics, input, cinematics, decoder, gameplay and development modules are maintained as source folders in the companion collection. It builds each module separately and can package the complete set together. [Blackout Mods](https://github.com/raonygamer/blackout-mods) · [Mod author guide](docs/native-mods.md)
 
-To use the original Big and Small typefaces at presentation resolution, point `BLACKOUT_TRUETYPE_FONT_DIR` at a directory containing your licensed `itc-machine-lt-bold.ttf` and `eurostile-lt-bold.ttf` when configuring CMake. The local TrueType package includes the supplied faces. The game retains its original bitmap for an unavailable face. [Blackout TrueType](https://github.com/raonygamer/blackout-truetype)
+To package the Big and Small typefaces at presentation resolution, set `BLACKOUT_TRUETYPE_FONT_DIR` to the directory containing `itc-machine-lt-bold.ttf` and `eurostile-lt-bold.ttf`. Include the corresponding redistribution license beside each font as `<font-name>.license.txt`. Each pair is packaged under `assets/fonts/`. For personal use, you can place licensed fonts directly in the installed module’s `assets/fonts/` directory. The game uses its original bitmap for any unavailable face. [Blackout TrueType](https://github.com/raonygamer/blackout-truetype)
 
 ## System Requirements
 ### Minimum
@@ -126,3 +126,7 @@ or sibling `XboxXBE-Recomp` checkout overrides the download; use revision
 lives in `cmake/XbeRecomp.cmake` so host tools and target tools stay separate without
 patching the SDK. `BLACK_HOST_C_COMPILER` and `BLACK_HOST_CXX_COMPILER` can override
 the native compilers used during a cross-build.
+
+## License
+
+Original Blackout contributions in this repository is licensed under the GNU General Public License version 3 (GPL-3.0-only). Third-party code and assets retain their respective licenses. [License](LICENSE)

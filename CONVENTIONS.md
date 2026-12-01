@@ -40,3 +40,7 @@ Where original symbols are missing, use a descriptive name supported by observed
 ## Formatting
 
 Format project C and C++ sources with clang-format 23.1.5 and the repository’s `.clang-format`. Run `bash tools/format.sh --write` to format the working tree and `bash tools/format.sh --check` to run the same check as CI.
+
+## Mod assets
+
+Keep mod-owned assets under `assets/` in the module source and preserve their relative paths in installations and `.bmod` archives. Load them relative to the module directory. Keep font files with their redistribution licenses under `assets/fonts/`. The manifest, module binary and platform runtime libraries follow their loader-required locations.
