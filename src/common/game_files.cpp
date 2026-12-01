@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <cwctype>
 #include <fstream>
+#include <string_view>
 
+#include "app/GameImage.hpp"
 #include "app/app.h"
 #include "core/log.h"
 #include "image_symbols.h"
@@ -29,6 +31,7 @@ namespace app
     {
 
         namespace fs = std::filesystem;
+        blackout::GameImage s_SelectedImage{ {}, {}, kImageSha1 };
 
         // assets beside the exe or in any folder above it (the build output)
         fs::path FindAssets()
@@ -47,6 +50,11 @@ namespace app
         }
 
     } // namespace
+
+    const blackout::GameImage& SelectedImage()
+    {
+        return s_SelectedImage;
+    }
 
     std::string Sha1(const std::vector<uint8_t>& data)
     {
@@ -77,6 +85,15 @@ namespace app
         }
 
         constexpr char kEuropeSha1[] = "796ad8369354e48aa15644d4707dd70bd3bc3b4c";
+        constexpr char kUSASHA1[] = "c5bfed25449c8212d7a976f15246e87ead57713f";
+
+        blackout::GameImage DescribeImage(std::string_view source, std::string_view guest)
+        {
+            blackout::GameImage image{ {}, {}, kImageSha1 };
+            std::copy(source.begin(), source.end(), image.SourceSHA1);
+            std::copy(guest.begin(), guest.end(), image.GuestSHA1);
+            return image;
+        }
 
         class PatchReader
         {
@@ -198,6 +215,8 @@ namespace app
             while (!europe.patch.Done())
                 if (!europe.ApplyBlock())
                     return false;
+            if (Sha1(europe.out) != kUSASHA1)
+                return false;
             xbe = std::move(europe.out);
             return true;
         }
@@ -224,26 +243,28 @@ namespace app
 
         // the first copy with this xbe wins, the extracted files before any image; another release is kept to offer
         GameFiles other;
+        blackout::GameImage otherImage{};
         std::unique_ptr<kernel::Disc> other_disc;
         fs::path other_name;
         auto consider = [&](const fs::path& name, std::vector<uint8_t> xbe, std::unique_ptr<kernel::Disc> disc)
         {
             std::string sha = Sha1(xbe);
-            bool europe = sha == kEuropeSha1;
-            if (europe)
-                europe = ConvertEurope(xbe);
-            std::string image_sha = europe ? Sha1(xbe) : sha;
-            bool match = image_sha == kImageSha1;
+            const bool europe = sha == kEuropeSha1;
+            const bool converted = europe && std::string_view(kImageSha1) == kUSASHA1 && ConvertEurope(xbe);
+            const char* image_sha = converted ? kUSASHA1 : sha.c_str();
+            bool match = std::string_view(image_sha) == kImageSha1;
             const char* release = europe ? ", Europe release" : "";
-            LOGR("Game: %s in %s, sha1 %s%s%s", IMAGE_XBE, name.string().c_str(), sha.c_str(), release, match ? "" : ", another release");
+            LOGR("Game: %s in %s, sha1 %s%s, guest sha1 %s%s", IMAGE_XBE, name.string().c_str(), sha.c_str(), release, image_sha, match ? "" : ", another release");
             if (match)
             {
+                s_SelectedImage = DescribeImage(sha, image_sha);
                 game = { assets, std::move(xbe) };
                 kernel::MountDisc(std::move(disc));
                 return true;
             }
             if (other_name.empty())
             {
+                otherImage = DescribeImage(sha, image_sha);
                 other = { assets, std::move(xbe) };
                 other_disc = std::move(disc);
                 other_name = name;
@@ -284,6 +305,7 @@ namespace app
         int answer = MessageBoxW(nullptr, text.c_str(), kGame.short_title, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2);
         if (answer != IDYES)
             return false;
+        s_SelectedImage = otherImage;
         game = std::move(other);
         kernel::MountDisc(std::move(other_disc));
         return true;

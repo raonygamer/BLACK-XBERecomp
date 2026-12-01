@@ -1,4 +1,5 @@
 #include "mods/services/RuntimeHost.hpp"
+#include "app/GameImage.hpp"
 #include "app/Restart.hpp"
 #include "common/controller.h"
 #include "common/input/PortReader.hpp"
@@ -31,7 +32,6 @@
 #include "game/flash/Stage.hpp"
 #include <blackout/PointerInput.hpp>
 #include <cstdio>
-extern const char kImageSha1[];
 namespace mods
 {
     namespace
@@ -88,6 +88,7 @@ namespace mods
                         visit(context, name.c_str());
             } };
             s_Services.publishHost(blackout::ServiceDirectoryService, &directory);
+            s_Services.publishHost(blackout::GameImageService, &app::SelectedImage());
             s_Services.publishHost(blackout::PresentationService, &app::Presentation());
             static constexpr blackout::ContiguousMemory memory{ mem::AllocContiguous, mem::FreeContiguous };
             s_Services.publishHost(blackout::ContiguousMemoryService, &memory);
@@ -129,7 +130,7 @@ namespace mods
         {
             PublishHostServices();
             return blackout::RuntimeHost{
-                blackout::RuntimeABIVersion, sizeof(blackout::RuntimeHost), { kImageSha1, mem::Base(), VisitSymbols, Accessible, ReadGuest, AllocateGuest, FreeGuest, ReallocateGuest, InvokeGuest }, { [](void* owner, bool (*active)(const void*), const char* name, const void* value, void* token, void (*release)(void*))
+                blackout::RuntimeABIVersion, sizeof(blackout::RuntimeHost), { app::SelectedImage().GuestSHA1, mem::Base(), VisitSymbols, Accessible, ReadGuest, AllocateGuest, FreeGuest, ReallocateGuest, InvokeGuest }, { [](void* owner, bool (*active)(const void*), const char* name, const void* value, void* token, void (*release)(void*))
             {
                 std::shared_ptr<void> lifetime(token, release);
                 return s_Services.publish(owner, active, name, { std::move(lifetime), value });

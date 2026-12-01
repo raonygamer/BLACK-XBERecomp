@@ -60,6 +60,8 @@ BLACKOUT_EXPORT bool BlackoutLoad(const blackout::ModAPI* api, const char*) {
 
 Enumerate `Symbols` or call `findSymbol`. Guest addresses and `sub_XXXXXXXX` names belong to a specific game executable. Check `ImageSHA1` for address-specific changes. `registerHook` returns an ownership handle and the original guest function trampoline. `patchGuest` optionally checks expected guest data before writing. Call `unregister` with the handle to remove either registration. Make registration changes from lifecycle callbacks. A function hook intercepts translated code. A guest memory patch edits data.
 
+On hosts providing `game.image.1`, `ModAPI::ImageSHA1` identifies the executable passed to the guest loader. The service in `<blackout/GameImage.hpp>` also exposes the player's original executable hash (`SourceSHA1`), the loaded hash (`GuestSHA1`) and the host's build target (`TargetSHA1`). The US-targeted host converts the supported European executable to the US layout before boot. Use `GuestSHA1` for function addresses and `SourceSHA1` when identifying the disc revision. Older hosts exposed the build target through `ModAPI::ImageSHA1`.
+
 Use `publishService` to expose an interface and `acquireService` to obtain a lease on it. Release each lease with `releaseService` when finished. `loadedVersion` accepts a UUID or a named ID.
 
 Events cover enable, before-disable, frame, gameplay and level transitions, focus transitions, changes to other mods, and shutdown. Stop work and release references during teardown. The host withdraws hooks and services and waits for outstanding calls and leases before final unload. Clients must respect the threading and lifetime rules of the service they acquire.
