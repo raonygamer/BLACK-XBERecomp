@@ -1,66 +1,95 @@
 #pragma once
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 
-namespace mods {
-struct ShaderPolicy {
-    bool (*Enhanced)(uint32_t preset);
-    bool (*Native)(uint32_t preset);
-    bool enhanced(uint32_t preset) const {
-        return Enhanced(preset);
-    }
-    bool native(uint32_t preset) const {
-        return Native(preset);
-    }
-};
-struct TextureProvider {
-    uint64_t (*Lookup)(const uint8_t* bytes, size_t size, uint32_t width, uint32_t height, uint32_t format);
-    uint64_t lookup(const uint8_t* bytes, size_t size, uint32_t width, uint32_t height, uint32_t format) const {
-        return Lookup(bytes, size, width, height, format);
-    }
-};
-struct ControlBindings {
-    void (*Remap)(const char* bindings, const uint8_t* analog, uint16_t buttons, uint8_t* output, uint16_t* digital);
-    void remap(const char* bindings, const uint8_t* analog, uint16_t buttons, uint8_t* output, uint16_t* digital) const {
-        Remap(bindings, analog, buttons, output, digital);
-    }
-};
-struct FrontendTiming {
-    uint32_t (*Advance)(uint32_t tick);
-    uint32_t advance(uint32_t tick) const {
-        return Advance(tick);
-    }
-};
-struct FocusAudio {
-    bool (*ShouldMute)(bool enabled, void* window);
-    bool shouldMute(bool enabled, void* window) const {
-        return ShouldMute(enabled, window);
-    }
-};
-struct PromptPolicy {
-    int (*Legend)(const char* key);
-    int legend(const char* key) const {
-        return Legend(key);
-    }
-};
-struct BlackOpsMenu {
-    bool (*TakePage)();
-    bool (*Rifle)();
-    void (*Toggle)();
-    bool takePage() const {
-        return TakePage();
-    }
-    bool rifle() const {
-        return Rifle();
-    }
-    void toggle() const {
-        Toggle();
-    }
-};
-struct DebugControls {
-    float (*Movement)(float speed, float dt, float forward, float side, float vertical, bool sprint);
-    float movement(float speed, float dt, float forward, float side, float vertical, bool sprint) const {
-        return Movement(speed, dt, forward, side, vertical, sprint);
-    }
-};
+namespace mods
+{
+    inline constexpr char KeyboardResponseService[] = "input.keyboard.response.1";
+    struct KeyboardResponse
+    {
+        void (*MouseMotion)(float&, float&, bool);
+        float (*WalkMultiplier)();
+        bool (*HoldAim)();
+        void mouseMotion(float& x, float& y, bool aiming) const
+        {
+            MouseMotion(x, y, aiming);
+        }
+        float walkMultiplier() const
+        {
+            return WalkMultiplier();
+        }
+        bool holdAim() const
+        {
+            return HoldAim();
+        }
+    };
+    inline constexpr char FrontendService[] = "frontend.presentation.1";
+    struct FrontendPresentation
+    {
+        uint32_t (*Advance)(uint32_t tick);
+        bool (*Animations)();
+        bool animations() const
+        {
+            return Animations();
+        }
+        uint32_t advance(uint32_t tick) const
+        {
+            return Advance(tick);
+        }
+    };
+    struct ColourFilter
+    {
+        const float* (*Matrix)();
+        const float* matrix() const
+        {
+            return Matrix();
+        }
+    };
+    // Read the provider's selection once per update. The value is opaque to the host
+    // and is passed back verbatim when building the output matrix.
+    inline constexpr char AudioRoutingService[] = "audio.routing.1";
+    struct AudioRouting
+    {
+        using Selection = std::uint32_t;
+        Selection (*Read)();
+        void (*Configure)(Selection, std::uint32_t destinations, float* matrix, bool& surround, bool& mono);
+        Selection read() const
+        {
+            return Read();
+        }
+        void configure(Selection selection, std::uint32_t destinations, float* matrix, bool& surround, bool& mono) const
+        {
+            Configure(selection, destinations, matrix, surround, mono);
+        }
+    };
+    inline constexpr char MoviePresentationService[] = "movie.presentation.1";
+    struct MoviePresentation
+    {
+        bool (*Skip)(const char* name, std::size_t length);
+        float (*FrameScale)(float nativeWidth, float& verticalScale);
+        bool skip(const char* name, std::size_t length) const
+        {
+            return Skip(name, length);
+        }
+        float frameScale(float nativeWidth, float& verticalScale) const
+        {
+            return FrameScale(nativeWidth, verticalScale);
+        }
+    };
+    struct FocusAudio
+    {
+        bool (*ShouldMute)(void* window);
+        bool shouldMute(void* window) const
+        {
+            return ShouldMute(window);
+        }
+    };
+    struct PromptPolicy
+    {
+        int (*Legend)(const char* key);
+        int legend(const char* key) const
+        {
+            return Legend(key);
+        }
+    };
 }

@@ -12,33 +12,34 @@
 #include "common/options.h"
 #include "core/log.h"
 
-namespace game {
+namespace game
+{
 
-namespace {
+    namespace
+    {
 
-constexpr DWORD kPollMs = 20;
+        constexpr DWORD kPollMs = 20;
 
-// a hidden window, behind the splash or for a handover, never pauses: it opens from the game thread
-bool Unfocused() {
-    HWND hwnd = static_cast<HWND>(app::Window());
-    if (!hwnd || !IsWindowVisible(hwnd)) return false;
-    return GetForegroundWindow() != hwnd || IsIconic(hwnd);
-}
+    } // namespace
 
-}  // namespace
+    bool ShouldPauseForFocus()
+    {
+        auto policy = mods::Service<mods::FocusAudio>("window.background-pause.1");
+        return policy && policy->shouldMute(app::Window());
+    }
 
-bool ShouldPauseForFocus() { return g_pause_on_focus_loss && Unfocused(); }
+    void WaitWhileUnfocused()
+    {
+        if (!ShouldPauseForFocus())
+            return;
+        LOGI("focus lost: paused");
+        g_focus_paused = true;
+        audio::SetPaused(true);
+        while (ShouldPauseForFocus()) Sleep(kPollMs);
+        audio::SetPaused(false);
+        g_focus_pauses++;
+        g_focus_paused = false;
+        LOGI("focus back: resumed");
+    }
 
-void WaitWhileUnfocused() {
-    if (!ShouldPauseForFocus()) return;
-    LOGI("focus lost: paused");
-    g_focus_paused = true;
-    audio::SetPaused(true);
-    while (ShouldPauseForFocus()) Sleep(kPollMs);
-    audio::SetPaused(false);
-    g_focus_pauses++;
-    g_focus_paused = false;
-    LOGI("focus back: resumed");
-}
-
-}  // namespace game
+} // namespace game

@@ -545,17 +545,17 @@ call = "MenuCursor"
 at = 0x124374
 call = "MenuPrompts"
 
-# src/game/options_menu.cpp, after the cursor's input
+# Native module scene input, after the cursor
 [[hook]]
 at = 0x124374
 call = "OptionsMenu"
 
-# src/game/exit_menu.cpp, after the cursor's input
+# Native menu page, after the cursor's input
 [[hook]]
 at = 0x124374
 call = "ExitMenu"
 
-# src/game/exit_menu.cpp, the Flash sound callback
+# Native menu page, the Flash sound callback
 [[hook]]
 at = 0x11A610
 call = "ExitMenuSounds"
@@ -575,12 +575,19 @@ at = 0x2139D
 call = "HudItem"
 on_false = 0x213A0
 
-# src/game/ambient_occlusion.cpp
 [[hook]]
-at = 0x1EE9A5
-call = "AmbientOcclusion"
+at = 0x147AFB
+call = "SpeechBankLanguage"
 
-# src/game/language.cpp
+[[hook]]
+at = 0x15425D
+call = "SpeechStreamLanguage"
+
+[[hook]]
+at = 0x1407BB
+call = "SpeechLanguageGate"
+after = true
+
 [[hook]]
 at = 0x1F8120
 call = "GameLanguage"

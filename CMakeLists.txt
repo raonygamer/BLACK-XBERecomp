@@ -22,13 +22,12 @@ endif()
 # Keep the host/target build orchestration here; the SDK supplies runtime and tool sources.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/XbeRecomp.cmake)
 # src/sound, src/d3d, src/audio, src/app/game_code.cpp and src/common/game_files.cpp replace the SDK ones
-list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/d3d12|gpu/render_thread|audio/xaudio2|app/game_code|app/game_files)\\.cpp$")
+list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/texturedumper|gpu/d3d12|gpu/render_thread|audio/xaudio2|app/game_code|app/game_files|app/settings)\\.cpp$")
 
-file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp src/mods/*/*.cpp)
-list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/d3d/(raytracing|fsr)\\.cpp$")
+file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp src/common/input/*.cpp src/mods/*/*.cpp)
 list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/game/")
 # gyro aiming and the compiler window read the controllers through SDL
-set_source_files_properties(src/common/controller.cpp src/common/gyro.cpp src/app/game_code.cpp
+set_source_files_properties(src/common/controller.cpp src/common/ControllerSensors.cpp src/app/game_code.cpp
                             PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 
 # partitions as config/game.toml sets them
@@ -74,11 +73,6 @@ target_sources(Black PRIVATE src/common/version.rc)
 add_dependencies(Black build_info)
 set_target_properties(Black PROPERTIES OUTPUT_NAME BLACK)
 
-option(BLACK_ENABLE_DXR "Compile DXR shaders in the graphics package" OFF)
-option(BLACK_ENABLE_FSR "Compile FidelityFX in the graphics package" OFF)
-set(BLACK_FSR_SDK "" CACHE PATH "Official AMD FSR SDK checkout")
-# The host exposes the render interfaces even when built without any external packages.
-target_compile_definitions(Black PRIVATE BLACK_ENABLE_DXR=1 BLACK_ENABLE_FSR=1)
 
 FetchContent_Declare(safetyhook GIT_REPOSITORY https://github.com/cursey/safetyhook.git
                      GIT_TAG c3f3f306a0f12d1811c0b713ad2ed2a8ddc6cf55)
@@ -87,9 +81,9 @@ FetchContent_Declare(semver GIT_REPOSITORY https://github.com/z4kn4fein/cpp-semv
 FetchContent_Declare(miniz GIT_REPOSITORY https://github.com/richgel999/miniz.git
                      GIT_TAG d10b03cc73475af673df40f06e5cefd1d5f940d9)
 FetchContent_MakeAvailable(safetyhook semver miniz)
-target_link_libraries(Black PRIVATE safetyhook semver miniz comdlg32)
+target_link_libraries(Black PRIVATE semver)
 target_include_directories(Black PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}")
-set_source_files_properties(src/mods/manifest/Manifest.cpp PROPERTIES INCLUDE_DIRECTORIES "${tomlplusplus_SOURCE_DIR}/vendor")
+set_source_files_properties(src/mods/lifecycle/RuntimeCandidates.cpp PROPERTIES INCLUDE_DIRECTORIES "${tomlplusplus_SOURCE_DIR}/vendor")
 
 set(mod_symbols "${CMAKE_CURRENT_BINARY_DIR}/mod_symbols.inc")
 add_custom_command(OUTPUT "${mod_symbols}"
@@ -103,26 +97,49 @@ configure_file("${SDK}/runtime/cpu/x86_context.h" "${mod_sdk}/include/blackout/C
 configure_file("${safetyhook_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/SafetyHook.txt" COPYONLY)
 configure_file("${semver_SOURCE_DIR}/LICENSE" "${mod_sdk}/licenses/cpp-semver.txt" COPYONLY)
 configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
-configure_file(include/blackout/ModAPI.hpp "${mod_sdk}/include/blackout/ModAPI.hpp" COPYONLY)
-
-foreach(header VideoTexture CaptionRenderer ControlHUD RasterShaders GPointer GAllocator GFunction Padding)
-    configure_file("include/blackout/${header}.hpp" "${mod_sdk}/include/blackout/${header}.hpp" COPYONLY)
+file(GLOB public_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/blackout/*.hpp")
+foreach(header IN LISTS public_headers)
+    get_filename_component(filename "${header}" NAME)
+    configure_file("${header}" "${mod_sdk}/include/blackout/${filename}" COPYONLY)
 endforeach()
-install(FILES "${mod_sdk}/include/blackout/VideoTexture.hpp" "${mod_sdk}/include/blackout/RasterShaders.hpp" "${mod_sdk}/include/blackout/CaptionRenderer.hpp" "${mod_sdk}/include/blackout/ControlHUD.hpp"
-    "${mod_sdk}/include/blackout/ModAPI.hpp" "${mod_sdk}/include/blackout/Context.hpp"
-    "${mod_sdk}/include/blackout/GPointer.hpp" "${mod_sdk}/include/blackout/GAllocator.hpp"
-    "${mod_sdk}/include/blackout/GFunction.hpp" "${mod_sdk}/include/blackout/Padding.hpp"
+install(FILES ${public_headers} "${mod_sdk}/include/blackout/Context.hpp"
     DESTINATION mod-sdk/include/blackout COMPONENT BlackoutPackages)
 install(FILES "${miniz_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME miniz.txt COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/licenses/SafetyHook.txt" "${mod_sdk}/licenses/cpp-semver.txt"
     DESTINATION mod-sdk/licenses COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)
 
-set(BLACKOUT_PACKAGES_DIR "${PROJECT_SOURCE_DIR}/.." CACHE PATH "Directory containing Blackout package repositories")
+set(BLACKOUT_PACKAGES_DIR "${PROJECT_SOURCE_DIR}/packages" CACHE PATH "Directory containing Blackout package repositories")
 include(cmake/BlackoutPackages.cmake)
-foreach(group decoders cinematics symbols core ui graphics input interface gameplay development)
-    set(package "blackout-${group}")
-    if(EXISTS "${BLACKOUT_PACKAGES_DIR}/${package}/CMakeLists.txt")
-        add_subdirectory("${BLACKOUT_PACKAGES_DIR}/${package}" "packages/${package}")
+file(GLOB package_manifests CONFIGURE_DEPENDS "${BLACKOUT_PACKAGES_DIR}/blackout-*/mod.json")
+set(BLACKOUT_BUNDLED_MODS "default" CACHE STRING "Release bundle: default, a semicolon-separated list of module IDs, or empty for a bare game")
+set(bundle_selection "${BLACKOUT_BUNDLED_MODS}")
+if(bundle_selection STREQUAL "default")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/config/bundled-mods.txt")
+    file(STRINGS "${PROJECT_SOURCE_DIR}/config/bundled-mods.txt" bundle_selection)
+    foreach(package IN LISTS bundle_selection)
+        if(NOT EXISTS "${BLACKOUT_PACKAGES_DIR}/${package}/mod.json")
+            # Building the base game never requires separate module checkouts.
+            message(STATUS "Default release bundle unavailable: missing ${package}. Building the host independently.")
+            install(CODE "message(FATAL_ERROR \"Default release bundle requires ${package}. Provide the module sources or configure -DBLACKOUT_BUNDLED_MODS= for a bare distribution.\")" COMPONENT BlackoutPackages)
+            set(bundle_selection "")
+            break()
+        endif()
+    endforeach()
+endif()
+set(bundled_packages "")
+if(bundle_selection)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${package_manifests} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bundled_mods.py")
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bundled_mods.py"
+            --select ${bundle_selection} --manifests ${package_manifests}
+        OUTPUT_VARIABLE bundled_packages OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY)
+endif()
+foreach(manifest IN LISTS package_manifests)
+    get_filename_component(package_dir "${manifest}" DIRECTORY)
+    get_filename_component(package "${package_dir}" NAME)
+    if(EXISTS "${package_dir}/CMakeLists.txt")
+        add_subdirectory("${package_dir}" "packages/${package}")
     endif()
 endforeach()

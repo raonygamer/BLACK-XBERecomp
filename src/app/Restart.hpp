@@ -1,5 +1,6 @@
 #pragma once
 
-namespace app {
-bool RestartGame();
+namespace app
+{
+    bool RestartGame();
 }

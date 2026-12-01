@@ -1,0 +1,46 @@
+#include "mods/lifecycle/ModManager.hpp"
+#include <blackout/GuestProbe.hpp>
+
+namespace
+{
+    class ProbeSlot
+    {
+    public:
+        bool invoke(const char* name, X86Context& cpu)
+        {
+            const auto revision = mods::ServiceRevision();
+            if (m_Revision != revision)
+            {
+                m_Provider = mods::Service<blackout::GuestProbe>(name);
+                m_Revision = revision;
+            }
+            auto provider = m_Provider.lock();
+            return !provider || provider->Invoke(cpu);
+        }
+
+    private:
+        std::uint64_t m_Revision{};
+        std::weak_ptr<const blackout::GuestProbe> m_Provider;
+    };
+}
+
+#define BLACKOUT_PROBE(ReturnType, Name, Result)       \
+    ReturnType Name(X86Context& cpu, std::uint8_t*)    \
+    {                                                  \
+        static thread_local ProbeSlot slot;            \
+        Result slot.invoke("guest.probe." #Name, cpu); \
+    }
+BLACKOUT_PROBE(void, DistanceShorter, )
+BLACKOUT_PROBE(void, DistanceShorterSquared, )
+BLACKOUT_PROBE(void, LimitLonger, )
+BLACKOUT_PROBE(void, CharacterDetail, )
+BLACKOUT_PROBE(void, PropLimit, )
+BLACKOUT_PROBE(void, ParticleFade, )
+BLACKOUT_PROBE(void, GroundCoverFull, )
+BLACKOUT_PROBE(void, DrawListRoom, )
+BLACKOUT_PROBE(bool, ReloadBlur, return)
+BLACKOUT_PROBE(void, GameLanguage, )
+BLACKOUT_PROBE(void, SpeechLanguageGate, )
+BLACKOUT_PROBE(void, SpeechBankLanguage, )
+BLACKOUT_PROBE(void, SpeechStreamLanguage, )
+#undef BLACKOUT_PROBE
