@@ -1,4 +1,5 @@
 #pragma once
+#include "PromptIcons.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -7,14 +8,6 @@
 
 namespace prompts
 {
-    struct Icon
-    {
-        std::string_view Name;
-        uint32_t Offsets[3];
-    };
-    inline constexpr Icon Icons[] = {
-#include "common/prompt_icons.inc"
-    };
     void readAlpha(const Icon& icon, int level, uint8_t* output, int stride);
     void prepareUIAtlas();
     inline const Icon* find(std::string_view name)
