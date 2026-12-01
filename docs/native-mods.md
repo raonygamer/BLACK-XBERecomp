@@ -7,7 +7,7 @@ Distributions can include modules under `mods/bundled/` beside the executable. T
 Startup recognizes the boolean manifest field `is_runtime`. The host looks only at direct children of `mods/` and `mods/bundled/` and negotiates the selected DLL’s `BlackoutQueryRuntime` export using `<blackout/Runtime.hpp>`. The runtime registers its own package, loads the dependencies needed by its UI, and then initializes the remaining bundled and user modules in dependency order. Ordinary modules omit `is_runtime`.
 
 
-The default base release bundles Blackout Runtime, Core, UI, Interface, Symbols, Audio, Display and I18N. To customize the bundle, configure CMake with a list such as `"-DBLACKOUT_BUNDLED_MODS=blackout-runtime;blackout-interface"`. Packaging includes their required dependencies. Configure with `-DBLACKOUT_BUNDLED_MODS=` to provide the runtime separately. The game needs one compatible runtime to start.
+The default release bundles Blackout Runtime, Core, UI, Interface, Symbols, Audio, Display, I18N and TrueType. To customize the bundle, configure CMake with a list such as `"-DBLACKOUT_BUNDLED_MODS=blackout-runtime;blackout-interface"`. Packaging includes their required dependencies. Configure with `-DBLACKOUT_BUNDLED_MODS=` to provide the runtime separately. With an empty mod installation the host starts the original game. Loading modules and opening the Mods page require a compatible runtime.
 
 Use the directional buttons to browse the fullscreen MODS page. The highlighted mod’s information appears on the right. Confirm selects its actions in place. The top face button (Y on Xbox, Triangle on PlayStation, X on Nintendo) or T on a keyboard toggles it from the list.
 

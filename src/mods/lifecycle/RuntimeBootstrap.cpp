@@ -26,7 +26,13 @@ namespace mods
     {
         const auto root = app::ExeDir() / "mods";
         const auto rootText = root.u8string();
-        for (const auto& directory : runtimeCandidates(root))
+        const auto candidates = runtimeCandidates(root);
+        if (candidates.empty())
+        {
+            LOGR("No Blackout runtime found. Starting the original game.");
+            return;
+        }
+        for (const auto& directory : candidates)
         {
             const auto file = directory / L"mod.dll";
             Library library{ LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
