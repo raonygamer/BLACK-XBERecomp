@@ -32,3 +32,8 @@ black.toml
 # Python tooling caches
 __pycache__/
 *.pyc
+
+# Local retail game media
+*.[xX][bB][eE]
+*.[iI][sS][oO]
+*.[xX][iI][sS][oO]
