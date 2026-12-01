@@ -1,4 +1,5 @@
 @echo off
+setlocal
 cd /d "%~dp0"
 set "OUT=out\build\release"
 set "D3DCOMPILER=%ProgramFiles(x86)%\Windows Kits\10\Redist\D3D\x64\d3dcompiler_47.dll"
@@ -9,17 +10,5 @@ for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -property in
 for /d %%v in ("%VSDIR%\VC\Redist\MSVC\1*") do for /d %%c in ("%%v\x64\Microsoft.VC*.CRT") do set "VCRUNTIME=%%c"
 if not exist "%VCRUNTIME%\vcruntime140.dll" (echo Visual C++ runtime not found: install Visual Studio with the C++ workload & exit /b 1)
 if not exist "%OUT%\BLACK.exe" call build.bat || exit /b 1
-rem One name for every release, so releases/latest/download/BLACK-XBERecomp.zip stays a working link
-set "ZIP=BLACK-XBERecomp.zip"
-del /q "%ZIP%" 2>nul
-rem an empty assets folder beside the executable, where the game (files or .iso) goes
-rd /s /q "%OUT%\release" 2>nul
-mkdir "%OUT%\release\assets"
-rem only the runtime DLLs the executable imports; xbe_recomp.exe needs its own copy, Windows only looks beside the
-rem exe it starts
-del /q "%OUT%\compiler\*.dll" 2>nul
-for %%f in (msvcp140 vcruntime140) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
-rem the compiler folder without its work folder: no game code goes in the zip, the first start builds it
-cmake --install "%OUT%" --component BlackoutPackages --prefix "%OUT%\release" || exit /b 1
-mkdir "%OUT%\release\mods" 2>nul
-7z a "%ZIP%" ".\%OUT%\BLACK.exe" ".\%OUT%\release\assets" ".\%OUT%\release\mods" ".\%OUT%\release\mod-sdk" ".\%OUT%\compiler" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
+cmake --build "%OUT%" --config Release --target blackout-release
+exit /b %errorlevel%

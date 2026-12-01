@@ -52,7 +52,8 @@ if(BLACK_BUNDLE_COMPILER)
 endif()
 file(GLOB XBE_GAME_CONFIGS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/config/*.toml)
 set(XBE_COMPILER_HEADERS ${XBE_SDK_DIR}/runtime/cpu/x86_ops.h ${XBE_SDK_DIR}/runtime/cpu/x86_context.h)
-file(GLOB XBE_FREESTANDING_HEADERS CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/cpu/freestanding/*)
+set(XBE_FREESTANDING_HEADERS cmath cstdint cstring limits type_traits)
+list(TRANSFORM XBE_FREESTANDING_HEADERS PREPEND "${XBE_SDK_DIR}/runtime/cpu/freestanding/")
 file(GLOB XBE_LAYOUTS CONFIGURE_DEPENDS ${XBE_SDK_DIR}/xdk/*/layout.toml)
 set(XBE_COPY_LAYOUTS)
 foreach(layout ${XBE_LAYOUTS})
@@ -60,7 +61,13 @@ foreach(layout ${XBE_LAYOUTS})
     get_filename_component(build ${build_dir} NAME)
     list(APPEND XBE_COPY_LAYOUTS COMMAND ${CMAKE_COMMAND} -E make_directory ${XBE_COMPILER_DIR}/xdk/${build}
          COMMAND ${CMAKE_COMMAND} -E copy_if_different ${layout} ${XBE_COMPILER_DIR}/xdk/${build})
+    install(FILES "${layout}" DESTINATION "compiler/xdk/${build}" COMPONENT BlackoutCompiler EXCLUDE_FROM_ALL)
 endforeach()
+install(FILES ${XBE_GAME_CONFIGS} DESTINATION compiler/config COMPONENT BlackoutCompiler EXCLUDE_FROM_ALL)
+install(FILES ${XBE_COMPILER_HEADERS} DESTINATION compiler/include/cpu COMPONENT BlackoutCompiler EXCLUDE_FROM_ALL)
+install(FILES ${XBE_FREESTANDING_HEADERS} DESTINATION compiler/include/freestanding COMPONENT BlackoutCompiler EXCLUDE_FROM_ALL)
+install(FILES "${XBE_SDK_DIR}/tools/LLVM-LICENSE.txt" "${BLACK_WINDOWS_LLVM_BIN}/clang.exe"
+    "${BLACK_WINDOWS_LLVM_BIN}/lld-link.exe" DESTINATION compiler COMPONENT BlackoutCompiler EXCLUDE_FROM_ALL)
 add_custom_target(compiler_files ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory ${XBE_COMPILER_DIR}/config ${XBE_COMPILER_DIR}/include/cpu
             ${XBE_COMPILER_DIR}/include/freestanding
@@ -79,6 +86,7 @@ set_target_properties(xbe_recomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${XBE_COMPI
 target_include_directories(xbe_recomp PRIVATE ${XBE_SDK_DIR}/runtime ${XBE_SDK_DIR}/tools/recomp)
 target_compile_definitions(xbe_recomp PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(xbe_recomp PRIVATE Zydis tomlplusplus::tomlplusplus)
+install(FILES "$<TARGET_FILE:xbe_recomp>" DESTINATION compiler COMPONENT BlackoutCompiler EXCLUDE_FROM_ALL)
 
 # Code generation must run on the build host, without Wine or a target SDK.
 set(XBE_CODEGEN xbe_recomp)
@@ -162,6 +170,8 @@ function(add_xbe_image target xbe config partitions game_dir)
     add_dependencies(${target} recompile_${target} compiler_files)
     # the import library of what the executable exports to its DLL goes to the compiler folder
     set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON ARCHIVE_OUTPUT_DIRECTORY ${XBE_COMPILER_DIR})
+    install(FILES "$<TARGET_FILE:${target}>" DESTINATION . COMPONENT BlackoutCompiler EXCLUDE_FROM_ALL)
+    install(FILES "$<TARGET_LINKER_FILE:${target}>" DESTINATION compiler COMPONENT BlackoutCompiler EXCLUDE_FROM_ALL)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XBE_SDK_DIR}/runtime ${GEN})
     target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
     if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")

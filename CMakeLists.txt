@@ -111,6 +111,11 @@ install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPacka
 
 set(BLACKOUT_PACKAGES_DIR "${PROJECT_SOURCE_DIR}/packages" CACHE PATH "Directory containing Blackout package repositories")
 include(cmake/BlackoutPackages.cmake)
+add_custom_target(blackout-release
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/release.py"
+        "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/BLACK-XBERecomp.zip"
+    DEPENDS Black xbe_recomp
+    VERBATIM)
 file(GLOB package_manifests CONFIGURE_DEPENDS "${BLACKOUT_PACKAGES_DIR}/blackout-*/mod.json")
 set(BLACKOUT_BUNDLED_MODS "default" CACHE STRING "Release bundle: default, a semicolon-separated list of module IDs, or empty to supply runtime packages separately")
 set(bundle_selection "${BLACKOUT_BUNDLED_MODS}")
