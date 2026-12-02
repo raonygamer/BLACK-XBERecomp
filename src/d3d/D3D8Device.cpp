@@ -15,6 +15,7 @@
 #include "core/diag.h"
 #include "d3d/GPUFrame.hpp"
 #include "d3d/GuestResources.hpp"
+#include "d3d/MaterialPrograms.hpp"
 #include "d3d/RenderMarkers.hpp"
 #include "game/Layout.hpp"
 #include "game/MenuIcons.hpp"
@@ -119,6 +120,7 @@ namespace d3d
                 return false;
             if (s_Backend)
                 s_Backend->WaitResource(address);
+            MaterialPrograms::retire(address);
             gpu::MarkDirty(address);
             mem::FreeSystem(address);
             return true;

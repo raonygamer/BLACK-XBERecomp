@@ -42,6 +42,7 @@
 #include "common/PromptArt.hpp"
 #include "core/diag.h"
 #include "core/log.h"
+#include "d3d/MaterialPrograms.hpp"
 #include "d3d/PresentationSurface.hpp"
 #include "d3d/RenderMarkers.hpp"
 #include "d3d/ShaderCompat.hpp"
@@ -684,6 +685,7 @@ float psmain(O i) : SV_Depth {
         // a draw's four texture stages: bindStageTexturesAndTargets fills them, the constants, views and samplers read them
         struct DrawTextures
         {
+            d3d::MaterialPrograms Materials;
             TexInfo Info[4];
             D3D12_SHADER_RESOURCE_VIEW_DESC Sv[4];
             ID3D12Resource* Res[4];
@@ -868,7 +870,7 @@ float psmain(O i) : SV_Depth {
             void uploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p, const uint32_t* colours, bool same);
             ID3D12Resource* bindVideoTexture(const TextureDesc& descriptor);
             void uploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, std::span<const uint8_t> px, uint32_t pitch);
-            void ensurePixelShader(const PixelKey& pk, DrawShaders& sh);
+            void ensurePixelShader(const PixelKey& pk, DrawShaders& sh, const d3d::MaterialPrograms& materials);
             void buildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k);
             void keyDepthStencil(const State& s, const Assembled& a, PsoKey& k);
             ID3D12PipelineState* ensurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
@@ -882,7 +884,7 @@ float psmain(O i) : SV_Depth {
             void captureTextures(const State& s, const DrawTextures& stages);
             void endDrawCapture(const State& s, const Assembled& a, uint32_t count, const DrawConstants& c);
             void captureInputs(const State& s, const Assembled& a, const DrawConstants& c);
-            void captureShaders(const State& s, const Assembled& a, const DrawShaders& sh, const PixelKey& pk);
+            void captureShaders(const State& s, const Assembled& a, const DrawShaders& sh, const PixelKey& pk, const d3d::MaterialPrograms& materials);
             void captureShader(const char* kind, uint64_t key, const std::string& src);
             void setTextureViewsAndSamplers(const State& s, const Assembled& a, DrawTextures& stages);
             uint32_t ensureStageSamplers(const State& s, const DrawTextures& stages, bool clamp);
@@ -1116,6 +1118,7 @@ float psmain(O i) : SV_Depth {
 
         bool D3D12Backend::Init(uint32_t width, uint32_t height)
         {
+            d3d::MaterialPrograms::initialize();
             m_GuestW = width;
             m_GuestH = height;
             HWND hwnd = static_cast<HWND>(app::Window());
@@ -2376,6 +2379,7 @@ float psmain(O i) : SV_Depth {
                     uploadTexture(tx, d, fi, p, colours, same);
                 }
             }
+            stages.Materials.bind(stage, d.data);
             fillTextureView(tx, d, stages.Sv[stage]);
             if (fi.depth)
                 info.shadow = shadowDepthKind(d.format);
@@ -2666,7 +2670,7 @@ float psmain(O i) : SV_Depth {
         }
 
         // sets sh.ph and sh.ps_code, compiling the shader on a cache miss
-        void D3D12Backend::ensurePixelShader(const PixelKey& pk, DrawShaders& sh)
+        void D3D12Backend::ensurePixelShader(const PixelKey& pk, DrawShaders& sh, const d3d::MaterialPrograms& materials)
         {
             // pixel shaders share the map with vertex shaders, the salt keeps their keys apart
             auto pit = m_ShaderSrc.find(sh.Pkey ^ s_PixelKeySalt);
@@ -2676,7 +2680,7 @@ float psmain(O i) : SV_Depth {
                 sh.PsCode = m_Blobs[sh.Ph].Get();
                 return;
             }
-            std::string src = PixelHlsl(pk);
+            std::string src = materials.shaderSource(pk);
             if (sh.NearDepth)
                 src = nearDepthHlsl(std::move(src));
             sh.PsCode = compile(src, "main", "ps_5_0", sh.Ph);
@@ -3106,10 +3110,10 @@ float psmain(O i) : SV_Depth {
             fprintf(m_Cap, "     %s\n", name);
         }
 
-        void D3D12Backend::captureShaders(const State& s, const Assembled& a, const DrawShaders& sh, const PixelKey& pk)
+        void D3D12Backend::captureShaders(const State& s, const Assembled& a, const DrawShaders& sh, const PixelKey& pk, const d3d::MaterialPrograms& materials)
         {
             captureShader("vs", sh.Vkey, vertexHlsl(s, a, sh));
-            captureShader("ps", sh.Pkey, PixelHlsl(pk));
+            captureShader("ps", sh.Pkey, materials.shaderSource(pk));
         }
 
         D3D12_SRV_DIMENSION nullViewDimension(uint8_t kind)
@@ -3281,8 +3285,9 @@ float psmain(O i) : SV_Depth {
                 return;
             PixelKey pk = MakePixelKey(s, stages.Info);
             sh.NearDepth = nearDepth(s);
-            sh.Pkey = Hash(&pk, sizeof(pk)) ^ (sh.NearDepth ? s_NearDepthSalt : 0);
-            ensurePixelShader(pk, sh);
+            const auto& materials = stages.Materials;
+            sh.Pkey = materials.shaderKey(Hash(&pk, sizeof(pk))) ^ (sh.NearDepth ? s_NearDepthSalt : 0);
+            ensurePixelShader(pk, sh, materials);
             if (!sh.VsCode || !sh.PsCode)
                 return;
 
@@ -3304,7 +3309,7 @@ float psmain(O i) : SV_Depth {
             {
                 captureDraw(s, prim, count, k, c, stages);
                 endDrawCapture(s, a, count, c);
-                captureShaders(s, a, sh, pk);
+                captureShaders(s, a, sh, pk, materials);
             }
 
             // texture views and samplers, viewport and scissor, blend factor and stencil reference

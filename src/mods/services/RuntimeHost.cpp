@@ -15,6 +15,7 @@
 #include "mods/services/ServiceRegistry.hpp"
 
 #include "d3d/GuestResources.hpp"
+#include "d3d/MaterialPrograms.hpp"
 #include <bit>
 #include <blackout/ContiguousMemory.hpp>
 #include <blackout/GuestGraphicsMemory.hpp>
@@ -97,6 +98,7 @@ namespace mods
             s_Services.publishHost(blackout::ServiceDirectoryService, &s_Directory);
             s_Services.publishHost(blackout::GameImageService, &app::selectedImage());
             s_Services.publishHost(blackout::PresentationService, &app::presentation());
+            s_Services.publishHost(blackout::GuestMaterialService, &d3d::MaterialPrograms::service());
             static constexpr blackout::GuestGraphicsMemory s_SystemMemory{ [](std::uint32_t size, std::uint32_t alignment) -> std::uint32_t
             {
                 if (!size || size > mem::kSystemSize || alignment > mem::kSystemSize || !std::has_single_bit(alignment))
