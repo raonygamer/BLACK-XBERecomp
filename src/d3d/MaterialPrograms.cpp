@@ -1,7 +1,12 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include "MaterialPrograms.hpp"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
+#include <algorithm>
 #include <bit>
+#include <d3d12.h>
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
@@ -11,7 +16,14 @@ namespace d3d
     namespace
     {
         std::shared_mutex s_Lock;
-        std::unordered_map<std::uint32_t, std::shared_ptr<const MaterialPrograms::Program>> s_Materials;
+
+        struct Material
+        {
+            std::shared_ptr<const MaterialPrograms::Program> Shader;
+            blackout::GuestMaterialParameters::Values Parameters{};
+        };
+
+        std::unordered_map<std::uint32_t, Material> s_Materials;
         thread_local const MaterialPrograms* s_Active{};
         thread_local const gpu::PixelKey* s_Key{};
 
@@ -21,10 +33,19 @@ namespace d3d
             std::string Shadow() const override
             {
                 auto helpers = ShaderHooks::Shadow();
+                bool declared = false;
                 if (s_Active)
                     for (unsigned i = 0; i < 4; ++i)
                         if (const auto* program = s_Active->stage(i))
-                            helpers += "\nnamespace material" + std::to_string(i) + " {\n" + program->Source + "\n}\n";
+                        {
+                            if (!declared)
+                            {
+                                helpers += "\n#define BLACKOUT_MATERIAL_PARAMETERS 1\ncbuffer MaterialParameters : register(b2) { float4 materialValues[4]; };\n";
+                                declared = true;
+                            }
+                            const auto index = std::to_string(i);
+                            helpers += "\nnamespace material" + index + " {\nfloat4 materialParameters() { return materialValues[" + index + "]; }\n" + program->Source + "\n}\n";
+                        }
                 return helpers;
             }
 
@@ -49,7 +70,7 @@ namespace d3d
             {
                 auto program = std::make_shared<MaterialPrograms::Program>(std::string(source), std::hash<std::string_view>{}(source));
                 std::unique_lock lock(s_Lock);
-                return s_Materials.emplace(descriptor.data, std::move(program)).second;
+                return s_Materials.emplace(descriptor.data, Material{ std::move(program) }).second;
             }
             catch (...)
             {
@@ -61,6 +82,25 @@ namespace d3d
     const blackout::GuestMaterial& MaterialPrograms::service()
     {
         static constexpr blackout::GuestMaterial s_Service{ attach };
+        return s_Service;
+    }
+
+    const blackout::GuestMaterialParameters& MaterialPrograms::parametersService()
+    {
+        static constexpr blackout::GuestMaterialParameters s_Service{ [](std::uint32_t texture, const blackout::GuestMaterialParameters::Values& values)
+        {
+            if (texture < mem::kSystemBase || texture - mem::kSystemBase >= mem::kSystemSize || !mem::IsCommitted(texture))
+                return false;
+            gpu::TextureDesc descriptor;
+            if (!gpu::Describe(texture, descriptor))
+                return false;
+            std::unique_lock lock(s_Lock);
+            auto found = s_Materials.find(descriptor.data);
+            if (found == s_Materials.end())
+                return false;
+            found->second.Parameters = values;
+            return true;
+        } };
         return s_Service;
     }
 
@@ -85,7 +125,17 @@ namespace d3d
             return;
         std::shared_lock lock(s_Lock);
         if (auto found = s_Materials.find(data); found != s_Materials.end())
-            m_Stages[stage] = found->second;
+        {
+            m_Stages[stage] = found->second.Shader;
+            m_Parameters[stage] = found->second.Parameters;
+            m_ParameterCount = std::max(m_ParameterCount, stage + 1);
+        }
+    }
+
+    void MaterialPrograms::bindParameters(ID3D12GraphicsCommandList& commands, unsigned rootIndex) const
+    {
+        if (m_ParameterCount)
+            commands.SetGraphicsRoot32BitConstants(rootIndex, 4 * m_ParameterCount, m_Parameters.data(), 0);
     }
 
     std::uint64_t MaterialPrograms::shaderKey(std::uint64_t key) const

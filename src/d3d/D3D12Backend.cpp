@@ -1243,7 +1243,7 @@ float psmain(O i) : SV_Depth {
             ranges[0].NumDescriptors = 4;
             ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
             ranges[1].NumDescriptors = 4;
-            D3D12_ROOT_PARAMETER params[4] = {};
+            D3D12_ROOT_PARAMETER params[5] = {};
             params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             params[0].Descriptor.ShaderRegister = 0;
             params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -1256,7 +1256,10 @@ float psmain(O i) : SV_Depth {
                 params[2 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
             }
             D3D12_ROOT_SIGNATURE_DESC rsd{};
-            rsd.NumParameters = 4;
+            params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+            params[4].Constants = { 2, 0, 16 };
+            params[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            rsd.NumParameters = UINT(std::size(params));
             rsd.pParameters = params;
             rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
             ComPtr<ID3DBlob> rs;
@@ -3000,6 +3003,7 @@ float psmain(O i) : SV_Depth {
             if (m_Ext)
                 m_Ext->Constants(reinterpret_cast<float (*)[4]>(vc.CPU), c.ext, m_BoundRt, k.Blend ? k.Src : 1);
             fillTextureConstants(s, sh, stages, c);
+            stages.Materials.bindParameters(*m_Cl.Get(), 4);
             if (sh.FixedTransform)
             {
                 fillTransformConstants(s, size, c);
