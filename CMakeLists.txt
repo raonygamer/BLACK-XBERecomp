@@ -87,6 +87,12 @@ target_sources(Black PRIVATE "${mod_symbols}")
 
 configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
 install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)
+install(FILES README.md LICENSE DESTINATION . COMPONENT BlackoutCompiler)
+install(FILES "${SDK}/LICENSE" DESTINATION licenses COMPONENT BlackoutCompiler RENAME XboxXBE-Recomp.txt)
+install(FILES "${SDK}/THIRD_PARTY.txt" DESTINATION licenses COMPONENT BlackoutCompiler)
+install(FILES "${zydis_SOURCE_DIR}/LICENSE" DESTINATION licenses COMPONENT BlackoutCompiler RENAME Zydis.txt)
+install(FILES "${zydis_SOURCE_DIR}/dependencies/zycore/LICENSE" DESTINATION licenses COMPONENT BlackoutCompiler RENAME Zycore.txt)
+install(FILES "${semver_SOURCE_DIR}/LICENSE" DESTINATION licenses COMPONENT BlackoutCompiler RENAME semver.txt)
 add_custom_target(blackout-release
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/release.py"
         "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/BLACK-XBERecomp.zip"

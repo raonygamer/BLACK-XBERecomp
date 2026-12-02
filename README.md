@@ -8,13 +8,13 @@ Blackout is an unofficial PC recompilation of the original Xbox version of **BLA
 2. Keep the distribution’s `mods/bundled/` folder beside the executable. Launch `BLACK.exe`. Distributions with the compiler can prepare the game DLL on first launch.
 3. Open **Options → General** for language and profile settings. **Display** contains Monitor, Camera and, when installed, Graphics. **Interface** contains menu animations, Text and, with the Subtitles mod installed, subtitles. Controller settings are under **Input**.
 
-Shared settings are saved to `data/mods/blackout-runtime/settings.json`. Starting with Runtime 2.10 and bootstrap ABI 4, existing installations import their settings from `black.toml`. Individual mods can also keep their own `preferences.json` under their data folder.
-
 4. Use **Options → Mods → Import** to install a versioned `.bmod` or a `.bpack`. The Mods page identifies the selected package and shows when a restart is required.
+
+Shared settings are saved to `data/mods/blackout-runtime/settings.json`. Starting with Runtime 2.10 and bootstrap ABI 4, existing installations import their settings from `black.toml`. Individual mods can also keep their own `preferences.json` under their data folder.
 
 ## Source and packages
 
-The host translates and executes the Xbox game and provides its Direct3D renderer. The baseline distribution includes one module, Runtime, pinned at `packages/blackout-runtime/`. Runtime provides the native Mods page, input, audio, display configuration, simulation timing, localization, UI, fonts and cinematic playback. Mod authors use its C++23 SDK. [Blackout Runtime](https://github.com/raonygamer/blackout-runtime) · [Native mod guide](docs/native-mods.md)
+The host translates and executes the Xbox game and provides its Direct3D renderer. The baseline distribution includes one module, Runtime, pinned at `packages/blackout-runtime/`. Runtime provides the native Mods page, input, audio, display configuration, simulation timing, localization, UI, fonts and cinematic playback. Mod authors use its C++23 SDK. [Blackout Runtime](https://github.com/raonygamer/blackout-runtime) · [Native mod guide](https://github.com/raonygamer/blackout/blob/main/docs/native-mods.md)
 
 Graphics, Gameplay, Development, Subtitles and Enhanced FMVs are independently installable. Blackout Mods can build each one separately or combine them into a versioned pack. Building the host requires only the baseline Runtime and your retail game input. [Blackout Mods](https://github.com/raonygamer/blackout-mods)
 
@@ -100,8 +100,7 @@ prefix already overrides that DLL, select the built-in compiler in Steam's launc
 WINEDLLOVERRIDES="d3dcompiler_47=b" %command%
 ```
 
-For a standalone Proton folder, copy both binaries and the full `assets` directory.
-Copy the installed `mods/bundled/` directory beside the executable. A Windows distribution still uses the runtime DLLs listed in `release.bat`,
+For a standalone Proton installation from a local build, keep both binaries, your game assets and the installed `mods/bundled/` directory together. To distribute a first-launch build, use the `blackout-release` target. It writes `BLACK-XBERecomp.zip` at the repository root and packages the host, compiler, SDK and bundled Runtime. Players supply the retail game data. A Windows distribution still uses the runtime DLLs listed in `release.bat`,
 including the x64 Microsoft shader compiler from the Windows SDK's `Redist/D3D/x64`
 directory. xwin supplies build headers and libraries, not that runtime DLL.
 
@@ -120,4 +119,4 @@ the native compilers used during a cross-build.
 
 ## License
 
-Original Blackout contributions in this repository is licensed under the GNU General Public License version 3 (GPL-3.0-only). Third-party code and assets retain their respective licenses. [License](LICENSE)
+Original Blackout contributions in this repository are licensed under the GNU General Public License version 3 (GPL-3.0-only). Third-party code and assets retain their respective licenses. [License](LICENSE)
