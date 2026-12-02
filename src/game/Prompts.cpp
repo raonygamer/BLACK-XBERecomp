@@ -22,11 +22,6 @@
 
 using namespace kernel;
 
-namespace game
-{
-    uint32_t saveName(uint32_t id); // profile_messages.cpp
-}
-
 namespace
 {
 
@@ -110,6 +105,7 @@ namespace
         auto policy = mods::service<mods::PromptPolicy>("input.prompts.1");
         return policy ? policy->legend(id.c_str()) : -1;
     }
+
     void refreshPrompts(X86Context& ctx, uint32_t clip, bool keyboard, int depth, const blackout::MenuSurface* surface)
     {
         int left = 4096;
@@ -172,6 +168,7 @@ namespace
 
 // thiscall(id): the string of that id, UTF-8
 X86_EXTERN_FUNC(__imp__sub_001F3A80);
+
 X86_FUNC(sub_001F3A80)
 {
     uint32_t id = R32(ctx.esp + 4);
@@ -179,11 +176,6 @@ X86_FUNC(sub_001F3A80)
     if (uint32_t text = game::TextBindings::lookup(id))
     {
         ctx.eax = text;
-        return;
-    }
-    if (uint32_t name = game::saveName(id))
-    {
-        ctx.eax = name;
         return;
     }
     if (!ctx.eax)
