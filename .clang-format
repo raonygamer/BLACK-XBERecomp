@@ -47,3 +47,5 @@ PointerAlignment: Left
 ReferenceAlignment: Left
 
 LambdaBodyIndentation: OuterScope
+
+SeparateDefinitionBlocks: Always

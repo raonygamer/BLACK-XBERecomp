@@ -15,15 +15,18 @@ namespace mods
         const auto limit = thread->stack_top - thread->stack_size;
         if (ctx.esp <= limit || count >= (ctx.esp - limit) / sizeof(std::uint32_t))
             return false;
+
         struct CallFrame
         {
             X86Context& Live;
             X86Context Saved;
+
             ~CallFrame()
             {
                 Live = Saved;
             }
         } frame{ ctx, ctx };
+
         for (std::size_t i = 0; i < registerCount; ++i)
         {
             const auto& argument = registers[i];

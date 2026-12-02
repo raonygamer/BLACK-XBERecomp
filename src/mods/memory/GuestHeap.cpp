@@ -73,14 +73,17 @@ namespace mods
     {
         return callHeap(GuestCRT::Allocate, bytes);
     }
+
     std::uint32_t reallocateGuest(std::uint32_t address, std::uint32_t bytes)
     {
         return callHeap(GuestCRT::Reallocate, address, bytes);
     }
+
     bool freeGuest(std::uint32_t address)
     {
         return !address || callHeap(GuestCRT::Free, address);
     }
+
     void stopGuestHeap()
     {
         worker().stop();

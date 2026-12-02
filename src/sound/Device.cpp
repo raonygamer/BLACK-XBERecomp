@@ -10,6 +10,7 @@ namespace kernel
 {
     extern const xbe::Image* g_image;
 }
+
 namespace dispatch
 {
     X86Func* Find(uint32_t guest);
@@ -106,18 +107,22 @@ HLE_STDCALL(DirectSoundCreate, 3)
     W32(a[1], Ds);
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_Release, 1)
 {
     return 0;
 }
+
 HLE_STDCALL(DirectSoundUseFullHRTF, 0)
 {
     return 0;
 }
+
 HLE_STDCALL(DirectSoundUseLightHRTF, 0)
 {
     return 0;
 }
+
 // the dashboard's XC_AUDIO_FLAGS by the audio output setting, which DSSPEAKER repeats (0x4CDB34 in Double Agent)
 static uint32_t SpeakerSetting()
 {
@@ -130,11 +135,13 @@ static uint32_t SpeakerSetting()
         return kMono;
     return kStereo;
 }
+
 HLE_STDCALL(IDirectSound_GetSpeakerConfig, 2)
 {
     W32(a[1], SpeakerSetting());
     return 0;
 }
+
 // the game picks its pan mode from this before it makes its DirectSound object (0xBDD0C): the output opens first
 HLE_STDCALL(XGetAudioFlags, 0)
 {
@@ -142,16 +149,19 @@ HLE_STDCALL(XGetAudioFlags, 0)
     start();
     return SpeakerSetting();
 }
+
 HLE_STDCALL(IDirectSound_SetEffectData, 6)
 {
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_EnableHeadphones, 2)
 {
     std::lock_guard<std::recursive_mutex> lock(Lock);
     Headphones = a[1] != 0;
     return 0;
 }
+
 // (this, mix bin, headroom)
 HLE_STDCALL(IDirectSound_SetMixBinHeadroom, 3)
 {
@@ -160,26 +170,32 @@ HLE_STDCALL(IDirectSound_SetMixBinHeadroom, 3)
         BinHeadroom[a[1]] = a[2] & 7;
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_CommitDeferredSettings, 1)
 {
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_SetDopplerFactor, 3)
 {
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_SetRolloffFactor, 3)
 {
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_SetDistanceFactor, 3)
 {
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_SetVelocity, 5)
 {
     return 0;
 }
+
 // (this, DSI3DL2LISTENER, apply): room, room HF, reflections and reverb are integers
 HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3)
 {
@@ -197,12 +213,14 @@ HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3)
     RoomReverb.set(p);
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_SetPosition, 5)
 {
     std::lock_guard<std::recursive_mutex> lock(Lock);
     for (int i = 0; i < 3; i++) Listener[i] = f32(a[1 + i]);
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_SetOrientation, 8)
 {
     std::lock_guard<std::recursive_mutex> lock(Lock);
@@ -213,6 +231,7 @@ HLE_STDCALL(IDirectSound_SetOrientation, 8)
     }
     return 0;
 }
+
 HLE_STDCALL(DirectSoundDoWork, 0)
 {
     Pumped = nowMs();
@@ -225,6 +244,7 @@ HLE_STDCALL(DirectSoundDoWork, 0)
     run(ctx, done);
     return 0;
 }
+
 // starts together every voice played or unpaused with the synch playback flag
 HLE_STDCALL(IDirectSound_SynchPlayback, 1)
 {
@@ -302,6 +322,7 @@ HLE_STDCALL(IDirectSound_DownloadEffectsImage, 5)
         W32(a[4], desc);
     return 0;
 }
+
 // (this, effect, offset, data, size): SetEffectData keeps nothing, so effect memory reads as zero
 HLE_STDCALL(IDirectSound_GetEffectData, 5)
 {
@@ -309,10 +330,12 @@ HLE_STDCALL(IDirectSound_GetEffectData, 5)
         std::memset(HostPtr(a[3]), 0, a[4]);
     return 0;
 }
+
 HLE_STDCALL(IDirectSound_CommitEffectData, 1)
 {
     return 0;
 }
+
 // (this, DSOUTPUTLEVELS out, reset peaks): 16 dwords of meters, silent
 HLE_STDCALL(IDirectSound_GetOutputLevels, 3)
 {

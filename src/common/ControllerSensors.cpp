@@ -37,6 +37,7 @@ namespace controller
             }
         }
     }
+
     void ControllerSensors::update()
     {
         auto listener = mods::service<blackout::ControllerSensors>(blackout::ControllerSensorsService);
@@ -85,6 +86,7 @@ namespace controller
         SDL_free(ids);
         SDL_UnlockJoysticks();
     }
+
     void ControllerSensors::receive(const SDL_Event& event)
     {
         if (!s_Requested.load(std::memory_order_relaxed))

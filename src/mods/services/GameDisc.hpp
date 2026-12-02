@@ -1,6 +1,7 @@
 #pragma once
 #include <blackout/DiscFiles.hpp>
 #include <blackout/DiscReader.hpp>
+
 namespace mods
 {
     class GameDisc

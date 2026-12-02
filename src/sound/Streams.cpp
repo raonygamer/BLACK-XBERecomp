@@ -85,6 +85,7 @@ STREAM(AddRef, 1)
 {
     return uint32_t(++v.Refs);
 }
+
 STREAM(SetFormat, 2)
 {
     readFormat(v, a[1]);
@@ -92,6 +93,7 @@ STREAM(SetFormat, 2)
     v.Block = -1;
     return 0;
 }
+
 STREAM(Release, 1)
 {
     if (--v.Refs > 0)
@@ -102,6 +104,7 @@ STREAM(Release, 1)
     mem::FreeSystem(obj);
     return 0;
 }
+
 STREAM(GetInfo, 2)
 {
     uint32_t info = a[1];
@@ -111,11 +114,13 @@ STREAM(GetInfo, 2)
     W32(info + 12, 0);
     return 0;
 }
+
 STREAM(GetStatus, 2)
 {
     W32(a[1], v.Packets.size() < v.MaxPackets ? 1u : 0u); // XMEDIASTATUS_ACCEPT_INPUT
     return 0;
 }
+
 STREAM(Process, 3)
 {
     uint32_t in = a[1];
@@ -134,6 +139,7 @@ STREAM(Process, 3)
     v.Ending = false;
     return 0;
 }
+
 STREAM(Discontinuity, 1)
 {
     if (!v.Packets.empty())
@@ -142,11 +148,13 @@ STREAM(Discontinuity, 1)
         FlushStream(v);
     return 0;
 }
+
 STREAM(Flush, 1)
 {
     FlushStream(v);
     return 0;
 }
+
 STREAM(FlushEx, 4)
 {
     if (a[3] && !v.Active)
@@ -154,60 +162,72 @@ STREAM(FlushEx, 4)
     FlushStream(v);
     return 0;
 }
+
 STREAM(Pause, 2)
 {
     v.Paused = a[1] == 1;
     v.Sync = a[1] == 2;
     return 0;
 }
+
 STREAM(SetVolume, 2)
 {
     v.Volume = db(int32_t(a[1]));
     return 0;
 }
+
 STREAM(SetFrequency, 2)
 {
     v.Freq = a[1];
     return 0;
 }
+
 STREAM(SetFilter, 2)
 {
     return setFilter(v, a[1]);
 }
+
 STREAM(SetHeadroom, 2)
 {
     v.Headroom = db(-int32_t(a[1]));
     return 0;
 }
+
 STREAM(SetMixBinVolumes, 2)
 {
     setBinVolumes(v, a[1]);
     return 0;
 }
+
 STREAM(SetMixBins, 2)
 {
     setBins(v, a[1]);
     return 0;
 }
+
 STREAM(SetMaxDistance, 3)
 {
     v.MaxDist = f32(a[1]);
     return 0;
 }
+
 STREAM(SetMinDistance, 3)
 {
     v.MinDist = f32(a[1]);
     return 0;
 }
+
 STREAM(SetPosition, 5)
 {
     for (int i = 0; i < 3; i++) v.P[i] = f32(a[1 + i]);
     return 0;
 }
+
 STREAM(SetVelocity, 5)
 {
     return 0;
 }
+
 STREAM(SetI3DL2Source, 3)
 {
     return 0;

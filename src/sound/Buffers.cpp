@@ -37,6 +37,7 @@ HLE_STDCALL(DirectSoundCreateBuffer, 2)
 {
     return NewBuffer(a[0], a[1]);
 }
+
 HLE_STDCALL(IDirectSound_CreateSoundBuffer, 4)
 {
     return NewBuffer(a[1], a[2]);
@@ -65,10 +66,12 @@ BUFFER(Release, 1)
     mem::FreeSystem(obj);
     return 0;
 }
+
 BUFFER(Unlock, 5)
 {
     return 0;
 }
+
 BUFFER(SetBufferData, 3)
 {
     if (a[1] == v.Data && a[2] == v.Bytes)
@@ -89,6 +92,7 @@ BUFFER(SetBufferData, 3)
     v.Block = -1;
     return 0;
 }
+
 BUFFER(Play, 4)
 {
     if (!v.Playing || (a[3] & 2))
@@ -100,17 +104,20 @@ BUFFER(Play, 4)
     v.Sync = a[3] & 4;
     return 0;
 }
+
 BUFFER(Stop, 1)
 {
     v.Playing = false;
     return 0;
 }
+
 // (this, time low, time high, flags): stops now, the release envelope is not reproduced
 BUFFER(StopEx, 4)
 {
     v.Playing = false;
     return 0;
 }
+
 // (this, start, length) in bytes, 0 length plays to the end. The loop becomes the whole region.
 BUFFER(SetPlayRegion, 3)
 {
@@ -123,6 +130,7 @@ BUFFER(SetPlayRegion, 3)
     v.Block = -1;
     return 0;
 }
+
 BUFFER(SetLoopRegion, 3)
 {
     if (a[1] > v.PlayLen || a[2] > v.PlayLen - a[1])
@@ -131,6 +139,7 @@ BUFFER(SetLoopRegion, 3)
     v.LoopLen = a[2] ? a[2] : v.PlayLen - a[1];
     return 0;
 }
+
 BUFFER(GetStatus, 2)
 {
     constexpr uint32_t kStatusPlaying = 1; // DSBSTATUS_PLAYING
@@ -143,6 +152,7 @@ BUFFER(GetStatus, 2)
     W32(a[1], status);
     return 0;
 }
+
 BUFFER(GetCurrentPosition, 3)
 {
     uint32_t p = bytesOf(v, uint32_t(v.Pos));
@@ -152,11 +162,13 @@ BUFFER(GetCurrentPosition, 3)
         W32(a[2], v.PlayLen ? (p + bytesOf(v, 64 * 4)) % v.PlayLen : 0);
     return 0;
 }
+
 BUFFER(SetCurrentPosition, 2)
 {
     v.Pos = framesOf(v, a[1]);
     return 0;
 }
+
 BUFFER(Lock, 8)
 {
     uint32_t off = a[1];
@@ -175,58 +187,70 @@ BUFFER(Lock, 8)
         W32(a[6], n > first ? n - first : 0);
     return 0;
 }
+
 BUFFER(SetVolume, 2)
 {
     v.Volume = db(int32_t(a[1]));
     return 0;
 }
+
 BUFFER(SetFrequency, 2)
 {
     v.Freq = a[1];
     return 0;
 }
+
 BUFFER(SetFilter, 2)
 {
     return setFilter(v, a[1]);
 }
+
 BUFFER(SetHeadroom, 2)
 {
     v.Headroom = db(-int32_t(a[1]));
     return 0;
 }
+
 BUFFER(SetMixBinVolumes, 2)
 {
     setBinVolumes(v, a[1]);
     return 0;
 }
+
 BUFFER(SetMixBins, 2)
 {
     setBins(v, a[1]);
     return 0;
 }
+
 BUFFER(SetMaxDistance, 3)
 {
     v.MaxDist = f32(a[1]);
     return 0;
 }
+
 BUFFER(SetMinDistance, 3)
 {
     v.MinDist = f32(a[1]);
     return 0;
 }
+
 BUFFER(SetPosition, 5)
 {
     for (int i = 0; i < 3; i++) v.P[i] = f32(a[1 + i]);
     return 0;
 }
+
 BUFFER(SetVelocity, 5)
 {
     return 0;
 }
+
 BUFFER(SetI3DL2Source, 3)
 {
     return 0;
 }
+
 // DS3DBUFFER
 constexpr uint32_t s_K3DBufferPosition = 4;
 constexpr uint32_t s_K3DBufferMinDistance = 0x34;
@@ -242,6 +266,7 @@ BUFFER(SetAllParameters, 3)
     v.Mode = R32(a[1] + s_K3DBufferMode);
     return 0;
 }
+
 // (this, points, count, apply)
 BUFFER(SetRolloffCurve, 4)
 {
@@ -249,10 +274,12 @@ BUFFER(SetRolloffCurve, 4)
     for (uint32_t i = 0; a[1] && i < std::min<uint32_t>(a[2], 64); i++) v.Curve.push_back(f32(R32(a[1] + i * 4)));
     return 0;
 }
+
 BUFFER(SetOutputBuffer, 2)
 {
     return 0;
 } // the voice keeps its own mix bins
+
 BUFFER(SetFormat, 2)
 {
     readFormat(v, a[1]);

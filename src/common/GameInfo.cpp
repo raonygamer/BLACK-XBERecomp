@@ -8,8 +8,8 @@
 #endif
 #include <windows.h>
 
-#include "app/app.h"
 #include "app/WindowOutput.hpp"
+#include "app/app.h"
 #include "common/input/PortReader.hpp"
 #include "mods/lifecycle/ModManager.hpp"
 #include <imgui.h>

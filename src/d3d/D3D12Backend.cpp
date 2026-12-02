@@ -33,10 +33,8 @@
 #include <vector>
 
 #include "app/Presentation.hpp"
-#include "app/app.h"
 #include "app/WindowOutput.hpp"
-#include <blackout/PresentationArea.hpp>
-#include <blackout/PresentationServices.hpp>
+#include "app/app.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/MaterialPrograms.hpp"
@@ -51,6 +49,8 @@
 #include "kernel/kernel.h"
 #include "mods/lifecycle/ModManager.hpp"
 #include <blackout/FrameEffect.hpp>
+#include <blackout/PresentationArea.hpp>
+#include <blackout/PresentationServices.hpp>
 
 using Microsoft::WRL::ComPtr;
 

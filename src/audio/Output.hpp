@@ -28,5 +28,4 @@ namespace audio
     // the audio output setting is mono: the stereo mix plays as one channel on the front pair
     bool isMono();
 
-
 } // namespace audio

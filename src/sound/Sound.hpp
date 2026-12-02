@@ -162,6 +162,7 @@ namespace sound
             return bytes / (s_AdpcmBlockBytes * v.Channels) * s_AdpcmFrames;
         return bytes / std::max<uint32_t>(v.Align, 1);
     }
+
     inline uint32_t bytesOf(const Voice& v, uint32_t frames)
     {
         if (v.Tag == s_FormatXboxAdpcm)

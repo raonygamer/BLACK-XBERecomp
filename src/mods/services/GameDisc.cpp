@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+
 namespace mods
 {
     static std::optional<std::string> discPath(const char* relativePath)
@@ -26,6 +27,7 @@ namespace mods
         }
         return path;
     }
+
     bool GameDisc::contains(const char* relativePath)
     {
         auto name = discPath(relativePath);
@@ -41,6 +43,7 @@ namespace mods
         std::error_code error;
         return !host.empty() && std::filesystem::is_regular_file(host, error);
     }
+
     const blackout::DiscReader& GameDisc::reader()
     {
         static constexpr blackout::DiscReader s_Reader{ [](const char* name, std::uint32_t limit, void* context, blackout::DiscReader::Visitor visitor)
@@ -72,6 +75,7 @@ namespace mods
         } };
         return s_Reader;
     }
+
     const blackout::DiscFiles& GameDisc::service()
     {
         static constexpr blackout::DiscFiles s_Files{ contains };

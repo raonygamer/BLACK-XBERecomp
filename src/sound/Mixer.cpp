@@ -383,6 +383,7 @@ namespace sound
         v.Ear[v.EarPos % s_EarLength] = x;
         v.EarPos++;
     }
+
     float earAt(const Voice& v, float delay)
     {
         float back = std::max(delay, 0.0f);
@@ -636,6 +637,7 @@ namespace sound
         }
         v.Nbins = uint8_t(n);
     }
+
     // volumes only, the bins stay
     void setBinVolumes(Voice& v, uint32_t mixbins)
     {
@@ -649,6 +651,7 @@ namespace sound
             v.BinMb[R32(pair) & 31] = int32_t(R32(pair + s_MixBinPairVolume));
         }
     }
+
     // 600 mB unless 3D or a mix in or effect in buffer
     float defaultHeadroom(uint32_t flags)
     {

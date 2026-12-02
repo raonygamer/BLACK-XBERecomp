@@ -10,6 +10,7 @@ namespace
     {
         std::uint32_t Value;
     };
+
     using blackout::GAllocator;
     using blackout::GPointer;
     template <class P>

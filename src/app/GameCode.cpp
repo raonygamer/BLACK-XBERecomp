@@ -139,18 +139,22 @@ namespace app
         {
             return compilerDir() / "work" / image.Exe;
         }
+
         fs::path codeDll(const Image& image)
         {
             return ExeDir() / (image.Exe + L".dll");
         }
+
         fs::path stampFile(const Image& image)
         {
             return workDir(image) / "built.txt";
         }
+
         std::wstring quote(const fs::path& path)
         {
             return L"\"" + path.wstring() + L"\"";
         }
+
         fs::path compileLog()
         {
             return ExeDir() / "logs" / "compile.log";
@@ -311,6 +315,7 @@ namespace app
                 DWORD attributes = FILE_ATTRIBUTE_NORMAL;
                 m_Log = CreateFileW(compileLog().c_str(), FILE_APPEND_DATA, share, &inherit, CREATE_ALWAYS, attributes, nullptr);
             }
+
             ~Processes()
             {
                 CloseHandle(m_Job);
@@ -346,6 +351,7 @@ namespace app
                 CloseHandle(process);
                 return code;
             }
+
             static bool succeeded(HANDLE process)
             {
                 return exitCode(process) == 0;
@@ -635,6 +641,7 @@ namespace app
             float Exit = 0;
             float Toggle = 0;
         };
+
         Glow s_Glow;
         bool s_Pad = false; // a controller is connected, so the labels name its buttons
         constexpr float s_FadeMs = 120.0f;

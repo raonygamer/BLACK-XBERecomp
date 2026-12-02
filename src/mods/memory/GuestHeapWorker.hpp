@@ -13,10 +13,12 @@ namespace mods
     public:
         using Request = std::packaged_task<std::uint32_t()>;
         using StartThread = void (*)(GuestHeapWorker&);
+
         explicit GuestHeapWorker(StartThread start) :
             m_Start(start)
         {
         }
+
         std::uint32_t submit(Request request);
         void run();
         void stop();

@@ -103,10 +103,12 @@ namespace app
                 m_End(data + size)
             {
             }
+
             bool done() const
             {
                 return m_At == m_End;
             }
+
             bool failed() const
             {
                 return m_Failed;

@@ -27,6 +27,7 @@ namespace app
 // Steam and Proton track the original process. Keep that process waiting while each
 // game session owns the window, and start the next session only after shutdown completes.
 extern "C" int WINAPI BlackoutGameMain(HINSTANCE, HINSTANCE, PWSTR, int);
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int show)
 {
     wchar_t inherited[128]{};

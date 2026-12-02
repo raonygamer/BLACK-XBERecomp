@@ -18,15 +18,18 @@ namespace sound
             float A = 0;
             float B = 0;
             float Z = 0;
+
             float run(float x)
             {
                 return Z = A * Z + B * x + 1e-20f;
             } // the offset keeps silence out of denormals
         };
+
         struct Line
         {
             std::vector<float> S;
             uint32_t W = 0;
+
             // a delay of the whole line reads its oldest sample
             float at(uint32_t delay) const
             {
@@ -34,6 +37,7 @@ namespace sound
                 uint32_t back = delay < size ? delay : delay % size;
                 return S[W >= back ? W - back : W + size - back];
             }
+
             void put(float x)
             {
                 S[W] = x;
@@ -41,6 +45,7 @@ namespace sound
                     W = 0;
             }
         };
+
         struct Params
         {
             uint32_t Refl;
@@ -59,6 +64,7 @@ namespace sound
             Pole LoopLp[4];
             Pole EchoLp[2];
         };
+
         static constexpr int Len[14] = { 6000, 6000, 6000, 6000, 680, 612, 640, 720, 1392, 1684, 2044, 2476, 24000, 24000 };
         Line DelayLines[14];
         Params Now;
@@ -73,10 +79,12 @@ namespace sound
         {
             for (int i = 0; i < 14; i++) DelayLines[i].S.assign(Len[i], 0.0f);
         }
+
         static float lin(float mb)
         {
             return std::pow(10.0f, mb / 2000.0f);
         }
+
         // y = a * y1 + b * x: mb millibels at 0 Hz, hf more at ref Hz
         static Pole design(int mb, int hf, float ref, float rate)
         {
@@ -94,6 +102,7 @@ namespace sound
             p.B *= 1 - p.A;
             return p;
         }
+
         // DSI3DL2LISTENER as 12 floats, the library's own conversion
         void set(const float* p)
         {
@@ -162,6 +171,7 @@ namespace sound
             Pending = On;
             On = true;
         }
+
         // one 24 kHz sample in, front left, front right, back left, back right out
         void frame(float x, float o[4])
         {
@@ -204,6 +214,7 @@ namespace sound
             l[12].put(q.EchoLp[0].run(ea));
             l[13].put(q.EchoLp[1].run(eb));
         }
+
         // a pending change fades the output out and swaps, then fades back in
         void updateFade()
         {
@@ -219,6 +230,7 @@ namespace sound
             Pending = false;
             Fade = 0;
         }
+
         // adds the reverb of the 48 kHz send to the front and back pairs
         void run(const float* send, float* out, uint32_t frames)
         {
@@ -238,6 +250,7 @@ namespace sound
             }
         }
     };
+
     inline Reverb RoomReverb;
 
 } // namespace sound
