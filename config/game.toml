@@ -536,11 +536,6 @@ call = "HoldAim"
 at = 0x124374
 call = "MenuCursor"
 
-# src/game/Prompts.cpp
-[[hook]]
-at = 0x124374
-call = "MenuPrompts"
-
 # Native module scene input, after the cursor
 [[hook]]
 at = 0x124374

@@ -12,6 +12,7 @@ namespace game
         {
             static constexpr std::uint32_t HashTable = 0x2AC908;
             static constexpr std::size_t Capacity = 256;
+
             static std::uint32_t hash(const char* name)
             {
                 std::uint32_t hash = ~0u;
@@ -20,12 +21,14 @@ namespace game
                 return hash;
             }
         };
+
         struct Entry
         {
             std::string Name;
             std::uint32_t ID, Buffer;
             const Entry* Next;
         };
+
         // Only the menu thread adds bindings. Guest string lookups can run on other
         // threads and may retain the returned pointer after its source scene closes.
         std::forward_list<Entry> s_Entries;
@@ -77,4 +80,14 @@ namespace game
                 return entry->Buffer;
         return 0;
     }
+}
+
+X86_EXTERN_FUNC(__imp__sub_001F3A80);
+
+X86_FUNC(sub_001F3A80)
+{
+    const auto id = kernel::R32(ctx.esp + sizeof(std::uint32_t));
+    __imp__sub_001F3A80(ctx, base);
+    if (const auto text = game::TextBindings::lookup(id))
+        ctx.eax = text;
 }

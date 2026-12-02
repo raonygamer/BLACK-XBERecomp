@@ -50,18 +50,6 @@ namespace layout
     constexpr uint32_t s_UIReady = 0x390F;
     constexpr uint32_t s_PageRunning = 2; // kPageReady once the page is ready
 
-    // font: its glyphs by code & 0x7F
-    constexpr uint32_t s_FontScale = 0x08;
-    constexpr uint32_t s_FontSpacing = 0x10;
-    constexpr uint32_t s_FontLastGlyph = 0x1C;
-    constexpr uint32_t s_FontGlyphs = 0x20;
-    // glyph
-    constexpr uint32_t s_GlyphSize = 0x28;
-    constexpr uint32_t s_GlyphWidth = 0x08;
-    constexpr uint32_t s_GlyphLeft = 0x10;
-    constexpr uint32_t s_GlyphAdvance = 0x18;
-    constexpr uint32_t s_GlyphCode = 0x1C;
-    constexpr uint32_t s_GlyphSpaced = 0x20;
 
     // the page takes the menu input of this tick
     inline bool inputTaken(uint32_t ui)
