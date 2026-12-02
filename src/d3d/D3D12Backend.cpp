@@ -547,7 +547,6 @@ float psmain(O i) : SV_Depth {
             uint64_t Sig = 0;
             uint64_t Frame = 0;
             uint64_t Palette = 0; // hash of the colours a P8 texture was decoded with
-            uint8_t Flags = 0;    // Extension::Decoded's
         };
 
         struct PsoKey
@@ -614,10 +613,9 @@ float psmain(O i) : SV_Depth {
             TexInfo Info[4];
             D3D12_SHADER_RESOURCE_VIEW_DESC Sv[4];
             ID3D12Resource* Res[4];
-            bool Rt[4] = {};             // stage samples a render target
-            float K[4] = { 1, 1, 1, 1 }; // Extension::Sample's k
-            float Wide[4] = {};          // host texels per console texel of a target read into a smaller one, 0 otherwise
-            bool Blur[4] = {};           // wide for a blur between small targets
+            bool Rt[4] = {};    // stage samples a render target
+            float Wide[4] = {}; // host texels per console texel of a target read into a smaller one, 0 otherwise
+            bool Blur[4] = {};  // wide for a blur between small targets
         };
 
         // a draw's shaders: what they are made from, their cache keys, the hashes compile returned and the compiled blobs
@@ -642,7 +640,7 @@ float psmain(O i) : SV_Depth {
             uint32_t H;
         };
 
-        class D3D12Backend final : public Backend, public Context
+        class D3D12Backend final : public Backend
         {
         public:
             bool Init(uint32_t width, uint32_t height) override;
@@ -659,45 +657,17 @@ float psmain(O i) : SV_Depth {
             void SetGamma(const uint8_t* ramp) override;
             void WaitGpuFrame(uint64_t n) override;
 
-            ID3D12Device* Device() override
-            {
-                return m_Dev.Get();
-            }
-
-            ID3D12GraphicsCommandList* List() override
-            {
-                return m_Cl.Get();
-            }
-
-            void Release(ComPtr<ID3D12Resource> r) override
+        private:
+            void deferRelease(ComPtr<ID3D12Resource> r)
             {
                 currentFrame().Garbage.push_back(std::move(r));
             }
 
-            D3D12_CPU_DESCRIPTOR_HANDLE View(const Target& t) override
+            D3D12_CPU_DESCRIPTOR_HANDLE targetView(const Target& t)
             {
                 return cpu(m_RTVHeap.Get(), t.view, m_RTVInc);
             }
 
-            void Unbind() override
-            {
-                m_BoundRt = m_BoundDs = nullptr;
-            }
-
-            void Capture(Target& t, const char* tag, float mul) override;
-
-            void GuestSize(uint32_t& w, uint32_t& h) const override
-            {
-                w = m_GuestW;
-                h = m_GuestH;
-            }
-
-            uint64_t Presents() const override
-            {
-                return m_Presents;
-            }
-
-        private:
             struct Frame
             {
                 ComPtr<ID3D12CommandAllocator> Alloc;
@@ -742,7 +712,7 @@ float psmain(O i) : SV_Depth {
                 return g;
             }
 
-            void Transition(ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES want) override;
+            void transition(ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES want);
             void begin();
             void submit(bool wait);
             void waitFence(uint64_t value);
@@ -763,36 +733,20 @@ float psmain(O i) : SV_Depth {
             Target* findTarget(const Surface& s, bool depth);
             Target* ensureTarget(const Surface& s, bool depth);
             // ensureTarget's steps, in call order
-            TargetSlot findTargetSlot(const Surface& s, bool depth, uint64_t alt);
+            TargetSlot findTargetSlot(const Surface& s, bool depth);
             void releaseTarget(std::unordered_map<uint64_t, Target>::iterator it);
-            bool createTargetResource(Target& t, const Surface& s);
+            bool createTargetResource(Target& t);
             bool createTargetView(Target& t);
             // uploadTarget, then its step
             void uploadTarget(Target& t, const Surface& s);
             ComPtr<ID3D12Resource> createPixelTexture(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w, uint32_t h);
 
-            void Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect[4], bool gamma, bool alpha, uint32_t taps = 1, float mul = 1, DXGI_FORMAT rtv = s_BGRA) override
-            {
-                blit(src, fmt, uvrect, BlitOptions{ .Gamma = gamma, .Alpha = alpha, .Taps = taps, .Mul = mul, .RTV = rtv });
-            }
-
             void blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect[4], const BlitOptions& o);
             uint32_t ensureBlitSamplers();
             void drawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_ADDRESS cb, uint32_t srv_slot, std::optional<uint32_t> sampler_slot = {});
-            ID3D12Resource* Feedback(Target& t) override;
+            ID3D12Resource* feedbackTexture(Target& t);
             ID3D12Resource* flat(Target& t, D3D12_RESOURCE_STATES*& st);
             uint32_t samples(uint32_t want);
-
-            void resolve(Target& t)
-            {
-                if (t.range != 1 && m_Ext)
-                    m_Ext->Resolve(*this, t);
-            }
-
-            void Pass(const char* hlsl, const char* entry, DXGI_FORMAT rtv, D3D12_CPU_DESCRIPTOR_HANDLE rh, uint32_t w, uint32_t h, ID3D12Resource* const src[3], const DXGI_FORMAT fmt[3], const float p[8], float blend) override
-            {
-                pass(hlsl, "vs", entry, rtv, rh, w, h, src, fmt, p, blend);
-            }
 
             // pass, then its step
             void drawPass(ID3D12PipelineState* pipeline, D3D12_CPU_DESCRIPTOR_HANDLE view, uint32_t width, uint32_t height, ID3D12Resource* const textures[3], const DXGI_FORMAT formats[3], const float constants[8], float blend);
@@ -809,7 +763,7 @@ float psmain(O i) : SV_Depth {
             void ensureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
             bool bindStageTexturesAndTargets(const State& s, DrawTextures& stages);
             ID3D12Resource* bindTexture(const State& s, int stage, DrawTextures& stages);
-            ID3D12Resource* bindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, bool box, DrawTextures& stages);
+            ID3D12Resource* bindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, DrawTextures& stages);
             ID3D12Resource* bindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi, DrawTextures& stages);
             bool createTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, uint64_t key);
             void uploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p, const uint32_t* colours, bool same);
@@ -822,7 +776,7 @@ float psmain(O i) : SV_Depth {
             void fillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps, D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const;
             float targetScale() const; // host pixels per console pixel of the bound target
             float renderTargetShift(const State& s, const DrawShaders& sh) const;
-            void uploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages, GuestExtent size, DrawConstants& c);
+            void uploadConstants(const State& s, const DrawShaders& sh, const DrawTextures& stages, GuestExtent size, DrawConstants& c);
             void fillTextureConstants(const State& s, const DrawShaders& sh, const DrawTextures& stages, DrawConstants& c);
             void fillTexelConstants(int i, const TextureDesc& d, const DrawTextures& stages, DrawConstants& c);
             void traceDraw(const State& state, uint32_t primitive, uint32_t count, const PsoKey& pipeline, const DrawConstants& constants, const DrawTextures& stages, const Assembled& vertices);
@@ -877,11 +831,6 @@ float psmain(O i) : SV_Depth {
             void resetFrame();
             void countFPS();
             void applySettings();
-
-            float Scale() const override
-            {
-                return m_Scale;
-            }
 
             ComPtr<ID3D12Resource> shrink(ID3D12Resource* src, D3D12_RESOURCE_STATES& st, DXGI_FORMAT fmt, uint32_t w, uint32_t h, const ShrinkOptions& o = {});
             bool readBack(ID3D12Resource* res, uint32_t w, uint32_t h, std::vector<uint8_t>& out);
@@ -962,7 +911,6 @@ float psmain(O i) : SV_Depth {
             Tex m_VideoTexture;
             uint64_t m_VideoSerial{}, m_LastVideoPresent{};
             std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> m_BlitPsos;
-            Extension* m_Ext = nullptr;
             bool m_PauseRequested = false, m_PauseFlash = false, m_PauseActive = false;
             uint64_t m_PauseCanvasFrame = UINT64_MAX;
             ComPtr<ID3D12Resource> m_PauseBackground;
@@ -1249,12 +1197,6 @@ float psmain(O i) : SV_Depth {
             m_RasterSampling = mods::service<blackout::RasterSampling>(blackout::RasterSamplingService);
             m_MSAASet = m_RasterSampling ? m_RasterSampling->sceneSamples() : 0;
             m_MSAA = samples(m_MSAASet);
-            m_Ext = g_extension.get();
-            if (m_Ext)
-            {
-                m_Ext->Settings();
-                m_Ext->Reset(*this);
-            }
         }
 
         void D3D12Backend::begin()
@@ -1350,7 +1292,7 @@ float psmain(O i) : SV_Depth {
             return i;
         }
 
-        void D3D12Backend::Transition(ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES want)
+        void D3D12Backend::transition(ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES want)
         {
             if (cur == want)
                 return;
@@ -1387,14 +1329,11 @@ float psmain(O i) : SV_Depth {
             m_Targets.erase(it);
         }
 
-        // the host texture of a new target, at render scale or the extension's; the scene and its depth multisampled
-        bool D3D12Backend::createTargetResource(Target& t, const Surface& s)
+        // the host texture of a new target at render scale; the scene and its depth multisampled
+        bool D3D12Backend::createTargetResource(Target& t)
         {
-            float sc = m_Scale;
-            if (m_Ext)
-                m_Ext->MakeTarget(s, t.depth, t.gw, t.gh, sc, t.fmt);
-            t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
-            t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
+            t.w = std::max(1u, uint32_t(std::lround(t.gw * m_Scale)));
+            t.h = std::max(1u, uint32_t(std::lround(t.gh * m_Scale)));
             D3D12_HEAP_PROPERTIES hp{ D3D12_HEAP_TYPE_DEFAULT };
             D3D12_RESOURCE_DESC td = texture2DDesc(DXGI_FORMAT_UNKNOWN, t.w, t.h);
             // the game's small maps and blur chain stay as they are
@@ -1450,12 +1389,11 @@ float psmain(O i) : SV_Depth {
             return true;
         }
 
-        // alt: the extension's bits of the key
-        D3D12Backend::TargetSlot D3D12Backend::findTargetSlot(const Surface& s, bool depth, uint64_t alt)
+        D3D12Backend::TargetSlot D3D12Backend::findTargetSlot(const Surface& s, bool depth)
         {
             TargetSlot slot;
             slot.Data = mem::VirtualFromPhysical(s.data);
-            slot.Key = targetMapKey(slot.Data, depth) | alt;
+            slot.Key = targetMapKey(slot.Data, depth);
             SurfaceSize(s, slot.Gw, slot.Gh);
             slot.It = m_Targets.find(slot.Key);
             slot.Sized = slot.It != m_Targets.end() && slot.It->second.gw == slot.Gw && slot.It->second.gh == slot.Gh;
@@ -1467,10 +1405,7 @@ float psmain(O i) : SV_Depth {
         {
             if (!s.header)
                 return nullptr;
-            uint64_t alt = 0;
-            if (m_Ext && !m_Ext->TargetKey(s, depth, alt))
-                return nullptr;
-            TargetSlot slot = findTargetSlot(s, depth, alt);
+            TargetSlot slot = findTargetSlot(s, depth);
             if (!slot.Sized)
                 return nullptr;
             return &slot.It->second;
@@ -1481,10 +1416,7 @@ float psmain(O i) : SV_Depth {
         {
             if (!s.header)
                 return nullptr;
-            uint64_t alt = 0;
-            if (m_Ext && !m_Ext->TargetKey(s, depth, alt))
-                return nullptr;
-            TargetSlot slot = findTargetSlot(s, depth, alt);
+            TargetSlot slot = findTargetSlot(s, depth);
             if (slot.Sized)
                 return &slot.It->second;
             if (slot.It != m_Targets.end())
@@ -1493,7 +1425,7 @@ float psmain(O i) : SV_Depth {
             t.depth = depth;
             t.gw = slot.Gw;
             t.gh = slot.Gh;
-            if (!createTargetResource(t, s))
+            if (!createTargetResource(t))
                 return nullptr;
             s_Perf.Targets++;
             // an empty pool drops the new resource with t
@@ -1534,7 +1466,7 @@ float psmain(O i) : SV_Depth {
         {
             if (m_PauseActive && m_PauseFlash)
             {
-                Transition(m_PauseOutput.res.Get(), m_PauseOutput.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(m_PauseOutput.res.Get(), m_PauseOutput.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 auto handle = cpu(m_RTVHeap.Get(), m_PauseOutput.view, m_RTVInc);
                 m_Cl->OMSetRenderTargets(1, &handle, FALSE, nullptr);
                 m_BoundRt = &m_PauseOutput;
@@ -1556,12 +1488,12 @@ float psmain(O i) : SV_Depth {
             {
                 if (latchCPUWrite(*rt))
                     uploadTarget(*rt, s.rt);
-                Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 rt->drawn = true;
             }
             if (ds)
             {
-                Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 ds->drawn = true;
             }
             if (rt != m_BoundRt || ds != m_BoundDs)
@@ -1596,8 +1528,8 @@ float psmain(O i) : SV_Depth {
                 return false;
             if (m_Trace)
                 m_Trace->event({ blackout::TraceEventKind::DepthCopy, src.data, dst.data });
-            Transition(from, *st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            Transition(dst.res.Get(), dst.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            transition(from, *st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(dst.res.Get(), dst.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
             if (!depthPass(from, 1, cpu(m_DSVHeap.Get(), dst.view, m_DSVInc), dst.w, dst.h, ms(dst)))
                 return false;
             dst.drawn = true;
@@ -1696,7 +1628,7 @@ float psmain(O i) : SV_Depth {
             src.PlacedFootprint.Footprint = { DXGI_FORMAT_B8G8R8A8_UNORM, w, h, 1, row };
             m_Cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
             D3D12_RESOURCE_STATES st = D3D12_RESOURCE_STATE_COPY_DEST;
-            Transition(tex.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(tex.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             return tex;
         }
 
@@ -1722,11 +1654,10 @@ float psmain(O i) : SV_Depth {
                 DecodeLevel(d, 0, 0, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), nullptr, px, pitch);
             }
             ComPtr<ID3D12Resource> tex = createPixelTexture(px, pitch, d.width, d.height);
-            Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
             setBlitTarget(cpu(m_RTVHeap.Get(), t.view, m_RTVInc), t.w, t.h);
             float uv[4] = { 0, 0, 1, 1 };
-            float mul = 1 / t.range;
-            blit(tex.Get(), s_BGRA, uv, { .Alpha = true, .Mul = mul, .RTV = t.fmt, .Over = over, .Samples = ms(t) });
+            blit(tex.Get(), s_BGRA, uv, { .Alpha = true, .RTV = t.fmt, .Over = over, .Samples = ms(t) });
             currentFrame().Garbage.push_back(tex);
             t.epoch = DirtyEpoch(t.data);
             t.sig = memSig(t.data, t.bytes);
@@ -1939,7 +1870,7 @@ float psmain(O i) : SV_Depth {
         }
 
         // a single sample copy of the target to read: while drawing to it, or of a multisampled one
-        ID3D12Resource* D3D12Backend::Feedback(Target& t)
+        ID3D12Resource* D3D12Backend::feedbackTexture(Target& t)
         {
             uint32_t samples = ms(t);
             // every write takes a multisampled target out of this state: the last copy still holds
@@ -1947,7 +1878,7 @@ float psmain(O i) : SV_Depth {
                                                  : D3D12_RESOURCE_STATE_RESOLVE_SOURCE;
             if (t.fb && samples > 1 && t.state == read)
             {
-                Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 return t.fb.Get();
             }
             if (!t.fb)
@@ -1968,8 +1899,8 @@ float psmain(O i) : SV_Depth {
             {
                 if (m_FreeDSV.empty())
                     return nullptr;
-                Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-                Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
                 dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
                 dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -1978,15 +1909,15 @@ float psmain(O i) : SV_Depth {
                 m_Dev->CreateDepthStencilView(t.fb.Get(), &dv, dh);
                 if (!depthPass(t.res.Get(), samples, dh, t.w, t.h, 1))
                 {
-                    Release(std::move(t.fb));
+                    deferRelease(std::move(t.fb));
                     return nullptr;
                 }
-                Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 return t.fb.Get();
             }
             bool ms = samples > 1;
-            Transition(t.res.Get(), t.state, ms ? D3D12_RESOURCE_STATE_RESOLVE_SOURCE : D3D12_RESOURCE_STATE_COPY_SOURCE);
-            Transition(t.fb.Get(), t.fb_state, ms ? D3D12_RESOURCE_STATE_RESOLVE_DEST : D3D12_RESOURCE_STATE_COPY_DEST);
+            transition(t.res.Get(), t.state, ms ? D3D12_RESOURCE_STATE_RESOLVE_SOURCE : D3D12_RESOURCE_STATE_COPY_SOURCE);
+            transition(t.fb.Get(), t.fb_state, ms ? D3D12_RESOURCE_STATE_RESOLVE_DEST : D3D12_RESOURCE_STATE_COPY_DEST);
             if (ms)
             {
                 m_Cl->ResolveSubresource(t.fb.Get(), 0, t.res.Get(), 0, t.fmt);
@@ -1995,7 +1926,7 @@ float psmain(O i) : SV_Depth {
             {
                 m_Cl->CopyResource(t.fb.Get(), t.res.Get());
             }
-            Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             return t.fb.Get();
         }
 
@@ -2004,7 +1935,7 @@ float psmain(O i) : SV_Depth {
         {
             bool ms = gpu::ms(t) > 1;
             st = ms ? &t.fb_state : &t.state;
-            return ms ? Feedback(t) : t.res.Get();
+            return ms ? feedbackTexture(t) : t.res.Get();
         }
 
         // the key's vertex attributes, ATTR0 to ATTR15 in register order; returns how many
@@ -2111,7 +2042,7 @@ float psmain(O i) : SV_Depth {
 
         constexpr float s_UpscaledMin = 1.01f; // host texels per console texel past rounding: the target is upscaled
 
-        ID3D12Resource* D3D12Backend::bindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, bool box, DrawTextures& stages)
+        ID3D12Resource* D3D12Backend::bindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, DrawTextures& stages)
         {
             TexInfo& info = stages.Info[stage];
             D3D12_SHADER_RESOURCE_VIEW_DESC& sv = stages.Sv[stage];
@@ -2129,29 +2060,27 @@ float psmain(O i) : SV_Depth {
             info.kind = kTex2D;
             // a pass shrinking it averages each tap over a console texel, else upscaled taps skip texels and ghost
             Target* rt = findTarget(s.rt, false);
-            float k = float(t.w) / (t.gw * stages.K[stage]);
+            float k = float(t.w) / t.gw;
             // a blur between the small targets reads texel for texel, whatever their sizes
             bool blur = rt && t.gw < m_GuestW && rt->gw < m_GuestW;
-            if (!t.depth && box && k > s_UpscaledMin && rt && rt != &t &&
+            if (!t.depth && k > s_UpscaledMin && rt && rt != &t &&
                 (blur || t.gw > rt->gw || t.gh > rt->gh))
             {
                 stages.Wide[stage] = k;
                 stages.Blur[stage] = blur;
                 info.flags |= kTexWide;
             }
-            if (m_Ext)
-                m_Ext->Sampled(d, &t, 0, info);
             sv.Format = t.depth ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : t.fmt;
             // the console reads the pixels it is about to overwrite: give the draw a copy
             if (feedback)
-                return Feedback(t);
+                return feedbackTexture(t);
             if (t.depth)
                 info.shadow = shadowDepthKind(d.format);
             info.kind = kTex2D;
             D3D12_RESOURCE_STATES* st;
             ID3D12Resource* r = flat(t, st);
             if (r)
-                Transition(r, *st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(r, *st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             return r;
         }
 
@@ -2240,7 +2169,7 @@ float psmain(O i) : SV_Depth {
         void D3D12Backend::uploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p, const uint32_t* colours, bool same)
         {
             D3D12_RESOURCE_STATES st = same ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_COPY_DEST;
-            Transition(tx.Res.Get(), st, D3D12_RESOURCE_STATE_COPY_DEST);
+            transition(tx.Res.Get(), st, D3D12_RESOURCE_STATE_COPY_DEST);
             uint32_t faces = d.cube ? 6 : 1;
             std::vector<uint8_t> px;
             for (uint32_t f = 0; f < faces; f++)
@@ -2249,12 +2178,10 @@ float psmain(O i) : SV_Depth {
                 {
                     uint32_t pitch;
                     DecodeLevel(d, l, f, p, colours, px, pitch);
-                    if (m_Ext)
-                        m_Ext->Decoded(d, fi, f, l, px, pitch, tx.Flags);
                     uploadTextureLevel(tx, f, l, px, pitch);
                 }
             }
-            Transition(tx.Res.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(tx.Res.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         }
 
         void fillTextureView(const Tex& tx, const TextureDesc& d, D3D12_SHADER_RESOURCE_VIEW_DESC& sv)
@@ -2336,8 +2263,6 @@ float psmain(O i) : SV_Depth {
             fillTextureView(tx, d, stages.Sv[stage]);
             if (fi.depth)
                 info.shadow = shadowDepthKind(d.format);
-            if (m_Ext)
-                m_Ext->Sampled(d, nullptr, tx.Flags, info);
             return tx.Res.Get();
         }
 
@@ -2384,7 +2309,7 @@ float psmain(O i) : SV_Depth {
                 frame.Pitch < frame.Width * 4 || frame.Pitch > 8192 * 4)
                 return nullptr;
             if (texture.Res && (texture.D.width != frame.Width || texture.D.height != frame.Height))
-                Release(std::move(texture.Res));
+                deferRelease(std::move(texture.Res));
             auto state = D3D12_RESOURCE_STATE_COPY_DEST;
             if (!texture.Res)
             {
@@ -2399,10 +2324,10 @@ float psmain(O i) : SV_Depth {
             else
             {
                 state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-                Transition(texture.Res.Get(), state, D3D12_RESOURCE_STATE_COPY_DEST);
+                transition(texture.Res.Get(), state, D3D12_RESOURCE_STATE_COPY_DEST);
             }
             uploadTextureLevel(texture, 0, 0, { frame.Pixels, std::size_t(frame.Pitch) * frame.Height }, frame.Pitch);
-            Transition(texture.Res.Get(), state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(texture.Res.Get(), state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             ++s_Perf.VideoCPUUploads;
             m_VideoSerial = frame.Serial;
             return texture.Res.Get();
@@ -2415,7 +2340,6 @@ float psmain(O i) : SV_Depth {
             info = {};
             sv = {};
             stages.Rt[stage] = false;
-            stages.K[stage] = 1;
             stages.Wide[stage] = 0;
             sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -2434,14 +2358,10 @@ float psmain(O i) : SV_Depth {
             }
 
             // rendered by the GPU: sample the target itself; DXT data loaded over a target's memory is not it
-            uint64_t alt = 0;
-            bool box = true;
-            if (m_Ext)
-                m_Ext->Sample(d.data, fi.depth, stage, alt, stages.K[stage], box);
-            auto tit = m_Targets.find(targetMapKey(d.data, fi.depth) | alt);
+            auto tit = m_Targets.find(targetMapKey(d.data, fi.depth));
             if (tit != m_Targets.end() && !d.cube && d.depth == 1 && !fi.compressed)
             {
-                return bindTargetTexture(s, stage, d, tit->second, box, stages);
+                return bindTargetTexture(s, stage, d, tit->second, stages);
             }
             return bindGuestTexture(s, stage, d, fi, stages);
         }
@@ -2582,9 +2502,9 @@ float psmain(O i) : SV_Depth {
             if (m_BoundRt != m_DrawRt || m_BoundDs != m_DrawDs)
                 return bindTargets(s);
             if (m_BoundRt)
-                Transition(m_BoundRt->res.Get(), m_BoundRt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(m_BoundRt->res.Get(), m_BoundRt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
             if (m_BoundDs)
-                Transition(m_BoundDs->res.Get(), m_BoundDs->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                transition(m_BoundDs->res.Get(), m_BoundDs->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
             return true;
         }
 
@@ -2759,7 +2679,6 @@ float psmain(O i) : SV_Depth {
             c.texsize[i][1] = float(d.height);
             if (!stages.Rt[i])
                 return;
-            float k = stages.K[i];
             // a 3 console texel box per tap keeps the console chain's glow width and brightness; a blur's taps
             // are 7/6 texel apart, so each covers that much, a sample per host texel
             if (stages.Wide[i] > 0)
@@ -2768,8 +2687,8 @@ float psmain(O i) : SV_Depth {
                 float fw = blur ? s_BlurTapTexels : s_GlowBoxTexels;
                 float per_texel = blur ? 1.0f : 0.5f;
                 float n = std::ceil(fw * stages.Wide[i] * per_texel);
-                c.spread[i][0] = fw / (n * float(d.width) * k);
-                c.spread[i][1] = fw / (n * float(d.height) * k);
+                c.spread[i][0] = fw / (n * float(d.width));
+                c.spread[i][1] = fw / (n * float(d.height));
                 c.spread[i][2] = n;
             }
         }
@@ -2937,7 +2856,7 @@ float psmain(O i) : SV_Depth {
             return offset ? -0.5f * targetScale() : 0.0f;
         }
 
-        void D3D12Backend::uploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages, GuestExtent size, DrawConstants& c)
+        void D3D12Backend::uploadConstants(const State& s, const DrawShaders& sh, const DrawTextures& stages, GuestExtent size, DrawConstants& c)
         {
             Alloc vc = upload(sizeof(s.vsc), 256);
             std::memcpy(vc.CPU, s.vsc.data(), sizeof(s.vsc));
@@ -2945,8 +2864,6 @@ float psmain(O i) : SV_Depth {
             fillSurfaceConstants(s, size, c);
             fillFogConstants(s, c);
             fillCombinerConstants(s, c);
-            if (m_Ext)
-                m_Ext->Constants(reinterpret_cast<float (*)[4]>(vc.CPU), c.ext, m_BoundRt, k.Blend ? k.Src : 1);
             fillTextureConstants(s, sh, stages, c);
             stages.Materials.bindParameters(*m_Cl.Get(), 4);
             if (sh.FixedTransform)
@@ -3091,18 +3008,6 @@ float psmain(O i) : SV_Depth {
             }
         }
 
-        // calls the extension's EndDraw on every return from Draw once made
-        struct DrawEnd
-        {
-            Extension* E;
-
-            ~DrawEnd()
-            {
-                if (E)
-                    E->EndDraw();
-            }
-        };
-
         // Assemble, timed and counted
         bool D3D12Backend::assembleDraw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices, Assembled& a)
         {
@@ -3133,15 +3038,10 @@ float psmain(O i) : SV_Depth {
                 m_Trace->target(traceReadback(), s.rt.header ? mem::VirtualFromPhysical(s.rt.data) : 0);
             if (depthCopy(s))
                 return;
-            DrawEnd draw_end{ m_Ext };
-            if (m_Ext)
-                m_Ext->BeginDraw(s);
             Assembled& a = m_Asm;
             if (!assembleDraw(s, prim, start, count, indices, a))
                 return;
             if (!bindTargets(s))
-                return;
-            if (m_Ext && m_Ext->Bound(*this, s, m_BoundRt, m_BoundDs, a.pretransformed) && !bindTargets(s))
                 return;
 
             // vertex shader
@@ -3175,7 +3075,7 @@ float psmain(O i) : SV_Depth {
             GuestExtent size;
             SurfaceSize(m_BoundRt ? s.rt : s.zs, size.W, size.H);
             DrawConstants c{};
-            uploadConstants(s, sh, k, stages, size, c);
+            uploadConstants(s, sh, stages, size, c);
 
             if (m_Trace)
             {
@@ -3221,7 +3121,7 @@ float psmain(O i) : SV_Depth {
                 m_FreeRTV.push_back(m_PauseOutput.view);
             }
             if (m_PauseOutput.fb)
-                Release(std::move(m_PauseOutput.fb));
+                deferRelease(std::move(m_PauseOutput.fb));
             m_PauseBackground.Reset();
             m_PauseOutput = {};
             m_PauseActive = m_PauseFlash = false;
@@ -3254,14 +3154,14 @@ float psmain(O i) : SV_Depth {
                 m_FreeRTV.pop_back();
             }
             if (canvas.res)
-                Release(std::move(canvas.res));
+                deferRelease(std::move(canvas.res));
             if (canvas.fb)
-                Release(std::move(canvas.fb));
+                deferRelease(std::move(canvas.fb));
             canvas.res = std::move(output);
             canvas.state = D3D12_RESOURCE_STATE_RENDER_TARGET;
             canvas.w = w;
             canvas.h = h;
-            m_Dev->CreateRenderTargetView(canvas.res.Get(), nullptr, View(canvas));
+            m_Dev->CreateRenderTargetView(canvas.res.Get(), nullptr, targetView(canvas));
             return true;
         }
 
@@ -3271,10 +3171,10 @@ float psmain(O i) : SV_Depth {
             if (alternate.res)
             {
                 m_FreeRTV.push_back(alternate.view);
-                Release(std::move(alternate.res));
+                deferRelease(std::move(alternate.res));
             }
             if (alternate.fb)
-                Release(std::move(alternate.fb));
+                deferRelease(std::move(alternate.fb));
         }
 
         ID3D12Resource* D3D12Backend::sceneBackground(Target& target, D3D12_RESOURCE_STATES*& state)
@@ -3282,7 +3182,7 @@ float psmain(O i) : SV_Depth {
             auto* source = flat(target, state);
             if (source && m_SceneEffect && m_ScenePending)
             {
-                Transition(source, *state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(source, *state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 auto* filtered = applyFrameEffect(source, target.fmt, target.w, target.h);
                 if (filtered != source)
                     state = &m_EffectTargets.back().State;
@@ -3357,13 +3257,12 @@ float psmain(O i) : SV_Depth {
                 desc.Flags = D3D12_RESOURCE_FLAG_NONE;
                 if (FAILED(m_Dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_PauseBackground))))
                     return;
-                Transition(source, *state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                transition(source, *state, D3D12_RESOURCE_STATE_COPY_SOURCE);
                 m_Cl->CopyResource(m_PauseBackground.Get(), source);
                 m_PauseBackgroundState = D3D12_RESOURCE_STATE_COPY_DEST;
                 m_PauseOutput.fmt = scene->fmt;
                 m_PauseOutput.gw = scene->gw;
                 m_PauseOutput.gh = scene->gh;
-                m_PauseOutput.range = scene->range;
             }
             const auto viewport = presentationViewport();
             const auto width = std::uint32_t(std::max(1.f, viewport.Width)), height = std::uint32_t(std::max(1.f, viewport.Height));
@@ -3387,15 +3286,15 @@ float psmain(O i) : SV_Depth {
             const auto desc = source->GetDesc();
             if (desc.Width == canvas.w && desc.Height == canvas.h && ms(canvas) == 1)
             {
-                Transition(source, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                Transition(canvas.res.Get(), canvas.state, D3D12_RESOURCE_STATE_COPY_DEST);
+                transition(source, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                transition(canvas.res.Get(), canvas.state, D3D12_RESOURCE_STATE_COPY_DEST);
                 m_Cl->CopyResource(canvas.res.Get(), source);
             }
             else
             {
-                Transition(source, state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-                Transition(canvas.res.Get(), canvas.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                setBlitTarget(View(canvas), canvas.w, canvas.h);
+                transition(source, state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(canvas.res.Get(), canvas.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                setBlitTarget(targetView(canvas), canvas.w, canvas.h);
                 const float uv[]{ 0, 0, 1, 1 };
                 blit(source, canvas.fmt, uv, { .Alpha = true, .RTV = canvas.fmt, .Samples = ms(canvas) });
             }
@@ -3422,7 +3321,7 @@ float psmain(O i) : SV_Depth {
             }
             if (t.depth)
             {
-                Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 D3D12_CLEAR_FLAGS cf = D3D12_CLEAR_FLAGS(((c.Flags & kClearZ) ? D3D12_CLEAR_FLAG_DEPTH : 0) | ((c.Flags & kClearStencil) ? D3D12_CLEAR_FLAG_STENCIL : 0));
                 m_Cl->ClearDepthStencilView(cpu(m_DSVHeap.Get(), t.view, m_DSVInc), cf, std::clamp(c.Z, 0.0f, 1.0f), UINT8(c.Stencil), UINT(rs.size()), rs.data());
             }
@@ -3431,10 +3330,9 @@ float psmain(O i) : SV_Depth {
                 // pixels the CPU wrote before this clear go in first, a later upload would paint over the clear
                 if (latchCPUWrite(t))
                     uploadTarget(t, s.rt);
-                Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 float col[4];
                 color(c.Color, col);
-                for (int i = 0; t.range != 1 && i < 3; i++) col[i] /= t.range;
                 m_Cl->ClearRenderTargetView(cpu(m_RTVHeap.Get(), t.view, m_RTVInc), col, UINT(rs.size()), rs.data());
             }
             t.drawn = true;
@@ -3582,8 +3480,8 @@ float psmain(O i) : SV_Depth {
         // one blit per rect: for formats that differ or a multisampled target
         void D3D12Backend::copyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D12_RESOURCE_STATES& src_state, Target& dst_t, const CopyList& l)
         {
-            Transition(src_res, src_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            Transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            transition(src_res, src_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
             D3D12_CPU_DESCRIPTOR_HANDLE rh = cpu(m_RTVHeap.Get(), dst_t.view, m_RTVInc);
             m_Cl->OMSetRenderTargets(1, &rh, FALSE, nullptr);
             float src_scale = float(src_t.w) / src_t.gw;
@@ -3610,8 +3508,7 @@ float psmain(O i) : SV_Depth {
                 m_Cl->RSSetScissorRects(1, &scissor);
                 float uv[4] = { r.X0 / src_t.gw, r.Y0 / src_t.gh, (r.X1 - r.X0) / src_t.gw, (r.Y1 - r.Y0) / src_t.gh };
                 uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - s_TapsSlack));
-                float mul = 1 / dst_t.range;
-                BlitOptions o{ .Alpha = true, .Taps = taps, .Mul = mul, .RTV = dst_t.fmt, .Samples = ms(dst_t) };
+                BlitOptions o{ .Alpha = true, .Taps = taps, .RTV = dst_t.fmt, .Samples = ms(dst_t) };
                 blit(src_res, src_t.fmt, uv, o);
             }
             dst_t.drawn = true;
@@ -3621,8 +3518,8 @@ float psmain(O i) : SV_Depth {
         // one CopyTextureRegion per rect, clamped to both targets
         void D3D12Backend::copyByRegion(const Target& src_t, ID3D12Resource* src_res, D3D12_RESOURCE_STATES& src_state, Target& dst_t, const CopyList& l)
         {
-            Transition(src_res, src_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            Transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_COPY_DEST);
+            transition(src_res, src_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_COPY_DEST);
             D3D12_TEXTURE_COPY_LOCATION dl{ dst_t.res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
             D3D12_TEXTURE_COPY_LOCATION sl{ src_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
             const float dst_scale = float(dst_t.w) / dst_t.gw, dstYScale = float(dst_t.h) / dst_t.gh;
@@ -3680,7 +3577,6 @@ float psmain(O i) : SV_Depth {
                 }
                 return;
             }
-            resolve(*src_t);
             Target* dst_t = ensureTarget(dst, false);
             if (!dst_t || src_t == dst_t)
                 return;
@@ -3698,7 +3594,7 @@ float psmain(O i) : SV_Depth {
             }
             copyByRegion(*src_t, from, *st, *dst_t, l);
             if (m_Trace)
-                m_Trace->image(traceReadback(), traceTarget(dst_t), "copy", dst_t->range);
+                m_Trace->image(traceReadback(), traceTarget(dst_t), "copy", 1.f);
         }
 
         // the output the window's display has: a factory made before Windows HDR was switched no longer tells
@@ -3766,7 +3662,7 @@ float psmain(O i) : SV_Depth {
         {
             D3D12_RESOURCE_STATES bs = D3D12_RESOURCE_STATE_PRESENT;
             ID3D12Resource* r = prepareShownFrame(t);
-            Transition(m_Bb[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            transition(m_Bb[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
             D3D12_CPU_DESCRIPTOR_HANDLE rh = cpu(m_RTVHeap.Get(), s_RTVCount + bi, m_RTVInc);
             // without its targets an HDR10 back buffer stays black: the SDR pipelines don't match its format
             if (!m_HDROut)
@@ -3782,7 +3678,7 @@ float psmain(O i) : SV_Depth {
                 float black[4] = { 0, 0, 0, 1 };
                 m_Cl->ClearRenderTargetView(rh, black, 0, nullptr);
             }
-            Transition(m_Bb[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
+            transition(m_Bb[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
         }
 
         // what the frame shows: the resolved frame, ready for presentation
@@ -3794,7 +3690,7 @@ float psmain(O i) : SV_Depth {
             ID3D12Resource* r = m_SceneEffect ? sceneBackground(*t, st) : flat(*t, st);
             if (!r)
                 return nullptr;
-            Transition(r, *st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(r, *st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             return m_SceneEffect ? r : applyFrameEffect(r, t->fmt, t->w, t->h);
         }
 
@@ -3802,7 +3698,7 @@ float psmain(O i) : SV_Depth {
         {
             for (auto& target : m_EffectTargets)
                 if (target.Texture)
-                    Release(std::move(target.Texture));
+                    deferRelease(std::move(target.Texture));
             m_EffectTargets.clear();
             m_EffectViews.Reset();
         }
@@ -3858,7 +3754,7 @@ float psmain(O i) : SV_Depth {
             {
                 for (auto& image : m_EffectImages)
                     if (image)
-                        Release(std::move(image));
+                        deferRelease(std::move(image));
                 m_EffectImages.clear();
                 m_EffectProvider = std::move(provider);
                 m_EffectProgram = program;
@@ -3877,7 +3773,7 @@ float psmain(O i) : SV_Depth {
                     releaseEffectTargets();
                     for (auto& image : m_EffectImages)
                         if (image)
-                            Release(std::move(image));
+                            deferRelease(std::move(image));
                     m_EffectImages.clear();
                     LOGE("Frame effect initialization failed for %ux%u", width, height);
                 }
@@ -3912,14 +3808,14 @@ float psmain(O i) : SV_Depth {
                         break;
                     }
                 }
-                Transition(target.Texture.Get(), target.State, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(target.Texture.Get(), target.State, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 if (pass.Clear)
                 {
                     constexpr float clear[4]{};
                     m_Cl->ClearRenderTargetView(target.View, clear, 0, nullptr);
                 }
                 drawPass(target.Pipeline, target.View, width, height, textures, formats, metrics, -1);
-                Transition(target.Texture.Get(), target.State, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(target.Texture.Get(), target.State, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             }
             return m_EffectTargets.back().Texture.Get();
         }
@@ -3947,7 +3843,7 @@ float psmain(O i) : SV_Depth {
             sl.PlacedFootprint = footprint;
             sl.PlacedFootprint.Offset = a.Off;
             m_Cl->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
-            Transition(r.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(r.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             return true;
         }
 
@@ -3974,7 +3870,7 @@ float psmain(O i) : SV_Depth {
         bool D3D12Backend::createOutTarget(int i, DXGI_FORMAT fmt)
         {
             if (m_Out[i])
-                Release(std::move(m_Out[i]));
+                deferRelease(std::move(m_Out[i]));
             D3D12_HEAP_PROPERTIES hp{ D3D12_HEAP_TYPE_DEFAULT };
             D3D12_RESOURCE_DESC td = texture2DDesc(fmt, m_BbW, m_BbH);
             td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -3997,7 +3893,7 @@ float psmain(O i) : SV_Depth {
             float clear[4] = { 0, 0, 0, 0 };
             for (int i = 0; i < s_OutTargets; i++)
             {
-                Transition(m_Out[i].Get(), m_OutState[i], D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(m_Out[i].Get(), m_OutState[i], D3D12_RESOURCE_STATE_RENDER_TARGET);
             }
             m_Cl->ClearRenderTargetView(frame, clear, 0, nullptr);
             m_Cl->ClearRenderTargetView(panel, clear, 0, nullptr);
@@ -4010,12 +3906,12 @@ float psmain(O i) : SV_Depth {
             begin();
             for (int i = 0; i < s_OutTargets; i++)
             {
-                Transition(m_Out[i].Get(), m_OutState[i], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                transition(m_Out[i].Get(), m_OutState[i], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             }
             ID3D12Resource* const src[3] = { m_Out[s_OutFrame].Get(), m_Out[s_OutPanel].Get(), nullptr };
             const DXGI_FORMAT fmt[3] = { s_OutFrameFormat, s_BGRA, s_BGRA };
             float p[8] = { m_PaperNits, m_PeakNits, 0, 0 };
-            Pass(s_HDRHLSL, "hdr10", s_HDR10Format, bb, m_BbW, m_BbH, src, fmt, p, -1);
+            pass(s_HDRHLSL, "vs", "hdr10", s_HDR10Format, bb, m_BbW, m_BbH, src, fmt, p, -1);
         }
 
         // the frame letterboxed to the game's aspect into the bound target
@@ -4108,7 +4004,7 @@ float psmain(O i) : SV_Depth {
                 identity &= m_Ramp[s_RampRed + i] == i && m_Ramp[s_RampGreen + i] == i && m_Ramp[s_RampBlue + i] == i;
             }
             m_Gamma = !identity;
-            Transition(m_Lut.Get(), m_LutState, D3D12_RESOURCE_STATE_COPY_DEST);
+            transition(m_Lut.Get(), m_LutState, D3D12_RESOURCE_STATE_COPY_DEST);
             D3D12_TEXTURE_COPY_LOCATION dl{ m_Lut.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
             D3D12_TEXTURE_COPY_LOCATION sl{ a.Res, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT };
             sl.PlacedFootprint.Offset = a.Off;
@@ -4207,11 +4103,9 @@ float psmain(O i) : SV_Depth {
             Target* t = ensureTarget(front, false);
             if (t && latchCPUWrite(*t))
                 uploadTarget(*t, front);
-            if (t)
-                resolve(*t);
             if (m_RampDirty)
                 uploadGammaRamp();
-            Transition(m_Lut.Get(), m_LutState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(m_Lut.Get(), m_LutState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
             uint32_t bi = m_Swap->GetCurrentBackBufferIndex();
             if (m_PauseActive)
@@ -4248,16 +4142,15 @@ float psmain(O i) : SV_Depth {
             auto video = mods::service<blackout::VideoTexture>(blackout::VideoTextureService);
             if (m_VideoTexture.Res && (video != m_VideoProvider || m_Presents - m_LastVideoPresent > 3))
             {
-                Release(std::move(m_VideoTexture.Res));
+                deferRelease(std::move(m_VideoTexture.Res));
                 m_VideoSerial = 0;
             }
             m_VideoProvider = std::move(video);
             float want = app::RenderScale(m_GuestH);
-            bool remake = m_Ext && m_Ext->Settings();
             readLayerSampling();
             m_RasterSampling = mods::service<blackout::RasterSampling>(blackout::RasterSamplingService);
             uint32_t msaa = m_RasterSampling ? m_RasterSampling->sceneSamples() : 0;
-            if (std::fabs(want - m_Scale) > 1e-4f || remake || msaa != m_MSAASet)
+            if (std::fabs(want - m_Scale) > 1e-4f || msaa != m_MSAASet)
             {
                 Flush();
                 for (auto& [target, storage] : m_PresentationSurfaces)
@@ -4271,8 +4164,6 @@ float psmain(O i) : SV_Depth {
                     m_MSAASet = msaa;
                     m_MSAA = samples(m_MSAASet);
                 }
-                if (m_Ext)
-                    m_Ext->Reset(*this);
                 m_BoundRt = m_BoundDs = nullptr;
             }
         }
@@ -4280,7 +4171,6 @@ float psmain(O i) : SV_Depth {
         // the target resolved, then shrunk with o when it is not guest sized BGRA; res null on failure
         D3D12Backend::CopySource D3D12Backend::prepareCopySource(Target& t, const ShrinkOptions& o)
         {
-            resolve(t);
             D3D12_RESOURCE_STATES* st;
             CopySource out{ flat(t, st), nullptr };
             if (!out.Res)
@@ -4292,7 +4182,7 @@ float psmain(O i) : SV_Depth {
             }
             else
             {
-                Transition(out.Res, *st, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                transition(out.Res, *st, D3D12_RESOURCE_STATE_COPY_SOURCE);
             }
             return out;
         }
@@ -4479,7 +4369,7 @@ float psmain(O i) : SV_Depth {
                 return nullptr;
             if (down)
             {
-                Transition(down.Get(), down_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                transition(down.Get(), down_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
             }
             else if (FAILED(m_Dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, IID_PPV_ARGS(&down))))
             {
@@ -4488,11 +4378,11 @@ float psmain(O i) : SV_Depth {
             // borrows the next free view without taking it, only for this recording
             D3D12_CPU_DESCRIPTOR_HANDLE rh = cpu(m_RTVHeap.Get(), m_FreeRTV.back(), m_RTVInc);
             m_Dev->CreateRenderTargetView(down.Get(), nullptr, rh);
-            Transition(src, st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(src, st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             setBlitTarget(rh, w, h);
             float uv[4] = { 0, 0, 1, 1 };
             blit(src, fmt, uv, { .Alpha = true, .Taps = o.Taps, .Mul = o.Mul });
-            Transition(down.Get(), down_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            transition(down.Get(), down_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
             return down;
         }
 
@@ -4527,7 +4417,7 @@ float psmain(O i) : SV_Depth {
 
         blackout::TraceTarget D3D12Backend::traceTarget(Target* t)
         {
-            return t ? blackout::TraceTarget{ t, t->data, t->w, t->h, t->gw, t->gh, t->range } : blackout::TraceTarget{};
+            return t ? blackout::TraceTarget{ t, t->data, t->w, t->h, t->gw, t->gh, 1.f } : blackout::TraceTarget{};
         }
 
         blackout::TraceReadback D3D12Backend::traceReadback()
@@ -4554,12 +4444,6 @@ float psmain(O i) : SV_Depth {
             std::vector<uint8_t> pixels;
             if (down && readBack(down.Get(), target.gw, target.gh, pixels))
                 receive(context, pixels.data(), pixels.size());
-        }
-
-        void D3D12Backend::Capture(Target& target, const char* tag, float scale)
-        {
-            if (m_Trace)
-                m_Trace->image(traceReadback(), traceTarget(&target), tag, scale);
         }
 
         void D3D12Backend::SetGamma(const uint8_t* ramp)
