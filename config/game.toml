@@ -12,9 +12,25 @@ code_sections = [".text", "DSOUND", "WMADEC", "XMV", "XGRPH", "D3D", "XPP"]
 
 # extra entry points
 [functions]
+0x77D9B = ""
+0x77DFF = ""
+0x77E74 = ""
+0x77EE9 = ""
+0x77EEF = ""
+0x78B0F = ""
+0x79327 = ""
+0x7941E = ""
+0x79429 = ""
+0x79464 = ""
+0x7946F = ""
+0xA18A5 = ""
+0xE054A = ""
+0xE056D = ""
 0x121A9B = ""  # Submit the local movie destination and source rectangles.
 0x1407C1 = ""  # Speech language eligibility.
 0x147B09 = ""  # Bank path arguments: EDX mission, ECX language suffix.
+0x14B4F5 = ""
+0x14B559 = ""
 0x154271 = ""  # Stream path arguments: EAX mission, ECX language suffix.
 0x15E632 = ""  # Store the translation in an accepted effect slot.
 0x16B335 = ""  # Muzzle sprite's local transform has been copied.
@@ -24,11 +40,16 @@ code_sections = [".text", "DSOUND", "WMADEC", "XMV", "XGRPH", "D3D", "XPP"]
 0x1BB2D6 = ""  # Store the active weapon camera's FOV.
 0x1BD69F = ""  # Scale stick turn speed.
 0x1BD6A8 = ""  # Apply the turn to the controller.
+0x1CC672 = ""
 0x1DCDAB = ""  # Begin targeting assistance.
 0x1DCE3B = ""  # Continue after targeting assistance.
+0x1E5FB7 = ""
+0x1E6392 = ""
+0x1E644A = ""
 0x1EC903 = ""  # Update the aim latch.
 0x1ECE64 = ""  # Begin controller aim assistance.
 0x1ECF48 = ""  # Continue after controller aim assistance.
+0x1F11CD = ""
 0x2034D6 = ""  # Camera tangent has been calculated.
 
 # functions the host replaces or calls by name, 0 where the image has none
@@ -306,80 +327,6 @@ at = 0x16F7C6
 call = "StoreViewport"
 
 [[hook]]
-at = 0x1E5FB7
-call = "RecoilDecay"
-
-[[hook]]
-at = 0x1E6392
-call = "SwayBegin"
-
-[[hook]]
-at = 0x1E644A
-call = "SwayEnd"
-
-[[hook]]
-at = 0x1F11CD
-call = "PhysicsTime"
-
-[[hook]]
-at = 0x77D9B
-call = "BodyDamping"
-
-[[hook]]
-at = 0x77DFF
-call = "BodyTopSpeed"
-
-[[hook]]
-at = 0x77E74
-call = "BodyTopSpeed"
-
-[[hook]]
-at = 0x77EE9
-call = "BodyRestTick"
-on_false = 0x77EEF
-
-[[hook]]
-at = 0x7941E
-call = "JointTurnCap"
-
-[[hook]]
-at = 0x79429
-call = "JointTurnCap"
-
-[[hook]]
-at = 0x79464
-call = "JointTurnCapNext"
-
-[[hook]]
-at = 0x7946F
-call = "JointTurnCapNext"
-
-[[hook]]
-at = 0xA18A5
-call = "ContactReach"
-
-[[hook]]
-at = 0xE054A
-call = "RagdollLookAhead"
-
-[[hook]]
-at = 0xE056D
-call = "RagdollLookAhead"
-
-[[hook]]
-at = 0x78B0F
-call = "JointAnchorGap"
-
-[[hook]]
-at = 0x79327
-call = "JointTurnBack"
-
-[[hook]]
-at = 0x14B4F5
-call = "SoundCountdownTick"
-on_false = 0x14B559
-
-[[hook]]
 at = 0x169160
 call = "ShardTick"
 on_false = 0x169167
@@ -494,8 +441,3 @@ call = "DrawListRoom"
 [[hook]]
 at = 0x16D850
 call = "EndImmediate"
-
-# src/game/Hooks.cpp, the 0.8 step of the move speed
-[[hook]]
-at = 0x1CC672
-call = "MoveEase"
