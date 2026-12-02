@@ -1,5 +1,7 @@
 #pragma once
+#include <blackout/InputActivity.hpp>
 #include <blackout/KeyboardBindings.hpp>
+#include <blackout/PortMapping.hpp>
 #include <blackout/RelativePointer.hpp>
 #include <blackout/TextInput.hpp>
 
@@ -10,12 +12,11 @@ namespace input
 {
 
     void startMouse(void* hwnd); // window thread, the game window is up
-    void touchpad(unsigned device, int finger, bool down);
-    void touchpadRemoved(unsigned device);
+    void gamepadSignal(unsigned device, blackout::GamepadSignal signal, int value = 0);
     void pointerDeviceChanged(void* device);
     void onRawInput(void* handle); // window thread, WM_INPUT
     void releaseCursor();          // the game lost the input: the clip goes, held keys wait for release
-    void keyboard(Pad& pad);       // held keys onto port 0's pad
+    blackout::PortContext portContext(int port, blackout::GamepadDevice device);
     const blackout::RelativePointer& relativePointer();
 
     bool capturingKey();
@@ -24,9 +25,8 @@ namespace input
     bool shortcut(int virtualKey);
 
     // the game's own menus
-    void seenPad(const Pad& pad); // a controller's report before the keys join it: its input hides the cursor
-    void setMenu(bool menu);      // game thread, each tick: a menu page is up
-    bool inMenu();
+    void setMenu(bool menu); // game thread, each tick: a menu page is up
+    void updateCursor();
     bool keyboardActive(); // keyboard or mouse used last, not a controller
     bool cursorShown();    // in a menu with the keyboard or mouse used last
     // the cursor in the shown frame, 0 to 1 across and down, and the left button; false while it is not shown

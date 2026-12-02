@@ -1,5 +1,5 @@
 #include "mods/menu/PreferenceStore.hpp"
-#include <blackout/ControllerInput.hpp>
+#include <blackout/PortMapping.hpp>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -115,36 +115,10 @@ namespace game
             return false;
         }
 
-        // port 0 has the keyboard; the game sees no input while the panel is open
-        void pad(int port, input::Pad& pad)
-        {
-            if (port == 0)
-                controller::poll();
-            const auto ports = mods::service<blackout::ControllerPorts>(blackout::ControllerPortsService);
-            if (ports)
-                ports->prepareTriggers(port, pad.connected, pad.analog[6], pad.analog[7]);
-            controller::PortReader::observe(pad);
-            bool gameplay = !input::inMenu();
-            input::seenPad(pad);
-            controller::processButtons(port, pad, gameplay);
-            if (port == 0)
-                pad.connected = true;
-            if (ports)
-                ports->Response.axes(pad.lx, pad.ly, pad.rx, pad.ry);
-            else if (auto response = mods::service<blackout::ControllerInput>(blackout::ControllerInputService))
-                response->axes(pad.lx, pad.ly, pad.rx, pad.ry);
-            if (input::InputCapture::blocksGame())
-                pad = input::Pad{ .connected = pad.connected };
-            else if (port == 0)
-                input::keyboard(pad);
-        }
-
         void rumble(int port, uint16_t& left, uint16_t& right)
         {
-            if (auto ports = mods::service<blackout::ControllerPorts>(blackout::ControllerPortsService))
-                ports->rumble(port, left, right);
-            else if (auto response = mods::service<blackout::ControllerInput>(blackout::ControllerInputService))
-                response->rumble(left, right);
+            if (auto mapper = mods::service<blackout::PortMapping>(blackout::PortMappingService))
+                mapper->rumble(port, left, right);
         }
 
         // what the options list cannot hold
@@ -192,6 +166,6 @@ const app::GameInfo app::kGame = {
     input::startMouse(hwnd);
 },
     .message = game::message,
-    .pad = game::pad,
+    .pad = controller::PortReader::map,
     .rumble = game::rumble,
 };

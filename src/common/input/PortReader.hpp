@@ -1,13 +1,14 @@
 #pragma once
 #include "core/input.h"
 #include <blackout/InputPolling.hpp>
+
 namespace controller
 {
     class PortReader
     {
     public:
         static const blackout::InputPolling& service();
-        static void observe(const input::Pad& raw);
+        static void map(int port, input::Pad& raw);
 
     private:
         explicit PortReader(blackout::GamepadButtons& output);

@@ -27,8 +27,9 @@
 
 #include "app/app.h"
 #include "common/Aspect.hpp"
-#include "mods/lifecycle/ModManager.hpp"
+#include "common/input/DeviceActivity.hpp"
 #include "common/input/InputCapture.hpp"
+#include "mods/lifecycle/ModManager.hpp"
 
 namespace input
 {
@@ -42,27 +43,16 @@ namespace input
         std::atomic<uint64_t> s_TakeMs{ 0 };        // TakeMouse, asked every tick in play
         std::atomic<uint64_t> s_LastCaptureMS{ 0 }; // PressedKey
         std::atomic<bool> s_Menu{ false };
-        std::atomic<bool> s_Keyboard{ true };
-        std::mutex s_ContactLock;
-        std::map<unsigned, std::uint64_t> s_Contacts;
-        std::atomic<bool> s_PadContact{};
-        std::atomic<unsigned> s_PadMouseButtons{};
-        enum class PointerSource
-        {
-            Mouse,
-            Controller,
-            Unidentified
-        };
-        std::map<HANDLE, PointerSource> s_PointerSources;
+        std::map<HANDLE, blackout::PointerOrigin> s_PointerSources;
 
-        PointerSource pointerSource(HANDLE device)
+        blackout::PointerOrigin pointerSource(HANDLE device)
         {
             if (!device)
-                return PointerSource::Unidentified;
+                return blackout::PointerOrigin::Unknown;
             if (auto it = s_PointerSources.find(device); it != s_PointerSources.end())
                 return it->second;
             UINT length{};
-            PointerSource result = PointerSource::Unidentified;
+            blackout::PointerOrigin result = blackout::PointerOrigin::Unknown;
             if (GetRawInputDeviceInfoW(device, RIDI_DEVICENAME, nullptr, &length) == 0 && length && length < 32768)
             {
                 std::wstring path(length, L'\0');
@@ -89,7 +79,7 @@ namespace input
                     };
                     const auto vendor = identifier(L"VID_", L"VID&"), product = identifier(L"PID_", L"PID&");
                     if (vendor && product)
-                        result = controller::touchpadDevice(vendor, product) ? PointerSource::Controller : PointerSource::Mouse;
+                        result = controller::touchpadDevice(vendor, product) ? blackout::PointerOrigin::Gamepad : blackout::PointerOrigin::Mouse;
                 }
             }
             return s_PointerSources.emplace(device, result).first->second;
@@ -370,8 +360,11 @@ namespace input
         {
             if (wheel(vk))
                 return nowMs() - s_WheelMs[vk == s_WheelDown] < s_TapMs;
-            if (vk >= VK_LBUTTON && vk <= VK_XBUTTON2 && (s_PadMouseButtons.load(std::memory_order_relaxed) & (1u << vk)))
-                return false;
+            // Win32 virtual keys interleave VK_CANCEL with the five raw mouse buttons.
+            static constexpr std::uint8_t s_MouseButtonMasks[]{ 0, 1, 2, 0, 4, 8, 16 };
+            if (vk >= VK_LBUTTON && vk <= VK_XBUTTON2 && s_MouseButtonMasks[vk])
+                if (auto activity = deviceActivity(); activity && (activity->suppressedButtons() & s_MouseButtonMasks[vk]))
+                    return false;
             return GetAsyncKeyState(liveVk(vk)) < 0;
         }
 
@@ -417,14 +410,9 @@ namespace input
             return 0;
         }
 
-        auto activeMapping()
+        void desktopActivity()
         {
-            return mods::service<blackout::KeyboardBindings>(blackout::KeyboardBindingsService);
-        }
-
-        void setKeyboard(bool on)
-        {
-            if (s_Keyboard.exchange(on) != on)
+            if (auto activity = deviceActivity(); activity && activity->desktop())
                 refreshCursor();
         }
 
@@ -435,29 +423,10 @@ namespace input
 
     } // namespace
 
-    void touchpad(unsigned device, int finger, bool down)
+    void gamepadSignal(unsigned device, blackout::GamepadSignal signal, int value)
     {
-        if (finger < -1 || finger > 62)
-            return;
-        {
-            std::lock_guard lock(s_ContactLock);
-            const auto bit = std::uint64_t{ 1 } << (finger + 1);
-            if (down)
-                s_Contacts[device] |= bit;
-            else if (auto it = s_Contacts.find(device); it != s_Contacts.end() && !(it->second &= ~bit))
-                s_Contacts.erase(it);
-            s_PadContact.store(!s_Contacts.empty());
-        }
-        setKeyboard(false);
-    }
-
-    void touchpadRemoved(unsigned device)
-    {
-        std::lock_guard lock(s_ContactLock);
-        s_Contacts.erase(device);
-        s_PadContact.store(!s_Contacts.empty());
-        if (s_Contacts.empty())
-            s_PadMouseButtons.store(0);
+        if (auto activity = deviceActivity(); activity && activity->gamepad(device, signal, value))
+            refreshCursor();
     }
 
     void pointerDeviceChanged(void* device)
@@ -484,28 +453,21 @@ namespace input
         const RAWMOUSE& m = ri.data.mouse;
         if (!m.lLastX && !m.lLastY && !m.usButtonFlags)
             return;
-        const auto source = pointerSource(ri.header.hDevice);
-        const bool pad = source == PointerSource::Controller || (source == PointerSource::Unidentified && s_PadContact.load());
-        unsigned remainingFlags = m.usButtonFlags;
-        constexpr unsigned buttons[]{ VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
-        for (unsigned i = 0; i < std::size(buttons); ++i)
+        if (auto activity = deviceActivity())
         {
-            const auto mask = 1u << buttons[i];
-            const auto down = 1u << (2 * i), up = down << 1;
-            if (source == PointerSource::Unidentified && (s_PadMouseButtons.load() & mask))
-                remainingFlags &= ~up;
-            if (pad && (m.usButtonFlags & down))
-                s_PadMouseButtons.fetch_or(mask);
-            else if (m.usButtonFlags & (3u << (2 * i)))
-                s_PadMouseButtons.fetch_and(~mask);
+            blackout::PointerPacket packet{ pointerSource(ri.header.hDevice) };
+            packet.MotionOrWheel = m.lLastX || m.lLastY || (m.usButtonFlags & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL));
+            for (unsigned i = 0; i < 5; ++i)
+            {
+                packet.Down |= ((m.usButtonFlags >> (2 * i)) & 1u) << i;
+                packet.Up |= ((m.usButtonFlags >> (2 * i + 1)) & 1u) << i;
+            }
+            const auto route = activity->pointer(packet);
+            if (route.DeviceChanged)
+                refreshCursor();
+            if (!route.Forward)
+                return;
         }
-        if (pad)
-        {
-            setKeyboard(false);
-            return;
-        }
-        if (!remainingFlags && !m.lLastX && !m.lLastY)
-            return;
         int notch = 0;
         if (m.usButtonFlags & RI_MOUSE_WHEEL)
             notch = SHORT(m.usButtonData) > 0 ? 1 : -1;
@@ -520,7 +482,7 @@ namespace input
             clip();
             return;
         }
-        setKeyboard(true);
+        desktopActivity();
         // the cursor is free in the game's menus, where the wheel scrolls unless a key capture takes it
         if (!inGameplay())
         {
@@ -559,52 +521,9 @@ namespace input
         return s_Relative;
     }
 
-    void keyboard(Pad& p)
+    blackout::PortContext portContext(int port, blackout::GamepadDevice device)
     {
-        const auto pad = keyboardPad();
-        if (!active())
-        {
-            if (pad)
-                pad->suspend();
-            return;
-        }
-        blackout::KeyboardSample sample{};
-        if (pad)
-            sample = pad->sample(inGameplay(), s_Menu, s_Text);
-        else if (auto mapping = activeMapping())
-            sample = mapping->sample(inGameplay(), s_Menu, s_Text);
-        for (std::size_t i = 0; i < std::size(sample.Analog); ++i)
-            if (sample.Analog[i])
-                p.analog[i] = sample.Analog[i];
-        p.buttons |= sample.Buttons;
-        if (sample.LX)
-            p.lx = sample.LX;
-        if (sample.LY)
-            p.ly = sample.LY;
-        if (sample.RX)
-            p.rx = sample.RX;
-        if (sample.RY)
-            p.ry = sample.RY;
-        if (sample.Used)
-            setKeyboard(true);
-    }
-
-    void seenPad(const Pad& p)
-    {
-        constexpr int16_t kStickPushed = 16000;
-        constexpr uint8_t kAnalogPushed = 0x20;
-        auto pushed = [](int16_t v)
-        {
-            return v > kStickPushed || v < -kStickPushed;
-        };
-        auto pressed = [](uint8_t a)
-        {
-            return a > kAnalogPushed;
-        };
-        bool analog = std::any_of(std::begin(p.analog), std::end(p.analog), pressed);
-        bool sticks = pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry);
-        if (p.buttons || analog || sticks || controller::readAimTrigger().Pressed)
-            setKeyboard(false);
+        return { port, device, s_Menu.load(), inGameplay(), s_Text.load(), port == 0 && active(), InputCapture::blocksGame() };
     }
 
     void setMenu(bool menu)
@@ -615,17 +534,18 @@ namespace input
 
     bool keyboardActive()
     {
-        return s_Keyboard;
+        const auto activity = deviceActivity();
+        return !activity || activity->keyboardActive();
     }
 
-    bool inMenu()
+    void updateCursor()
     {
-        return s_Menu.load();
+        refreshCursor();
     }
 
     bool cursorShown()
     {
-        return s_Menu && s_Keyboard;
+        return s_Menu && keyboardActive();
     }
 
     bool cursor(float& x, float& y, bool& down)

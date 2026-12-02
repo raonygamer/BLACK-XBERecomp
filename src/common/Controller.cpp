@@ -2,13 +2,12 @@
 #include "ControllerSensors.hpp"
 
 #include "common/MouseKeyboard.hpp"
+#include "common/input/DeviceActivity.hpp"
 #include "mods/lifecycle/ModManager.hpp"
 #include <SDL3/SDL.h>
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <blackout/PresentationServices.hpp>
-#include <cmath>
 
 namespace controller
 {
@@ -17,7 +16,6 @@ namespace controller
         using Family = blackout::GamepadFamily;
         using enum blackout::GamepadFamily;
         std::atomic<blackout::GamepadDevice> s_ActiveDevice{};
-        std::atomic<SDL_JoystickID> s_ActiveID{ 0 };
         // Published by device enumeration. Polling a guest port needs no SDL calls.
         std::array<std::atomic<blackout::GamepadDevice>, 4> s_Devices{};
         int s_DevicePort{ -1 };
@@ -25,45 +23,41 @@ namespace controller
         bool SDLCALL deviceInput(void*, SDL_Event* event)
         {
             ControllerSensors::receive(*event);
+            using enum blackout::GamepadSignal;
             switch (event->type)
             {
             case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
             case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
             case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
-                s_ActiveID = event->gtouchpad.which;
-                input::touchpad(event->gtouchpad.which, event->gtouchpad.finger, event->type != SDL_EVENT_GAMEPAD_TOUCHPAD_UP);
+                input::gamepadSignal(event->gtouchpad.which, event->type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP ? ReleaseTouch : Touch, event->gtouchpad.finger);
                 break;
             case SDL_EVENT_GAMEPAD_REMOVED:
-                input::touchpadRemoved(event->gdevice.which);
+                input::gamepadSignal(event->gdevice.which, Removed);
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 if (event->gbutton.button == SDL_GAMEPAD_BUTTON_TOUCHPAD)
-                    input::touchpad(event->gbutton.which, -1, event->gbutton.down);
-                if (event->gbutton.down)
-                    s_ActiveID = event->gbutton.which;
+                    input::gamepadSignal(event->gbutton.which, event->gbutton.down ? Touch : ReleaseTouch, -1);
+                else if (event->gbutton.down)
+                    input::gamepadSignal(event->gbutton.which, ButtonDown);
+                break;
+            case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                input::gamepadSignal(event->gaxis.which, Axis, event->gaxis.value);
                 break;
             }
-            if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event->gaxis.value)) > 16384)
-                s_ActiveID = event->gaxis.which;
             return true;
         }
 
         SDL_Gamepad* activeGamepad()
         {
-            if (auto id = s_ActiveID.load())
+            if (auto activity = input::deviceActivity())
             {
-                if (auto* pad = SDL_GetGamepadFromID(id))
-                    return pad;
+                if (auto id = activity->selectedGamepad())
+                    if (auto* pad = SDL_GetGamepadFromID(id))
+                        return pad;
             }
             return SDL_GetGamepadFromPlayerIndex(0);
         }
-    }
-
-    blackout::GamepadLayout layout()
-    {
-        auto provider = mods::service<blackout::GamepadBindings>(blackout::GamepadBindingsService);
-        return provider ? provider->layout() : blackout::GamepadLayout{};
     }
 
     static int pressedButton()
@@ -103,38 +97,9 @@ namespace controller
         return s_Hardware;
     }
 
-    void captureBinding(blackout::GamepadCapture& state, int action)
+    blackout::GamepadDevice feedbackDevice(int port)
     {
-        if (auto provider = mods::service<blackout::GamepadBindings>(blackout::GamepadBindingsService))
-            provider->capture(state, action);
-        else
-            state.Done = true;
-    }
-
-    void processButtons(int port, input::Pad& pad, bool gameplay)
-    {
-        auto mapping = mods::service<blackout::GamepadBindings>(blackout::GamepadBindingsService);
-        auto effects = mods::service<blackout::GamepadEffects>(blackout::GamepadEffectsService);
-        if (!mapping && !effects)
-            return;
-        const auto layout = mapping ? mapping->layout() : blackout::GamepadLayout{};
-        if (effects && static_cast<unsigned>(port) < s_Devices.size())
-        {
-            const auto device = s_Devices[port].load(std::memory_order_relaxed);
-            const bool active = pad.buttons || std::ranges::any_of(pad.analog, [](auto value)
-            {
-                return value != 0;
-            });
-            effects->filter({ port, device, pad.connected, active, gameplay, layout.Keys }, pad.analog[6], pad.analog[7]);
-        }
-        if (mapping && pad.connected && gameplay)
-            mapping->remap(layout, pad.analog, pad.buttons);
-    }
-
-    blackout::AimPressure readAimTrigger()
-    {
-        auto provider = mods::service<blackout::GamepadEffects>(blackout::GamepadEffectsService);
-        return provider ? provider->aim() : blackout::AimPressure{};
+        return static_cast<unsigned>(port) < s_Devices.size() ? s_Devices[port].load(std::memory_order_relaxed) : blackout::GamepadDevice{};
     }
 
     const blackout::GamepadOutput& output()
@@ -162,12 +127,6 @@ namespace controller
         }
         };
         return s_Hardware;
-    }
-
-    Prompt button(int action)
-    {
-        auto artwork = mods::service<blackout::GamepadPrompts>(blackout::GamepadPromptsService);
-        return artwork ? artwork->action(action) : Prompt{ "", "" };
     }
 
     Prompt physicalButton(int i)

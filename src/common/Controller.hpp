@@ -8,15 +8,11 @@
 namespace controller
 {
     using Prompt = blackout::ButtonPrompt;
-    Prompt button(int action);
     Prompt physicalButton(int physical);
-    void processButtons(int port, input::Pad& physical, bool gameplay);
-    blackout::AimPressure readAimTrigger();
+    blackout::GamepadDevice feedbackDevice(int port);
     const blackout::GamepadOutput& output();
     bool touchpadDevice(unsigned vendor, unsigned product);
     blackout::GamepadDevice activeDevice();
-    blackout::GamepadLayout layout();
     const blackout::GamepadHardware& hardware();
-    void captureBinding(blackout::GamepadCapture& state, int action);
     void poll();
 }

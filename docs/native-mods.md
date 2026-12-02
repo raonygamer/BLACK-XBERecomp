@@ -251,9 +251,11 @@ The window thread consults an optional `blackout::WindowCursor` provider when di
 
 ### Keyboard input for runtime providers
 
-A runtime provider publishes `blackout::KeyboardPad` from `<blackout/KeyboardPad.hpp>` under `input.keyboard.pad.1` to drive the first Xbox controller port. The host merges the returned analog buttons, digital buttons and stick values with physical controller input. The provider decides how bindings, menu navigation and text entry interact. A held pause key keeps the action selected at key-down until release. This allows the same binding to open pause during gameplay and back out on a subsequent press.
+Bootstrap ABI 3 forwards physical controller reports to `blackout::PortMapping` (`input.ports.mapping.1`). Its `map` operation receives a port context and an in/out report. When requested, fill the physical button snapshot after a newly connected controller's triggers settle and before applying bindings. The logical report goes to the Xbox port. Return true when the active input source changes so the host can refresh the cursor. The same provider routes rumble. With no provider, the port reports its physical state.
 
-The host calls `suspend()` on loss of input focus. The provider suppresses held inputs until release, reports its readiness through `ready()`, and implements `tapConfirm()` for a title-screen click. Providers that publish only `input.keyboard.bindings.1` supply remapped samples. Implement the pad service to provide the full desktop menu controls. Mods editing player bindings continue to use `blackout::KeyboardBindings`.
+The host reports desktop, gamepad and pointer activity to `blackout::InputActivity` (`input.activity.1`). The provider selects the active input source and gamepad and tells the host which synthetic mouse events and button states to suppress. Event and polling callbacks may run on different threads.
+
+Runtime merges `blackout::KeyboardPad` (`input.keyboard.pad.1`) with the first controller port and suspends held inputs when desktop input is unavailable. Keyboard menu navigation, text entry, and pause bindings share this mapping. A held pause key keeps its key-down action until release. Mods editing player bindings use `blackout::KeyboardBindings`. Runtime retains the keyboard and controller service tables used by ABI 2 hosts.
 
 ### Camera input for runtime providers
 
