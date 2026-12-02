@@ -20,9 +20,7 @@ namespace game
     };
 
     Options& opt();
-    inline std::atomic<bool> HDRDisplay{ false }; // the window's display has Windows HDR on, from the renderer
-    // A presentation frame can fall between two guest HUD draws.
-    inline std::atomic<std::chrono::steady_clock::time_point> PlayerHUDUntil{};
+    inline std::atomic<bool> HDRDisplay{ false };  // the window's display has Windows HDR on, from the renderer
     inline std::atomic<bool> HideHUD{ false };     // the toggle HUD key: the gameplay HUD is not drawn
     inline std::atomic<bool> FocusPaused{ false }; // the game thread waits for the window's focus
     inline std::atomic<uint32_t> FocusPauses{ 0 }; // focus pauses ended so far

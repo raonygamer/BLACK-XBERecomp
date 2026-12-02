@@ -36,8 +36,6 @@ namespace
 
     float s_Anchor = s_Off;
     float s_Width = 640;
-    float s_Height = 480;
-    bool s_TitleCover = false;
     uint32_t s_HUD = 0; // the player's HUD while its list draws
     float s_Inset = 0;  // 640x480 pixels a sprite's uv is pulled in by at each edge
 
@@ -142,11 +140,13 @@ namespace
     {
         float* UV;
         std::vector<float> Saved;
+
         SavedUv(X86Context& ctx, uint32_t pairs) :
             UV(&G<float>(R32(ctx.esp + 0xC))),
             Saved(UV, UV + pairs * 2)
         {
         }
+
         ~SavedUv()
         {
             std::copy(Saved.begin(), Saved.end(), UV);
@@ -194,11 +194,8 @@ namespace
 // The film quad covers the frame, shown as wide as the output. A menu's film stays stretched, no wider than 16:9.
 // Filled, a film is made taller about the middle so it fills the screen, top and bottom cut; else narrowed to 4:3.
 // The EA intro is always 4:3: filling cuts its text
-bool DrawHudGlyphs(X86Context& ctx);
 X86_FUNC(sub_000D6C00)
 {
-    if (DrawHudGlyphs(ctx))
-        return;
     uint32_t quads = R32(ctx.esp + 8);
     if (s_Film == Film::None && s_Inset > 0)
     {
@@ -226,20 +223,26 @@ X86_FUNC(sub_000D6C00)
     __imp__sub_000D6C00(ctx, base);
     std::copy(saved, saved + 4, q);
 }
+
 X86_EXTERN_FUNC(__imp__sub_001217C0);
+
 X86_FUNC(sub_001217C0)
 {
     s_Film = currentFilm();
     __imp__sub_001217C0(ctx, base);
     s_Film = Film::None;
 }
+
 X86_EXTERN_FUNC(__imp__sub_000D6AA0);
+
 X86_FUNC(sub_000D6AA0)
 {
     emit(ctx, base, R32(ctx.esp + 8) * 2, __imp__sub_000D6AA0);
 }
+
 // textured strip
 X86_EXTERN_FUNC(__imp__sub_000D6850);
+
 X86_FUNC(sub_000D6850)
 {
     uint32_t points = R32(ctx.esp + 8);
@@ -252,6 +255,7 @@ X86_FUNC(sub_000D6850)
 
 // Begin. Left alone: the Flash player's, the host's, a smaller target's
 X86_EXTERN_FUNC(__imp__sub_000D99A0);
+
 X86_FUNC(sub_000D99A0)
 {
     uint32_t from = R32(ctx.esp);
@@ -267,13 +271,13 @@ X86_FUNC(sub_000D99A0)
     bool screen = display && width == R32(display) && from != s_FromFlash && from != s_FromHost;
     s_Anchor = screen && game::wide() ? s_Centre : s_Off;
     s_Width = float(width);
-    s_Height = float(d3d::State().viewport.h);
     bool native = from != s_FromFlash && from != s_FromHost;
     s_Inset = native ? std::max(0.0f, 0.5f - 0.5f / app::RenderScale(480)) : 0;
 }
 
 // End
 X86_EXTERN_FUNC(__imp__sub_000D3740);
+
 X86_FUNC(sub_000D3740)
 {
     const auto caller = R32(ctx.esp);
@@ -300,20 +304,18 @@ constexpr uint32_t s_FrameHeight = 0xC;
 
 // List draw, ecx the list
 X86_EXTERN_FUNC(__imp__sub_000DA4B0);
+
 X86_FUNC(sub_000DA4B0)
 {
     bool hud = R32(ctx.esp) == s_FromHUD;
     s_HUD = hud ? ctx.ecx - s_HUDList : 0;
     if (hud)
     {
-        s_TitleCover = false;
         d3d::hud(true);
     }
     __imp__sub_000DA4B0(ctx, base);
     if (hud)
     {
-        using clock = std::chrono::steady_clock;
-        game::PlayerHUDUntil = s_TitleCover ? clock::time_point{} : clock::now() + std::chrono::milliseconds(200);
         d3d::hud(false);
     }
     s_HUD = 0;
@@ -324,14 +326,6 @@ bool HudItem(X86Context& ctx, uint8_t*)
 {
     if (s_HUD && game::HideHUD && R32(ctx.ebx + s_ItemCallback) != s_TitleFade)
         return false;
-    if (s_HUD && R32(ctx.ebx + s_ItemCallback) == s_TitleFade)
-    {
-        // First callback argument is the resolved rectangle followed by its colour.
-        uint32_t rect = R32(ctx.esp);
-        if (G<float>(rect + 8) >= 0.9f * s_Width && G<float>(rect + 12) >= 0.9f * s_Height &&
-            G<float>(rect + 28) > 0.5f)
-            s_TitleCover = true;
-    }
     uint32_t frame = R32(ctx.ebx + s_ItemFrame);
     float anchor = s_Centre;
     for (uint32_t c = s_HUD ? R32(s_HUD + s_HUDComponents) : 0; c; c = R32(c + s_ComponentNext))

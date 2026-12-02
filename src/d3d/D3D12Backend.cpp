@@ -32,14 +32,10 @@
 #include <unordered_set>
 #include <vector>
 
-#include <backends/imgui_impl_dx12.h>
-#include <backends/imgui_impl_win32.h>
-#include <imgui.h>
-
+#include "app/Presentation.hpp"
 #include "app/app.h"
 #include "common/Aspect.hpp"
 #include "common/Options.hpp"
-#include "common/PromptArt.hpp"
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/MaterialPrograms.hpp"
@@ -956,7 +952,6 @@ float psmain(O i) : SV_Depth {
             void recordOutputPasses(D3D12_CPU_DESCRIPTOR_HANDLE destination);
             std::uint64_t m_OutputRevision{ UINT64_MAX };
             std::vector<std::weak_ptr<const blackout::OutputPass>> m_OutputPasses;
-            void renderUI();
 
             D3D12_CPU_DESCRIPTOR_HANDLE outView(int i)
             {
@@ -1044,7 +1039,6 @@ float psmain(O i) : SV_Depth {
             ComPtr<ID3D12DescriptorHeap> m_SmpHeap;
             ComPtr<ID3D12DescriptorHeap> m_RTVHeap;
             ComPtr<ID3D12DescriptorHeap> m_DSVHeap;
-            ComPtr<ID3D12DescriptorHeap> m_UIHeap;
             uint32_t m_SRVInc = 0;
             uint32_t m_SmpInc = 0;
             uint32_t m_RTVInc = 0;
@@ -1162,7 +1156,6 @@ float psmain(O i) : SV_Depth {
             DXGI_FORMAT m_EffectFormat{};
             bool m_EffectReady{};
             uint64_t m_Presents = 0;
-            double m_FPS = 0;
             std::chrono::steady_clock::time_point m_FPST = std::chrono::steady_clock::now();
             uint64_t m_FPSN = 0;
         };
@@ -1183,8 +1176,6 @@ float psmain(O i) : SV_Depth {
                 return false;
             createFrames();
             createGammaLUT();
-            prompts::prepareUIAtlas();
-            ImGui_ImplDX12_Init(m_Dev.Get(), s_Frames, DXGI_FORMAT_B8G8R8A8_UNORM, m_UIHeap.Get(), m_UIHeap->GetCPUDescriptorHandleForHeapStart(), m_UIHeap->GetGPUDescriptorHandleForHeapStart());
             loadSettings();
             begin();
             LOGI("d3d12: %ux%u guest, %ux%u window, render scale %.3f", width, height, m_BbW, m_BbH, m_Scale);
@@ -1273,7 +1264,6 @@ float psmain(O i) : SV_Depth {
             m_SmpInc = createHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, s_SamplerCount, true, m_SmpHeap);
             m_RTVInc = createHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvTotal, false, m_RTVHeap);
             m_DSVInc = createHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, s_DSVCount, false, m_DSVHeap);
-            createHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, m_UIHeap);
             for (uint32_t i = s_RTVCount; i-- > 0;) m_FreeRTV.push_back(i);
             for (uint32_t i = s_DSVCount; i-- > 0;) m_FreeDSV.push_back(i);
         }
@@ -4156,7 +4146,6 @@ float psmain(O i) : SV_Depth {
             if (t)
                 blitFrame(*t, r, s_BGRA);
             recordOutputPasses(bb);
-            renderUI();
         }
 
         bool D3D12Backend::ensureOutTargets()
@@ -4204,8 +4193,7 @@ float psmain(O i) : SV_Depth {
                 blitFrame(*t, r, s_OutFrameFormat);
             m_Cl->OMSetRenderTargets(1, &panel, FALSE, nullptr);
             recordOutputPasses(panel);
-            renderUI();
-            begin(); // renderUI left ImGui's heap and root signature bound
+            begin();
             for (int i = 0; i < s_OutTargets; i++)
             {
                 Transition(m_Out[i].Get(), m_OutState[i], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -4270,20 +4258,6 @@ float psmain(O i) : SV_Depth {
                 }
             }
             setBlitTarget(destination, m_BbW, m_BbH);
-        }
-
-        void D3D12Backend::renderUI()
-        {
-            std::lock_guard lock(app::UiLock());
-            ImGui_ImplDX12_NewFrame();
-            ImGui_ImplWin32_NewFrame();
-            ImGui::NewFrame();
-            if (app::kGame.ui)
-                app::kGame.ui(m_FPS);
-            ImGui::Render();
-            ID3D12DescriptorHeap* uh[] = { m_UIHeap.Get() };
-            m_Cl->SetDescriptorHeaps(1, uh);
-            ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), m_Cl.Get());
         }
 
         void D3D12Backend::finishCapture(const Surface& front)
@@ -4392,7 +4366,7 @@ float psmain(O i) : SV_Depth {
             double el = std::chrono::duration<double>(now - m_FPST).count();
             if (el >= 0.5)
             {
-                m_FPS = m_FPSN / el;
+                app::recordFrameRate(static_cast<float>(m_FPSN / el));
                 m_FPSN = 0;
                 m_FPST = now;
             }

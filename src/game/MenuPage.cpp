@@ -2,7 +2,6 @@
 #include "common/Translations.hpp"
 #include "game/Flash.hpp"
 #include "game/Layout.hpp"
-#include "game/MenuIcons.hpp"
 #include "game/ModuleScene.hpp"
 #include "game/flash/ClipBounds.hpp"
 #include "game/flash/TextBindings.hpp"
@@ -185,8 +184,5 @@ void OptionsMenu(X86Context& cpu, std::uint8_t*)
 {
     auto saved = cpu;
     game::updateModuleScene(cpu);
-    auto sprites = mods::service<blackout::MovieSprites>(blackout::MovieSpritesService);
-    if (!sprites || !sprites->visible())
-        game::clearSprites();
     cpu = saved;
 }

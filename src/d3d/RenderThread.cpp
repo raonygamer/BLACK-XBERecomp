@@ -24,7 +24,6 @@
 
 #include "core/diag.h"
 #include "core/log.h"
-#include "game/MenuIcons.hpp"
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -91,7 +90,6 @@ namespace gpu
         {
             uint64_t ID = 0;
             std::vector<Cmd> Cmds;
-            std::vector<blackout::ViewSprite> Sprites;
             std::vector<uint8_t> Bytes;
             std::vector<std::shared_ptr<VertexShader>> Vs;
             std::vector<std::shared_ptr<PixelShader>> Ps;
@@ -280,7 +278,6 @@ namespace gpu
                 c.S1.header = header(front.header);
                 m_Cur->Cmds.push_back(c);
                 use(front.header);
-                m_Cur->Sprites = game::sprites();
                 uint64_t id = submit();
                 g_perf_capture_ns += ns(t);
                 // the title records one frame while the one before it draws
@@ -633,10 +630,7 @@ namespace gpu
                     m_Inner->Copy(c.S1, c.S2, c.A, c.B, c.C);
                     break;
                 case Op::Present:
-                    game::swapSprites(b.Sprites);
                     m_Inner->Present(c.S1);
-                    game::swapSprites(b.Sprites);
-                    b.Sprites.clear();
                     break;
                 case Op::Sync:
                     m_Inner->Sync(c.A, 0);

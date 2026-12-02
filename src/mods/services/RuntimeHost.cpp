@@ -4,7 +4,6 @@
 #include "common/Controller.hpp"
 #include "common/MouseKeyboard.hpp"
 #include "common/input/PortReader.hpp"
-#include "game/MenuIcons.hpp"
 #include "kernel/memory.h"
 #include "mods/lifecycle/ModManager.hpp"
 #include "mods/memory/GuestCall.hpp"
@@ -130,8 +129,6 @@ namespace mods
             s_Services.publishHost(blackout::TextInputService, &input::textInput());
             s_Services.publishHost(blackout::PreferenceStringTableService, &settings::PreferenceStore::stringTable());
             s_Services.publishHost(blackout::PreferenceStringsService, &settings::PreferenceStore::strings());
-            s_Services.publishHost(blackout::SpriteFontService, &game::spriteFont());
-            s_Services.publishHost(blackout::SpriteAtlasService, &game::spriteAtlas());
             s_Services.publishHost(blackout::InputPollingService, &controller::PortReader::service());
             static constexpr blackout::ActiveGamepad s_ActivePad{ controller::activeDevice };
             s_Services.publishHost(blackout::ActiveGamepadService, &s_ActivePad);

@@ -512,11 +512,6 @@ call = "GroundCoverFull"
 at = 0x1EE5EA
 call = "DrawListRoom"
 
-# Native HUD composition after scene rendering
-[[hook]]
-at = 0x20F8BF
-call = "DrawOverlay"
-
 # Guest camera instruction probes
 [[hook]]
 at = 0x1BD6A8
@@ -609,25 +604,3 @@ call = "MoveEase"
 [[hook]]
 at = 0x124624
 call = "MenuAnimations"
-
-# Font lookup (first and subsequent characters), material selection, and the final glyph UVs.
-[[hook]]
-at = 0xD9650
-call = "PromptGlyphMetrics"
-
-[[hook]]
-at = 0xD98D2
-call = "PromptGlyphMetrics"
-
-[[hook]]
-at = 0xD980E
-call = "PromptGlyphTexture"
-
-[[hook]]
-at = 0xD9865
-call = "PromptGlyphUV"
-
-# The pickup HUD builds pairs of screen and texture coordinates for each glyph.
-[[hook]]
-at = 0x12CB72
-call = "HudGlyphUV"

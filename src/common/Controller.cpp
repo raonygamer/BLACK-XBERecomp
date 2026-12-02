@@ -21,6 +21,7 @@ namespace controller
         // Published by device enumeration. Polling a guest port needs no SDL calls.
         std::array<std::atomic<blackout::GamepadDevice>, 4> s_Devices{};
         int s_DevicePort{ -1 };
+
         bool SDLCALL deviceInput(void*, SDL_Event* event)
         {
             ControllerSensors::receive(*event);
@@ -47,6 +48,7 @@ namespace controller
                 s_ActiveID = event->gaxis.which;
             return true;
         }
+
         SDL_Gamepad* activeGamepad()
         {
             if (auto id = s_ActiveID.load())
@@ -63,6 +65,7 @@ namespace controller
         auto provider = mods::service<blackout::GamepadBindings>(blackout::GamepadBindingsService);
         return provider ? provider->layout() : blackout::GamepadLayout{};
     }
+
     static int pressedButton()
     {
         SDL_LockJoysticks();
@@ -93,11 +96,13 @@ namespace controller
         SDL_UnlockJoysticks();
         return pressed;
     }
+
     const blackout::GamepadHardware& hardware()
     {
         static constexpr blackout::GamepadHardware s_Hardware{ pressedButton, input::captureCancelled, physicalButton };
         return s_Hardware;
     }
+
     void captureBinding(blackout::GamepadCapture& state, int action)
     {
         if (auto provider = mods::service<blackout::GamepadBindings>(blackout::GamepadBindingsService))
@@ -105,6 +110,7 @@ namespace controller
         else
             state.Done = true;
     }
+
     void processButtons(int port, input::Pad& pad, bool gameplay)
     {
         auto mapping = mods::service<blackout::GamepadBindings>(blackout::GamepadBindingsService);
@@ -124,11 +130,13 @@ namespace controller
         if (mapping && pad.connected && gameplay)
             mapping->remap(layout, pad.analog, pad.buttons);
     }
+
     blackout::AimPressure readAimTrigger()
     {
         auto provider = mods::service<blackout::GamepadEffects>(blackout::GamepadEffectsService);
         return provider ? provider->aim() : blackout::AimPressure{};
     }
+
     const blackout::GamepadOutput& output()
     {
         static constexpr blackout::GamepadOutput s_Hardware{
@@ -155,11 +163,13 @@ namespace controller
         };
         return s_Hardware;
     }
+
     Prompt button(int action)
     {
         auto artwork = mods::service<blackout::GamepadPrompts>(blackout::GamepadPromptsService);
         return artwork ? artwork->action(action) : Prompt{ "", "" };
     }
+
     Prompt physicalButton(int i)
     {
         auto artwork = mods::service<blackout::GamepadPrompts>(blackout::GamepadPromptsService);
@@ -185,7 +195,8 @@ namespace controller
     {
         return s_ActiveDevice.load(std::memory_order_relaxed);
     }
-    TriggerGauges update(bool playing)
+
+    void poll()
     {
         static const bool s_Watching = SDL_AddEventWatch(deviceInput, nullptr);
         if (s_Watching)
@@ -224,7 +235,5 @@ namespace controller
             s_Devices[port].store(device, std::memory_order_relaxed);
         s_DevicePort = port;
         SDL_UnlockJoysticks();
-        auto provider = mods::service<blackout::GamepadEffects>(blackout::GamepadEffectsService);
-        return provider ? provider->update(device, layout().Keys, playing) : TriggerGauges{};
     }
 }

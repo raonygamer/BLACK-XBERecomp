@@ -68,7 +68,7 @@ add_custom_target(build_info
 # version.rc also embeds src/common/europe.patch
 set_source_files_properties(src/common/version.rc PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_CURRENT_SOURCE_DIR}/src/common"
-    OBJECT_DEPENDS "${BUILD_INFO};${CMAKE_CURRENT_SOURCE_DIR}/src/common/europe.patch;${CMAKE_CURRENT_SOURCE_DIR}/src/common/prompt_art.bin")
+    OBJECT_DEPENDS "${BUILD_INFO};${CMAKE_CURRENT_SOURCE_DIR}/src/common/europe.patch")
 target_sources(Black PRIVATE src/common/version.rc)
 add_dependencies(Black build_info)
 set_target_properties(Black PROPERTIES OUTPUT_NAME BLACK)
@@ -90,7 +90,6 @@ add_custom_command(OUTPUT "${mod_symbols}"
 target_sources(Black PRIVATE "${mod_symbols}")
 
 configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
-install(FILES licenses/KenneyInputPrompts.txt licenses/PromptFont.txt DESTINATION licenses COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)
 add_custom_target(blackout-release
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/release.py"

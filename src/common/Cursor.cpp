@@ -17,7 +17,7 @@
 
 #include "app/app.h"
 #include "common/Aspect.hpp"
-#include "common/Menu.hpp"
+#include "common/Cursor.hpp"
 #include "core/log.h"
 
 using Microsoft::WRL::ComPtr;

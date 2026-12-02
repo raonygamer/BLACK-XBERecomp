@@ -25,7 +25,6 @@
 
 #include "app/app.h"
 #include "common/Aspect.hpp"
-#include "common/Menu.hpp"
 #include "common/Options.hpp"
 #include "common/input/InputCapture.hpp"
 

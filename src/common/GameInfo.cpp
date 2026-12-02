@@ -13,13 +13,14 @@
 
 #include "app/app.h"
 #include "common/Controller.hpp"
-#include "common/Menu.hpp"
+#include "common/Cursor.hpp"
 #include "common/Monitor.hpp"
 #include "common/MouseKeyboard.hpp"
 #include "common/Options.hpp"
 #include "common/input/InputCapture.hpp"
 #include "common/input/PortReader.hpp"
 #include "mods/lifecycle/ModManager.hpp"
+#include <imgui.h>
 
 namespace game
 {
@@ -107,6 +108,8 @@ namespace game
         // port 0 has the keyboard; the game sees no input while the panel is open
         void pad(int port, input::Pad& pad)
         {
+            if (port == 0)
+                controller::poll();
             const auto ports = mods::service<blackout::ControllerPorts>(blackout::ControllerPortsService);
             if (ports)
                 ports->prepareTriggers(port, pad.connected, pad.analog[6], pad.analog[7]);
@@ -170,9 +173,15 @@ const app::GameInfo app::kGame = {
     .load = game::load,
     .save = game::save,
     .loaded = mods::load,
-    .window = input::startMouse,
+    .window = [](void* hwnd)
+{
+    // The SDK starts a Win32 ImGui input backend. The game owns the cursor and input queue.
+    auto& io = ImGui::GetIO();
+    io.SetAppAcceptingEvents(false);
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    input::startMouse(hwnd);
+},
     .message = game::message,
-    .ui = app::drawUI,
     .pad = game::pad,
     .rumble = game::rumble,
 };

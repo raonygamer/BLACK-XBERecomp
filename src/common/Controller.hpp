@@ -18,6 +18,5 @@ namespace controller
     blackout::GamepadLayout layout();
     const blackout::GamepadHardware& hardware();
     void captureBinding(blackout::GamepadCapture& state, int action);
-    using TriggerGauges = blackout::TriggerGauges;
-    TriggerGauges update(bool playing);
+    void poll();
 }

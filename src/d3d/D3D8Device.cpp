@@ -9,7 +9,6 @@
 #include <unordered_set>
 
 #include "app/app.h"
-#include "common/Menu.hpp"
 #include "common/MouseKeyboard.hpp"
 #include "common/Options.hpp"
 #include "core/diag.h"
@@ -18,7 +17,6 @@
 #include "d3d/MaterialPrograms.hpp"
 #include "d3d/RenderMarkers.hpp"
 #include "game/Layout.hpp"
-#include "game/MenuIcons.hpp"
 #include "gpu/backend.h"
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
@@ -782,8 +780,6 @@ HLE_STDCALL(D3DDevice_Swap, 1)
     applyPendingGamma();
     if (s_Backend)
     {
-        if (!input::inMenu())
-            game::clearSprites();
         s_Backend->Present(surfaceOf(s_Buffers[1]));
         if (!s_RetiredResources.empty())
             std::erase_if(s_RetiredResources, releaseSystemResource);
