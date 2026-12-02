@@ -34,28 +34,6 @@ namespace layout
     constexpr uint32_t s_DrawListCap = 0xC;
     constexpr uint32_t s_StageX = 0x295DA4; // float: the 640 Flash stage sits this far in on a widescreen
 
-    // UI object, the front end the menu hooks get in ebp
     constexpr uint32_t s_UI = 0x2D199C;
-    constexpr uint32_t s_CallWaits = 0x374; // a call to the game waits, the page script's FEFunctionTrigger
-    constexpr uint32_t s_MenuInput = 0x44C; // the menu input of this tick
-    constexpr uint32_t s_InputOn = 0x454;
-    constexpr uint32_t s_InputHeldOff = 0x455;
-    constexpr uint32_t s_StageScaleX = 0x3710; // Flash stage to screen
-    constexpr uint32_t s_StageScaleY = 0x3714;
-    constexpr uint32_t s_PageReady = 0x381C;
-    constexpr uint32_t s_TargetPage = 0x3820; // the page asked for
-    constexpr uint32_t s_PageName = 0x3840;
-    constexpr uint32_t s_PageAsked = 0x3884;   // 1 once a page is asked for
-    constexpr uint32_t s_PageLeaving = 0x388C; // 1 as it goes
-    constexpr uint32_t s_UIReady = 0x390F;
-    constexpr uint32_t s_PageRunning = 2; // kPageReady once the page is ready
-
-
-    // the page takes the menu input of this tick
-    inline bool inputTaken(uint32_t ui)
-    {
-        using kernel::G;
-        return G<uint8_t>(ui + s_UIReady) && G<uint8_t>(ui + s_InputOn) && !G<uint8_t>(ui + s_InputHeldOff);
-    }
-
+    constexpr uint32_t s_StageScaleX = 0x3710;
 } // namespace layout

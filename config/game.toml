@@ -292,10 +292,6 @@ at = 0x20F0DE
 call = "SkipVideo"
 
 [[hook]]
-at = 0x124351
-call = "MenuTick"
-
-[[hook]]
 at = 0x1BB2BA
 call = "ZoomStep"
 
@@ -531,26 +527,6 @@ on_false = 0x1DCE3B
 at = 0x1EC903
 call = "HoldAim"
 
-# src/game/Mouse.cpp
-[[hook]]
-at = 0x124374
-call = "MenuCursor"
-
-# Native module scene input, after the cursor
-[[hook]]
-at = 0x124374
-call = "OptionsMenu"
-
-# Native menu page, after the cursor's input
-[[hook]]
-at = 0x124374
-call = "ExitMenu"
-
-# Native menu page, the Flash sound callback
-[[hook]]
-at = 0x11A610
-call = "ExitMenuSounds"
-
 # src/d3d/D3D8Device.cpp
 [[hook]]
 at = 0x16D850
@@ -594,8 +570,3 @@ call = "StickLook"
 [[hook]]
 at = 0x1CC672
 call = "MoveEase"
-
-# src/game/MenuAnimations.cpp, before the Flash player's tick
-[[hook]]
-at = 0x124624
-call = "MenuAnimations"

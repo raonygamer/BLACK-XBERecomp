@@ -7,14 +7,17 @@
 #include <atomic>
 #include <stdexcept>
 #include <windows.h>
+
 namespace mods
 {
     namespace
     {
         std::atomic<const blackout::Runtime*> s_Runtime{};
+
         struct Library
         {
             HMODULE Handle;
+
             ~Library()
             {
                 if (Handle)
@@ -22,6 +25,7 @@ namespace mods
             }
         };
     }
+
     void load()
     {
         const auto root = app::ExeDir() / "mods";
@@ -32,7 +36,7 @@ namespace mods
             Library library{ LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
             const auto query = library.Handle ? reinterpret_cast<blackout::QueryRuntime>(GetProcAddress(library.Handle, "BlackoutQueryRuntime")) : nullptr;
             const auto runtime = query ? query(blackout::RuntimeABIVersion) : nullptr;
-            if (!runtime || runtime->Version != blackout::RuntimeABIVersion || runtime->Size < sizeof(*runtime) || !runtime->Start || !runtime->Tick || !runtime->Shutdown)
+            if (!runtime || runtime->Version != blackout::RuntimeABIVersion || runtime->Size < sizeof(*runtime) || !runtime->Start || !runtime->Shutdown)
             {
                 LOGE("Skipping incompatible runtime at %ls", file.c_str());
                 continue;
@@ -55,11 +59,7 @@ namespace mods
             L"No runtime provider found", MB_OK | MB_ICONWARNING
         );
     }
-    void tick(bool gameplay, bool focused, int level)
-    {
-        if (auto runtime = s_Runtime.load())
-            runtime->Tick(gameplay, focused, level);
-    }
+
     void shutdown()
     {
         if (auto runtime = s_Runtime.exchange(nullptr))
