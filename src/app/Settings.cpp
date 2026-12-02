@@ -20,9 +20,11 @@ namespace app
         return s_S;
     }
 
-    // Both SDK startup callbacks run before the runtime provider owns or applies settings.
-    void Load()
+    // The SDK reads the system-link endpoint under this mutex.
+    std::recursive_mutex& UiLock()
     {
+        static std::recursive_mutex s_Lock;
+        return s_Lock;
     }
 
     void LogSettings()

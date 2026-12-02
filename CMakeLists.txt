@@ -21,8 +21,8 @@ else()
 endif()
 # Keep the host/target build orchestration here; the SDK supplies runtime and tool sources.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/XbeRecomp.cmake)
-# src/sound, src/d3d, src/audio, src/app/GameCode.cpp and src/common/GameFiles.cpp replace the SDK ones
-list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/texturedumper|gpu/d3d12|gpu/render_thread|audio/xaudio2|app/game_code|app/game_files|app/settings)\\.cpp$")
+# Use the game host’s implementations of window startup, game discovery, compilation, rendering and audio.
+list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/texturedumper|gpu/d3d12|gpu/render_thread|audio/xaudio2|app/main|app/game_code|app/game_files|app/settings)\\.cpp$")
 
 file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp src/common/input/*.cpp src/mods/*/*.cpp)
 list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/game/")
@@ -40,7 +40,6 @@ if(NOT GAME_PARTITIONS)
     set(GAME_PARTITIONS 8)
 endif()
 
-set_source_files_properties("${SDK}/runtime/app/main.cpp" PROPERTIES COMPILE_DEFINITIONS "wWinMain=BlackoutGameMain")
 add_xbe_image(Black default.xbe game.toml ${GAME_PARTITIONS} game)
 
 option(BLACK_ENABLE_LTO "Enable link-time optimization for Release builds" OFF)

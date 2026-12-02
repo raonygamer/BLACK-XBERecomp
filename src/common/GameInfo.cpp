@@ -12,7 +12,6 @@
 #include "app/app.h"
 #include "common/input/PortReader.hpp"
 #include "mods/lifecycle/ModManager.hpp"
-#include <imgui.h>
 
 namespace game
 {
@@ -48,13 +47,6 @@ const app::GameInfo app::kGame = {
                L"chars, data, export, language, levels, sound and videos folders beside it.",
     .images = { { "default.xbe", "Black" } },
     .loaded = mods::load,
-    .window = [](void*)
-{
-    // The SDK starts a Win32 ImGui input backend. The game owns the cursor and input queue.
-    auto& io = ImGui::GetIO();
-    io.SetAppAcceptingEvents(false);
-    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
-},
     .message = game::message,
     .pad = controller::PortReader::map,
     .rumble = game::rumble,

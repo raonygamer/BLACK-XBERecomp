@@ -1,4 +1,5 @@
 #include "app/Restart.hpp"
+#include "app/GameSession.hpp"
 #include "app/app.h"
 #include <stdexcept>
 #include <string>
@@ -26,9 +27,7 @@ namespace app
 
 // Steam and Proton track the original process. Keep that process waiting while each
 // game session owns the window, and start the next session only after shutdown completes.
-extern "C" int WINAPI BlackoutGameMain(HINSTANCE, HINSTANCE, PWSTR, int);
-
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int show)
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     wchar_t inherited[128]{};
     DWORD size = GetEnvironmentVariableW(s_SessionEvent, inherited, static_cast<DWORD>(std::size(inherited)));
@@ -40,7 +39,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
         {
             try
             {
-                return BlackoutGameMain(instance, previous, arguments, show);
+                return app::GameSession::run(instance);
             }
             catch (const std::exception& failure)
             {
