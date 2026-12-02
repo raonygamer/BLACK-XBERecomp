@@ -9,5 +9,4 @@ namespace game
     void clearSprites();
     void swapSprites(std::vector<blackout::ViewSprite>& frame);
     const std::vector<blackout::ViewSprite>& sprites();
-    void sampleMenuOverlay(std::uint32_t root);
 }

@@ -1,4 +1,5 @@
 #include "common/Menu.hpp"
+#include "app/Presentation.hpp"
 #include "common/Aspect.hpp"
 #include "common/Controller.hpp"
 #include "common/GameplayControls.hpp"
@@ -29,7 +30,7 @@ namespace app
                 prompts::drawUIIcon(prompts::Icons[icon.Image - 1], ImGui::GetBackgroundDrawList(), at, { icon.Width * bounds.Width, icon.Height * bounds.Height }, icon.Opacity);
             }
         }
-        game::FPS = float(fps);
+        recordFrameRate(static_cast<float>(fps));
         ImGuiIO& io = ImGui::GetIO();
         if (input::InputCapture::showsCursor())
             io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;

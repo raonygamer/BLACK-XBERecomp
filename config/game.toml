@@ -512,7 +512,7 @@ call = "GroundCoverFull"
 at = 0x1EE5EA
 call = "DrawListRoom"
 
-# src/game/FPSCounter.cpp
+# Native HUD composition after scene rendering
 [[hook]]
 at = 0x20F8BF
 call = "DrawOverlay"

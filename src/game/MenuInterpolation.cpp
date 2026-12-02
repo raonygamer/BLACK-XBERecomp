@@ -54,6 +54,5 @@ X86_FUNC(sub_0010B400)
     }
     X86Context lookup = ctx;
     game::collectSprites(lookup, page, sprites.get());
-    game::sampleMenuOverlay(page);
     __imp__sub_0010B400(ctx, base);
 }

@@ -105,6 +105,7 @@ namespace mods
             s_Services.publishHost(blackout::ServiceDirectoryService, &s_Directory);
             s_Services.publishHost(blackout::GameImageService, &app::selectedImage());
             s_Services.publishHost(blackout::PresentationService, &app::presentation());
+            s_Services.publishHost(blackout::PresentationTimingService, &app::presentationTiming());
             s_Services.publishHost(blackout::GuestMaterialService, &d3d::MaterialPrograms::service());
             s_Services.publishHost(blackout::GuestMaterialParametersService, &d3d::MaterialPrograms::parametersService());
             static constexpr blackout::GuestGraphicsMemory s_SystemMemory{ [](std::uint32_t size, std::uint32_t alignment) -> std::uint32_t

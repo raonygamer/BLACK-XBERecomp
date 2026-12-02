@@ -1,8 +1,28 @@
 #include "app/Presentation.hpp"
 #include "app/app.h"
 #include "common/Options.hpp"
+
 namespace app
 {
+    namespace
+    {
+        std::atomic<float> s_FrameRate{};
+    }
+
+    void recordFrameRate(float fps)
+    {
+        s_FrameRate.store(fps, std::memory_order_relaxed);
+    }
+
+    const blackout::PresentationTiming& presentationTiming()
+    {
+        static constexpr blackout::PresentationTiming s_Timing{ []
+        {
+            return s_FrameRate.load(std::memory_order_relaxed);
+        } };
+        return s_Timing;
+    }
+
     const blackout::Presentation& presentation()
     {
         static constexpr blackout::Presentation s_Operations{
