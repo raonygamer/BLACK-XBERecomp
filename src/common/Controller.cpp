@@ -16,16 +16,7 @@ namespace controller
     {
         using Family = blackout::GamepadFamily;
         using enum blackout::GamepadFamily;
-        std::atomic<Family> s_Family{ Generic };
-        constexpr Prompt s_Xbox[] = {
-            { "A", "button-a" }, { "B", "button-b" }, { "X", "button-x" }, { "Y", "button-y" }, { "RB", "RB" }, { "LB", "LB" }, { "LT", "LT" }, { "RT", "RT" }, { "UP", "xbox-dpad-u" }, { "DOWN", "xbox-dpad-d" }, { "LEFT", "xbox-dpad-l" }, { "RIGHT", "xbox-dpad-r" }, { "START", "start" }, { "BACK", "select" }, { "LS", "analog-l-cl" }, { "RS", "analog-r-cl" }
-        };
-        constexpr Prompt s_Sony[] = {
-            { "CROSS", "button-cross" }, { "CIRCLE", "button-circle" }, { "SQUARE", "button-square" }, { "TRIANGLE", "button-triangle" }, { "R1", "R1" }, { "L1", "L1" }, { "L2", "L2" }, { "R2", "R2" }
-        };
-        constexpr Prompt s_Nintendo[] = {
-            { "B", "button-b" }, { "A", "button-a" }, { "Y", "button-y" }, { "X", "button-x" }, { "R", "R" }, { "L", "L" }, { "ZL", "ZL" }, { "ZR", "ZR" }
-        };
+        std::atomic<blackout::GamepadDevice> s_ActiveDevice{};
         std::atomic<SDL_JoystickID> s_ActiveID{ 0 };
         // Published by device enumeration. Polling a guest port needs no SDL calls.
         std::array<std::atomic<blackout::GamepadDevice>, 4> s_Devices{};
@@ -149,41 +140,18 @@ namespace controller
     }
     Prompt button(int action)
     {
-        return physicalButton(layout().physical(action));
+        auto artwork = mods::service<blackout::GamepadPrompts>(blackout::GamepadPromptsService);
+        return artwork ? artwork->action(action) : Prompt{ "", "" };
     }
     Prompt physicalButton(int i)
     {
-        if (static_cast<unsigned>(i) >= std::size(s_Xbox))
-            return { "", "" };
-        Family type = s_Family.load();
-        if (type == Nintendo)
-        {
-            if (i < 8)
-                return s_Nintendo[i];
-            if (i == 12)
-                return { "+", "button-plus" };
-            if (i == 13)
-                return { "-", "button-minus" };
-        }
-        if (type == DualSense || type == PlayStation)
-        {
-            if (i < 8)
-                return s_Sony[i];
-            if (i == 14)
-                return { "L3", "analog-l-cl" };
-            if (i == 15)
-                return { "R3", "analog-r-cl" };
-            if (i == 12)
-                return { "OPTIONS", type == DualSense ? "button-options-ps5" : "button-options-ps" };
-            if (i == 13)
-                return type == DualSense ? Prompt{ "CREATE", "button-share-ps5" } : Prompt{ "SHARE", "button-share-ps" };
-        }
-        return s_Xbox[i];
+        auto artwork = mods::service<blackout::GamepadPrompts>(blackout::GamepadPromptsService);
+        return artwork ? artwork->physical(i) : Prompt{ "", "" };
     }
-    const char* deviceIcon()
+
+    blackout::GamepadDevice activeDevice()
     {
-        constexpr const char* icons[] = { "gamepad", "gamepad-xbox360", "gamepad-ds4", "gamepad-dualsense", "switch" };
-        return icons[static_cast<unsigned>(s_Family.load())];
+        return s_ActiveDevice.load(std::memory_order_relaxed);
     }
     TriggerGauges update(bool playing)
     {
@@ -215,8 +183,8 @@ namespace controller
         default:
             break;
         }
-        s_Family = type;
         const blackout::GamepadDevice device{ pad ? SDL_GetGamepadID(pad) : 0, type };
+        s_ActiveDevice.store(device, std::memory_order_relaxed);
         const int port = pad ? SDL_GetGamepadPlayerIndex(pad) : -1;
         if (port != s_DevicePort && static_cast<unsigned>(s_DevicePort) < s_Devices.size())
             s_Devices[s_DevicePort].store({}, std::memory_order_relaxed);

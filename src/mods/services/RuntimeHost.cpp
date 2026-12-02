@@ -125,6 +125,8 @@ namespace mods
             s_Services.publishHost(blackout::PreferenceStringsService, &settings::PreferenceStore::strings());
             s_Services.publishHost(blackout::MenuGlyphsService, &game::glyphs());
             s_Services.publishHost(blackout::InputPollingService, &controller::PortReader::service());
+            static constexpr blackout::ActiveGamepad s_ActivePad{ controller::activeDevice };
+            s_Services.publishHost(blackout::ActiveGamepadService, &s_ActivePad);
             s_Services.publishHost(blackout::GamepadHardwareService, &controller::hardware());
             s_Services.publishHost(blackout::GamepadOutputService, &controller::output());
             static constexpr blackout::PreferenceFile s_Preferences{ app::Save };

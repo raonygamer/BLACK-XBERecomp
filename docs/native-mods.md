@@ -247,6 +247,8 @@ The host calls `suspend()` on loss of input focus. The provider suppresses held 
 
 ### Camera input for runtime providers
 
+The host supplies the current SDL gamepad family and device ID through `blackout::ActiveGamepad` (`input.gamepad.active.1`). Runtime publishes `blackout::GamepadPrompts` (`interface.gamepad.prompts.1`). Call `physical(index)` for a physical button or `action(index)` for the player's current binding. Each returns a borrowed label and artwork identifier. Runtime decorates the active retail menu movie through `blackout::MovieDecorations` (`menu.movie.decorations.1`), which receives the guest CPU context and movie root for the duration of the call.
+
 Runtime translates the desktop pointer into retail menu commands after the guest samples its controller. It uses the movie's focus links, choice lists, stage transforms and clip bounds for hovering, clicking, wheel navigation and slider dragging. A fullscreen Runtime page takes ownership of the pointer for its lifetime. The retail controller input for a tick takes precedence over pointer navigation.
 
 A replacement runtime can publish `blackout::MovieInputPass` under `menu.movie.input.1` to receive this instruction boundary. Its frame and member tables are borrowed for one call. The host supplies `blackout::WindowPointer` under `input.pointer.window.1` for cursor mode, viewport coordinates and accumulated wheel notches, and `blackout::SceneSnapshot` under `graphics.scene.snapshot.1` to hold and release the scene behind the pause menu.
