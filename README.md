@@ -15,7 +15,7 @@ The host translates and executes the Xbox game and provides its Direct3D rendere
 
 Graphics, Gameplay, Development and Enhanced FMVs are independently installable. Blackout Mods can build each one separately or combine them into a versioned pack. Building the host requires only the baseline Runtime and your retail game input. [Blackout Mods](https://github.com/raonygamer/blackout-mods)
 
-Runtime obtains its Big and Small typefaces from the game’s original bitmap atlases. Mods can register additional TTF or OTF faces through the public font service.
+In Options → Text, Font Source switches between the Big and Small TTF files and outlines reconstructed in memory from the game’s original bitmap atlases. Mods can register additional TTF or OTF faces through the public font service.
 
 ## System Requirements
 ### Minimum
