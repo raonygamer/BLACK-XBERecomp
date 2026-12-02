@@ -36,15 +36,24 @@ namespace mods
             Library library{ LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
             const auto query = library.Handle ? reinterpret_cast<blackout::QueryRuntime>(GetProcAddress(library.Handle, "BlackoutQueryRuntime")) : nullptr;
             const auto runtime = query ? query(blackout::RuntimeABIVersion) : nullptr;
-            if (!runtime || runtime->Version != blackout::RuntimeABIVersion || runtime->Size < sizeof(*runtime) || !runtime->Start || !runtime->Shutdown)
+            if (!runtime || !runtime->compatible(blackout::RuntimeABIVersion))
             {
                 LOGE("Skipping incompatible runtime at %ls", file.c_str());
                 continue;
             }
+            const auto ownText = directory.u8string();
+            const auto path = reinterpret_cast<const char*>(ownText.c_str());
+            if (!runtime->acceptsPackage(path, [](const char* reason)
+            {
+                LOGE("Runtime package validation: %s", reason);
+            }))
+            {
+                LOGE("Skipping invalid runtime package at %ls", file.c_str());
+                continue;
+            }
             // Once startup runs, its hooks and service leases can outlive a game frame.
             library.Handle = nullptr;
-            const auto ownText = directory.u8string();
-            if (!runtime->Start(&hostCapabilities(), reinterpret_cast<const char*>(rootText.c_str()), reinterpret_cast<const char*>(ownText.c_str())))
+            if (!runtime->start(hostCapabilities(), reinterpret_cast<const char*>(rootText.c_str()), path))
                 throw std::runtime_error("The selected Blackout runtime could not initialize.");
             s_Runtime.store(runtime);
             LOGR("Blackout runtime: %ls", file.c_str());
@@ -63,14 +72,14 @@ namespace mods
     bool windowMessage(void* hwnd, std::uint32_t message, std::uintptr_t wp, std::intptr_t lp, std::intptr_t* result)
     {
         const auto runtime = s_Runtime.load();
-        return runtime && runtime->WindowMessage && runtime->WindowMessage(hwnd, message, wp, lp, result);
+        return runtime && runtime->windowMessage(hwnd, message, wp, lp, result);
     }
 
     void shutdown()
     {
         if (auto runtime = s_Runtime.exchange(nullptr))
         {
-            runtime->Shutdown();
+            runtime->shutdown();
             stopGuestHeap();
         }
     }
