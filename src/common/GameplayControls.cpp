@@ -43,10 +43,9 @@ namespace app
         if (!provider)
             return;
         ImVec2 screen = ImGui::GetIO().DisplaySize;
-        float width = std::min(screen.x, screen.y * game::aspect());
-        float height = width / game::aspect();
+        const auto bounds = game::presentationBounds(screen.x, screen.y, game::aspect());
         auto layout = controller::layout();
-        blackout::ControlCanvas canvas{ (screen.x - width) / 2, (screen.y - height) / 2, width, height, layout.action(6), layout.action(7), keyboard, {}, key, icon, [](const char* label, float size)
+        blackout::ControlCanvas canvas{ bounds.Left, bounds.Top, bounds.Width, bounds.Height, layout.action(6), layout.action(7), keyboard, {}, key, icon, [](const char* label, float size)
         {
             return prompts::hudFont()->CalcTextSizeA(size, FLT_MAX, 0, ui(label).c_str()).x;
         },

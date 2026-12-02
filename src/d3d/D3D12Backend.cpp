@@ -3351,9 +3351,8 @@ float psmain(O i) : SV_Depth {
 
         D3D12_VIEWPORT D3D12Backend::presentationViewport() const
         {
-            const float aspect = game::aspect();
-            const float width = std::min(float(m_BbW), m_BbH * aspect), height = width / aspect;
-            return { (m_BbW - width) * 0.5f, (m_BbH - height) * 0.5f, width, height, 0, 1 };
+            const auto bounds = game::presentationBounds(float(m_BbW), float(m_BbH), game::aspect());
+            return { bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0, 1 };
         }
 
         bool D3D12Backend::configureCanvas(Target& canvas, std::uint32_t w, std::uint32_t h)
@@ -3422,8 +3421,8 @@ float psmain(O i) : SV_Depth {
                 return;
             }
             const auto viewport = presentationViewport();
-            const auto width = std::uint32_t(std::max(1l, std::lround(viewport.Width)));
-            const auto height = std::uint32_t(std::max(1l, std::lround(viewport.Height)));
+            const auto width = std::uint32_t(std::max(1.f, viewport.Width));
+            const auto height = std::uint32_t(std::max(1.f, viewport.Height));
             if (existing != m_PresentationSurfaces.end() && existing->second.Presenting)
             {
                 if (width == target.w && height == target.h)
@@ -3469,7 +3468,7 @@ float psmain(O i) : SV_Depth {
                 m_PauseOutput.range = scene->range;
             }
             const auto viewport = presentationViewport();
-            const auto width = std::max(1l, std::lround(viewport.Width)), height = std::max(1l, std::lround(viewport.Height));
+            const auto width = std::uint32_t(std::max(1.f, viewport.Width)), height = std::uint32_t(std::max(1.f, viewport.Height));
             if (m_PauseOutput.w != width || m_PauseOutput.h != height)
                 m_PauseCanvasFrame = UINT64_MAX;
             if (!configureCanvas(m_PauseOutput, width, height) && !m_PauseOutput.res)

@@ -9,6 +9,7 @@
 #include "game/MenuIcons.hpp"
 #include <algorithm>
 #include <imgui.h>
+
 namespace app
 {
     void drawUI(double fps)
@@ -21,13 +22,12 @@ namespace app
         if (!game::menuIcons().empty())
         {
             ImVec2 screen = ImGui::GetIO().DisplaySize;
-            float width = std::min(screen.x, screen.y * game::aspect());
-            float height = width / game::aspect();
+            const auto bounds = game::presentationBounds(screen.x, screen.y, game::aspect());
             for (const auto& icon : game::menuIcons())
             {
-                float size = icon.Height * height;
-                ImVec2 at{ (screen.x - width) * 0.5f + icon.X * width + (icon.Width * width - size) * 0.5f,
-                           (screen.y - height) * 0.5f + icon.Y * height };
+                float size = icon.Height * bounds.Height;
+                ImVec2 at{ bounds.Left + icon.X * bounds.Width + (icon.Width * bounds.Width - size) * 0.5f,
+                           bounds.Top + icon.Y * bounds.Height };
                 prompts::drawUIIcon(*icon.Art, ImGui::GetBackgroundDrawList(), at, size, icon.Opacity);
             }
         }

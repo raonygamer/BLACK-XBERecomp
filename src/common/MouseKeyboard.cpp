@@ -566,14 +566,11 @@ namespace input
             return false;
         if (r.right <= 0 || r.bottom <= 0)
             return false;
-        // the frame is shown in the middle of the window
-        float aspect = game::aspect();
-        float w = float(r.right);
-        float h = float(r.bottom);
-        float vw = std::min(w, h * aspect);
-        float vh = vw / aspect;
-        x = (float(p.x) - (w - vw) / 2) / vw;
-        y = (float(p.y) - (h - vh) / 2) / vh;
+        const auto bounds = game::presentationBounds(float(r.right), float(r.bottom), game::aspect());
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+            return false;
+        x = (float(p.x) - bounds.Left) / bounds.Width;
+        y = (float(p.y) - bounds.Top) / bounds.Height;
         down = keyDown(VK_LBUTTON);
         return true;
     }

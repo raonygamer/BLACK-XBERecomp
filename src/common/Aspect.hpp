@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 
 #include "app/app.h"
 
@@ -28,11 +29,26 @@ namespace game
         }
         return s_Aspect;
     }
+
+    struct PresentationBounds
+    {
+        float Left, Top, Width, Height;
+    };
+
+    inline PresentationBounds presentationBounds(float width, float height, float frameAspect)
+    {
+        const float frameWidth = std::round(std::min(width, height * frameAspect));
+        const float frameHeight = std::round(std::min(height, width / frameAspect));
+        // A one-pixel difference between the bars keeps the frame on the output pixel grid.
+        return { std::floor((width - frameWidth) * .5f), std::floor((height - frameHeight) * .5f), frameWidth, frameHeight };
+    }
+
     // the share of the frame's width a 4:3 picture takes
     inline float narrow()
     {
         return 4.0f / 3.0f / aspect();
     }
+
     inline bool wide()
     {
         return aspect() > 1.34f;

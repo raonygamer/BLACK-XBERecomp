@@ -195,9 +195,8 @@ namespace app
         HWND hwnd = static_cast<HWND>(Window());
         if (!s_Image || !hwnd || !GetClientRect(hwnd, &r))
             return s_Arrow;
-        // the frame is shown in the middle of the window
-        float aspect = game::aspect();
-        int frame_height = int(std::min(float(r.bottom), r.right / aspect));
+        const auto bounds = game::presentationBounds(float(r.right), float(r.bottom), game::aspect());
+        int frame_height = int(bounds.Height);
         if (frame_height <= 0)
             return s_Arrow;
         if (frame_height != s_Height || !s_Cursor)
