@@ -1,4 +1,3 @@
-// the settings file beside the exe
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -9,27 +8,12 @@
 
 #include <algorithm>
 #include <atomic>
-#include <fstream>
 #include <mutex>
-#include <sstream>
-
-#include <toml++/toml.hpp>
 
 #include "app/app.h"
-#include "core/log.h"
 
 namespace app
 {
-
-    namespace
-    {
-
-        std::filesystem::path file()
-        {
-            return ExeDir() / kGame.settings;
-        }
-
-    } // namespace
 
     Settings& Get()
     {
@@ -37,66 +21,13 @@ namespace app
         return s_S;
     }
 
+    // Both SDK startup callbacks run before the runtime provider owns or applies settings.
     void Load()
     {
-        Settings& s = Get();
-        toml::table t;
-        try
-        {
-            t = toml::parse_file(file().string());
-        }
-        catch (...)
-        {
-            return;
-        }
-        s.join_ip = t["join_ip"].value_or(s.join_ip);
-        for (const Option& o : kGame.options)
-        {
-            if (o.flag)
-                *o.flag = t[o.key].value_or(*o.flag);
-            else
-                *o.value = t[o.key].value_or(*o.value);
-        }
-        if (kGame.load)
-            kGame.load(&t);
-    }
-
-    namespace
-    {
-
-        toml::table table()
-        {
-            const Settings& s = Get();
-            toml::table t{ { "join_ip", s.join_ip } };
-            for (const Option& o : kGame.options)
-            {
-                if (o.flag)
-                    t.insert(o.key, *o.flag);
-                else
-                    t.insert(o.key, int64_t(*o.value));
-            }
-            if (kGame.save)
-                kGame.save(&t);
-            return t;
-        }
-
-    } // namespace
-
-    void Save()
-    {
-        std::ofstream f(file());
-        f << table() << "\n";
     }
 
     void LogSettings()
     {
-        std::ostringstream text;
-        text << table();
-        std::istringstream lines(text.str());
-        LOGR("Settings:");
-        for (std::string line; std::getline(lines, line);)
-            if (!line.empty())
-                LOGR("  %s", line.c_str());
     }
 
     Mode Desktop()
@@ -145,6 +76,7 @@ namespace app
             HMONITOR Monitor;
             bool operator==(const Key&) const = default;
         };
+
         static std::mutex s_Lock;
         static Key s_Key{};
         static Mode s_Mode{};

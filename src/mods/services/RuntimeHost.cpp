@@ -10,7 +10,6 @@
 #include "mods/lifecycle/ModManager.hpp"
 #include "mods/memory/GuestCall.hpp"
 #include "mods/memory/GuestHeap.hpp"
-#include "mods/menu/PreferenceStore.hpp"
 #include "mods/services/GameDisc.hpp"
 #include "mods/services/ServiceRegistry.hpp"
 
@@ -136,17 +135,11 @@ namespace mods
             s_Services.publishHost(blackout::RelativePointerService, &input::relativePointer());
             s_Services.publishHost(blackout::KeyboardHardwareService, &input::hardware());
             s_Services.publishHost(blackout::TextInputService, &input::textInput());
-            s_Services.publishHost(blackout::PreferenceStringTableService, &settings::PreferenceStore::stringTable());
-            s_Services.publishHost(blackout::PreferenceStringsService, &settings::PreferenceStore::strings());
             s_Services.publishHost(blackout::InputPollingService, &controller::PortReader::service());
             static constexpr blackout::ActiveGamepad s_ActivePad{ controller::activeDevice };
             s_Services.publishHost(blackout::ActiveGamepadService, &s_ActivePad);
             s_Services.publishHost(blackout::GamepadHardwareService, &controller::hardware());
             s_Services.publishHost(blackout::GamepadOutputService, &controller::output());
-            static constexpr blackout::PreferenceFile s_Preferences{ app::Save };
-            s_Services.publishHost(blackout::PreferenceFileService, &s_Preferences);
-            s_Services.publishHost(blackout::PreferenceTablesService, &settings::PreferenceStore::tables());
-            s_Services.publishHost(blackout::PreferencesService, &settings::PreferenceStore::service());
         }
     }
 
@@ -204,7 +197,11 @@ namespace mods
             },
                 app::Window,
                 app::restartGame,
-                dispatch::HostThunk
+                dispatch::HostThunk, [](const char* endpoint)
+            {
+                std::lock_guard lock(app::UiLock());
+                app::Get().join_ip = endpoint ? endpoint : "";
+            }
             };
         }();
         return s_Host;

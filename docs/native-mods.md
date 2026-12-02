@@ -25,6 +25,9 @@ Acquire `blackout::ModDataService` from `<blackout/ModData.hpp>` and call `visit
 
 For settings, acquire `blackout::JSONPreferencesService` from `<blackout/JSONPreferences.hpp>`. The service stores `preferences.json` in the same directory. Pass your `ModAPI` to each call. Use `read` with a JSON Pointer to visit a value, or `merge` with a JSON Merge Patch object to update selected keys while preserving other fields. Runtime recognizes preference files from the previous UUID-based location.
 
+For settings shared with existing consumers, the typed `Preferences`, `PreferenceStrings`, `PreferenceTables`, and `PreferenceStringTable` services stage changes in memory. Call `PreferenceFile::save()` to commit them together. On bootstrap ABI 4, Runtime owns these services and stores their values in `data/mods/blackout-runtime/settings.json`. The first launch imports the previous `black.toml`, including nested tables. An existing JSON file takes precedence. Saving merges only changed keys and preserves settings belonging to absent mods. If Runtime cannot read the settings file, it logs the failure and keeps changes in memory for that session.
+
+
 ## Package identity
 
 ```json

@@ -36,27 +36,24 @@ for name in ('BLACK.exe', 'Black.dll'):
 # This harness exercises the graphics and development features in a private run directory.
 packages = run / 'mods'
 packages.mkdir(exist_ok=True)
-enabled = []
+shutil.copytree(build / 'mods' / 'bundled', packages / 'bundled', dirs_exist_ok=True)
+activation = packages / 'enabled.json'
+state = json.loads(activation.read_text()) if activation.exists() else {}
+enabled = state.setdefault('enabled', {})
 for name in ('blackout-graphics', 'blackout-development'):
     source = build / 'mods' / name
     if (source / 'mod.dll').is_file():
         shutil.copytree(source, packages / name, dirs_exist_ok=True)
-        enabled.append(json.loads((source / 'mod.json').read_text())['uuid'])
-(packages / 'enabled.txt').write_text(''.join(uuid + '\n' for uuid in enabled))
+        enabled[json.loads((source / 'mod.json').read_text())['uuid']] = True
+activation.write_text(json.dumps(state, indent=2) + '\n')
 if not (run / 'assets').exists():
     (run / 'assets').symlink_to(root / 'assets', target_is_directory=True)
-config = {}
+settings = run / 'data' / 'mods' / 'blackout-runtime' / 'settings.json'
+settings.parent.mkdir(parents=True, exist_ok=True)
+config = json.loads(settings.read_text()) if settings.exists() else {}
 config.update(width=int(os.environ['BLACK_HEADLESS_WIDTH']), height=int(os.environ['BLACK_HEADLESS_HEIGHT']),
               fps_cap=15, vsync=False, hdr_output=False, display_mode='windowed', pause_on_focus_loss=False)
-# Preserve the source settings and controls; only this isolated copy changes.
-lines=[]
-for key,value in config.items():
-    if isinstance(value,dict): continue
-    lines.append(f'{key} = ' + (str(value).lower() if isinstance(value,bool) else repr(value)))
-for key,value in config.items():
-    if isinstance(value,dict):
-        lines += ['',f'[{key}]'] + [f'{k!r} = {v!r}' for k,v in value.items()]
-(run/'black.toml').write_text('\n'.join(lines)+'\n')
+settings.write_text(json.dumps(config, indent=2) + '\n')
 PY
 cd "$run"
 # Cage creates its own Wayland socket and Xwayland server. Never use the desktop display.

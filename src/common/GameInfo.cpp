@@ -1,4 +1,3 @@
-#include "mods/menu/PreferenceStore.hpp"
 #include <blackout/PortMapping.hpp>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -8,8 +7,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-
-#include <toml++/toml.hpp>
 
 #include "app/app.h"
 #include "common/Aspect.hpp"
@@ -121,19 +118,6 @@ namespace game
                 mapper->rumble(port, left, right);
         }
 
-        // what the options list cannot hold
-        void load(const void* table)
-        {
-            const toml::table& t = *static_cast<const toml::table*>(table);
-            settings::PreferenceStore::instance().load(t);
-        }
-
-        void save(void* table)
-        {
-            toml::table& t = *static_cast<toml::table*>(table);
-            settings::PreferenceStore::instance().save(t);
-        }
-
     } // namespace
 
     Options& opt()
@@ -149,13 +133,10 @@ const app::GameInfo app::kGame = {
     .short_title = L"Black",
     .name = L"Black",
     .log = "black",
-    .settings = "black.toml",
     .splash = L"BlackLogo",
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with GlobData.bin and the "
                L"chars, data, export, language, levels, sound and videos folders beside it.",
     .images = { { "default.xbe", "Black" } },
-    .load = game::load,
-    .save = game::save,
     .loaded = mods::load,
     .window = [](void* hwnd)
 {

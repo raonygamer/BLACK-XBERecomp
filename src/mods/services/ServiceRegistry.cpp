@@ -56,7 +56,7 @@ namespace mods
             return {};
         std::lock_guard lock(m_Mutex);
         auto it = m_Entries.find(name);
-        if (it == m_Entries.end() || (it->second.Active && !it->second.Active(it->second.Owner)))
+        if (it == m_Entries.end() || (it->second.Owner != caller && it->second.Active && !it->second.Active(it->second.Owner)))
             return {};
         if (m_Suspended.contains(it->second.Owner))
             return {};
