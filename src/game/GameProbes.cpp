@@ -1,5 +1,9 @@
+#include "app/app.h"
 #include "mods/lifecycle/ModManager.hpp"
+#include "xdk/hle.h"
 #include <blackout/GuestProbe.hpp>
+#include <blackout/RetailGameState.hpp>
+#include <windows.h>
 
 namespace
 {
@@ -64,4 +68,16 @@ BLACKOUT_PROBE(void, ShardSpinGain, )
 BLACKOUT_PROBE(void, ShardTurn, )
 BLACKOUT_PROBE(void, ShardStep, )
 BLACKOUT_PROBE(void, ReloadBlurHold, )
+BLACKOUT_PROBE(void, SkipVideo, )
 #undef BLACKOUT_PROBE
+
+void MenuTick(X86Context& cpu, std::uint8_t*)
+{
+    const auto session = kernel::R32(retail::Game::Current.address());
+    const auto* game = session ? static_cast<const retail::Game*>(kernel::HostPtr(session)) : nullptr;
+    const bool playing = game && kernel::R32(retail::World::Current.address()) && game->State.address() != session + offsetof(retail::Game, Frontend);
+    mods::tick(playing, GetForegroundWindow() == app::Window(), playing ? game->Level : -1);
+    static thread_local ProbeSlot s_Slot;
+    // EAX already contains the guest movie delta when no provider claims the probe.
+    s_Slot.invoke("guest.probe.MenuTick", cpu);
+}

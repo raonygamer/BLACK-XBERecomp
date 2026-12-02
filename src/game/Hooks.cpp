@@ -1,13 +1,11 @@
 #include <blackout/CameraProjection.hpp>
 // Hooks for default.xbe
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <thread>
 
 #include "app/app.h"
 #include "mods/lifecycle/ModManager.hpp"
-#include <blackout/MovieCommands.hpp>
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "common/Options.hpp"
@@ -17,16 +15,11 @@
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
-#include <blackout/RetailFilmDefinition.hpp>
-#include <blackout/RetailGameState.hpp>
 #include <blackout/RetailWeaponInstance.hpp>
 #include <windows.h>
 
 using namespace kernel;
 using namespace layout;
-namespace game
-{
-}
 
 namespace d3d
 {
@@ -95,6 +88,7 @@ void StoreViewport(X86Context&, uint8_t*)
 
 // D3DDevice_GetViewportOffsetAndScale
 X86_EXTERN_FUNC(__imp__sub_0026E9C0);
+
 X86_FUNC(sub_0026E9C0)
 {
     StoreViewport(ctx, base);
@@ -124,25 +118,6 @@ void AfterCreateDevice(X86Context& ctx, uint8_t* base)
     if (!s_Started)
         StartHostThread("vertical blank", verticalBlank);
     s_Started = true;
-}
-
-// The Flash menus and HUD tick in milliseconds, 33 a call: the real ones, the part of one carried over
-void MenuTick(X86Context& ctx, uint8_t*)
-{
-    const uint32_t session = R32(s_Game);
-    const bool gameplay = session && R32(s_World) && R32(session + s_GameState) != session + s_FrontEnd;
-    mods::tick(gameplay, GetForegroundWindow() == app::Window(), gameplay ? G<uint8_t>(session + 0x2020C) : -1);
-    using clock = std::chrono::steady_clock;
-    static clock::time_point s_Last;
-    static float s_Carry;
-    auto now = clock::now();
-    const float elapsed = s_Last == clock::time_point{} ? G<float>(s_GameFrameTime) : std::chrono::duration<float>(now - s_Last).count();
-    // Allow a slow frontend frame to catch up, while bounding a resume after suspension.
-    const float limit = !gameplay && mods::service(mods::FrontendService) ? .25f : G<float>(s_GameFrameTime);
-    s_Carry += std::min(elapsed, limit) * 1000.f;
-    s_Last = now;
-    ctx.eax = uint32_t(s_Carry);
-    s_Carry -= float(ctx.eax);
 }
 
 // weapon
@@ -184,6 +159,7 @@ void LodTangent(X86Context& ctx, uint8_t*)
 // The list of the first person models, gun, arms and muzzle mesh: drawn at the viewmodel setting.
 // Wider than the game's 70 it shows parts nearer than the near plane, which are kept
 X86_EXTERN_FUNC(__imp__sub_00176F60);
+
 X86_FUNC(sub_00176F60)
 {
     uint32_t first = R32(s_Display) + s_DisplayDrawLists;
@@ -250,11 +226,13 @@ void FlashSprite(X86Context& ctx, uint8_t*)
 {
     ctx.eax = Follow(ctx.eax, Player(), true);
 }
+
 // effects that follow a locator of their owner (edi)
 void GunEffect(X86Context& ctx, uint8_t*)
 {
     ctx.eax = Follow(ctx.eax, ctx.edi, false);
 }
+
 // effects that start at one
 void GunEffectStart(X86Context& ctx, uint8_t*)
 {
@@ -283,6 +261,7 @@ constexpr uint32_t s_FromTracerB = 0x1DC4D4;
 
 // The player's muzzle matrix: moved for the two tracers that start from it
 X86_EXTERN_FUNC(__imp__sub_001D2860);
+
 X86_FUNC(sub_001D2860)
 {
     uint32_t from = R32(ctx.esp);
@@ -299,29 +278,4 @@ constexpr uint32_t s_ViewportFOV = 0x6C; // a copy of the camera's
 void ParticleView(X86Context& ctx, uint8_t*)
 {
     ctx.xmm[1].f[0] /= GameViewShare(G<float>(ctx.eax + s_ViewportFOV));
-}
-
-// The next guest instruction takes &frontend.Player from EBP. Queue the
-// request on that exact player so its tick owns stop, teardown and callbacks.
-void SkipVideo(X86Context& ctx, uint8_t*)
-{
-    auto commands = mods::service<blackout::MovieCommands>(blackout::MovieCommandsService);
-    const bool pressed = commands && commands->skipPressed();
-    auto& frontend = *static_cast<retail::FilmFrontend*>(HostPtr(ctx.ebp));
-    auto& player = frontend.Player;
-    auto film = frontend.FilmIndex;
-    bool background = retail::FilmDefinition::background(static_cast<const retail::FilmDefinition*>(HostPtr(retail::FilmDefinition::Table.address())), film);
-    if (pressed)
-        LOGI("film %u: press in state %X, flags %X", film, player.State, player.Flags);
-    if (player.Movie && player.State >= 4 && player.State <= player.Playing)
-    {
-        auto& movie = *static_cast<retail::FilmMovie*>(HostPtr(player.Movie.address()));
-        movie.FrameLength = G<float>(s_GameFrameTime);
-        movie.ClockStep = G<retail::Game>(R32(retail::Game::Current.address())).ClockStep;
-    }
-    if (background || player.State < 2 || player.State > player.Playing)
-        return;
-    auto presentation = mods::service<mods::MoviePresentation>(mods::MoviePresentationService);
-    if (pressed || (presentation && presentation->skip(player.Name, sizeof(player.Name))))
-        player.StopRequested = 1;
 }
