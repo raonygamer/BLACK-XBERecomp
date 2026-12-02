@@ -30,6 +30,7 @@
 #include "common/input/DeviceActivity.hpp"
 #include "common/input/InputCapture.hpp"
 #include "mods/lifecycle/ModManager.hpp"
+#include <blackout/InputReservation.hpp>
 
 namespace input
 {
@@ -40,8 +41,7 @@ namespace input
         HWND s_Hwnd = nullptr;
         std::atomic<int> s_Dx{ 0 };
         std::atomic<int> s_Dy{ 0 };
-        std::atomic<uint64_t> s_TakeMs{ 0 };        // TakeMouse, asked every tick in play
-        std::atomic<uint64_t> s_LastCaptureMS{ 0 }; // PressedKey
+        std::atomic<uint64_t> s_TakeMs{ 0 }; // TakeMouse, asked every tick in play
         std::atomic<bool> s_Menu{ false };
         std::map<HANDLE, blackout::PointerOrigin> s_PointerSources;
 
@@ -92,7 +92,6 @@ namespace input
         std::atomic<int> s_Wheel{ 0 };
         constexpr uint64_t s_PlayMs = 250;
         constexpr uint64_t s_TapMs = 80;
-        constexpr uint64_t s_CaptureWindowMS = 250; // PressedKey asked this recently: a key capture is up
         // The wheel binds as two keys, codes Windows leaves unassigned. A notch holds what is bound to it for one tap.
         constexpr int s_WheelUp = 0x0E;
         constexpr int s_WheelDown = 0x0F;
@@ -379,11 +378,6 @@ namespace input
             return nowMs() - s_TakeMs < s_PlayMs;
         }
 
-        bool keyCaptureUp()
-        {
-            return nowMs() - s_LastCaptureMS <= s_CaptureWindowMS;
-        }
-
         void clip()
         {
             RECT r;
@@ -403,7 +397,6 @@ namespace input
 
         int pressedKey()
         {
-            s_LastCaptureMS = nowMs();
             for (const Name& n : s_Names)
                 if (keyDown(n.Vk))
                     return n.Vk;
@@ -487,7 +480,7 @@ namespace input
         if (!inGameplay())
         {
             ClipCursor(nullptr);
-            if (!keyCaptureUp())
+            if (notch && !capturingKey())
                 s_Wheel += notch;
             return;
         }
@@ -624,7 +617,8 @@ namespace input
 
     bool capturingKey()
     {
-        return keyCaptureUp();
+        const auto reservation = mods::service<blackout::InputReservation>(blackout::InputReservationService);
+        return reservation && reservation->active();
     }
 
     const blackout::KeyboardHardware& hardware()
@@ -640,14 +634,11 @@ namespace input
 
     bool captureCancelled()
     {
-        s_LastCaptureMS = nowMs();
         return keyDown(VK_ESCAPE);
     }
 
     bool shortcut(int vk)
     {
-        if (keyCaptureUp())
-            return false;
         const int key = positionVk(vk);
         for (const auto& entry : mods::services(blackout::KeyboardShortcutPrefix))
             if (std::static_pointer_cast<const blackout::KeyboardShortcut>(entry)->press(key))

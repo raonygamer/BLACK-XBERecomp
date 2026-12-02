@@ -25,7 +25,7 @@ Acquire `blackout::ModDataService` from `<blackout/ModData.hpp>` and call `visit
 
 For settings, acquire `blackout::JSONPreferencesService` from `<blackout/JSONPreferences.hpp>`. The service stores `preferences.json` in the same directory. Pass your `ModAPI` to each call. Use `read` with a JSON Pointer to visit a value, or `merge` with a JSON Merge Patch object to update selected keys while preserving other fields. Runtime recognizes preference files from the previous UUID-based location.
 
-For settings shared with existing consumers, the typed `Preferences`, `PreferenceStrings`, `PreferenceTables`, and `PreferenceStringTable` services stage changes in memory. Call `PreferenceFile::save()` to commit them together. On bootstrap ABI 4, Runtime owns these services and stores their values in `data/mods/blackout-runtime/settings.json`. The first launch imports the previous `black.toml`, including nested tables. An existing JSON file takes precedence. Saving merges only changed keys and preserves settings belonging to absent mods. If Runtime cannot read the settings file, it logs the failure and keeps changes in memory for that session.
+For settings shared with existing consumers, the typed `Preferences`, `PreferenceStrings`, `PreferenceTables`, and `PreferenceStringTable` services stage changes in memory. Call `PreferenceFile::save()` to commit them together. Starting with bootstrap ABI 4, Runtime owns these services and stores their values in `data/mods/blackout-runtime/settings.json`. The first launch imports the previous `black.toml`, including nested tables. An existing JSON file takes precedence. Saving merges only changed keys and preserves settings belonging to absent mods. If Runtime cannot read the settings file, it logs the failure and keeps changes in memory for that session.
 
 
 ## Package identity
@@ -245,6 +245,8 @@ Copy `mod.dll` and `mod.json` into `mods/guest-example/` beside the executable a
 ## Input capture
 
 Publish a `blackout::InputCapture` from `<blackout/InputCapture.hpp>` under `input.capture.<mod-id>` to handle an overlay or alternate control mode. The host offers key presses and relative mouse movement to active providers in service-name order until one consumes the event. Keyboard rebinding has priority. Use the repeat flag to distinguish a new key press from a held key.
+
+Starting with bootstrap ABI 5, polling keyboard or controller hardware has no side effects on shortcut routing. A native binding screen can publish a `blackout::InputReservation` for its screen ID. Its callback runs on the menu thread and returns true from activation until the binding completes or is cancelled. Runtime exposes the active screen’s state through `InputReservationService` and releases it when the screen leaves.
 
 For a bindable keyboard shortcut, publish a `blackout::KeyboardShortcut` under `input.keyboard.shortcut.<mod-id>`. Its `press` callback receives the physical binding code on the first keydown after rebinding and input capture have had priority. Return true to consume the shortcut. Handling a shortcut preserves mouse capture.
 

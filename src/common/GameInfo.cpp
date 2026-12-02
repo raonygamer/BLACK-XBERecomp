@@ -67,7 +67,9 @@ namespace game
                 break;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
-                if (!input::capturingKey() && input::InputCapture::key(int(wp), (lp & s_KeyWasDown) != 0))
+                if (input::capturingKey())
+                    break;
+                if (input::InputCapture::key(int(wp), (lp & s_KeyWasDown) != 0))
                 {
                     input::releaseCursor();
                     *result = 0;
