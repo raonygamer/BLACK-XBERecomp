@@ -32,15 +32,47 @@ code_sections = [".text", "DSOUND", "WMADEC", "XMV", "XGRPH", "D3D", "XPP"]
 0x14B4F5 = ""
 0x14B559 = ""
 0x154271 = ""  # Stream path arguments: EAX mission, ECX language suffix.
+0x15ADA8 = ""
 0x15E632 = ""  # Store the translation in an accepted effect slot.
+0x16086D = ""
+0x160919 = ""
+0x169160 = ""
+0x169167 = ""
+0x1691CF = ""
+0x1691D0 = ""
+0x169368 = ""
+0x1693A2 = ""
+0x1693ED = ""
+0x1693FB = ""
+0x16A1D8 = ""
 0x16B335 = ""  # Muzzle sprite's local transform has been copied.
 0x16DF4D = ""  # Particle projection with inverse view width in XMM1.
+0x16DF94 = ""
+0x16DFFB = ""
 0x176F7A = ""  # Draw the sorted entries of a render list.
+0x17B239 = ""
+0x17B31C = ""
+0x17B3AA = ""
+0x17DAD3 = ""
 0x1BB2BA = ""  # Calculate camera zoom.
 0x1BB2D6 = ""  # Store the active weapon camera's FOV.
 0x1BD69F = ""  # Scale stick turn speed.
 0x1BD6A8 = ""  # Apply the turn to the controller.
+0x1C5655 = ""
+0x1C8427 = ""
+0x1CA65F = ""
+0x1CA677 = ""
+0x1CA69C = ""
+0x1CA6D0 = ""
+0x1CA77A = ""
+0x1CA942 = ""
+0x1CB3D1 = ""
+0x1CB465 = ""
 0x1CC672 = ""
+0x1D0FB1 = ""
+0x1D0FD6 = ""
+0x1D11AC = ""
+0x1D12C1 = ""
 0x1DCDAB = ""  # Begin targeting assistance.
 0x1DCE3B = ""  # Continue after targeting assistance.
 0x1E5FB7 = ""
@@ -325,117 +357,6 @@ call = "AfterCreateDevice"
 [[hook]]
 at = 0x16F7C6
 call = "StoreViewport"
-
-[[hook]]
-at = 0x169160
-call = "ShardTick"
-on_false = 0x169167
-
-[[hook]]
-at = 0x1691CF
-call = "ShardTick"
-on_false = 0x1691D0
-
-[[hook]]
-at = 0x169368
-call = "ShardSpinGain"
-
-[[hook]]
-at = 0x1693A2
-call = "ShardTurn"
-
-[[hook]]
-at = 0x1693ED
-call = "ShardStep"
-
-[[hook]]
-at = 0x1693FB
-call = "ShardStep"
-
-[[hook]]
-at = 0x17B239
-call = "ReloadBlur"
-on_false = 0x17B3AA
-
-[[hook]]
-at = 0x17B31C
-call = "ReloadBlurHold"
-
-[[hook]]
-at = 0x1C5655
-call = "CharacterDetail"
-
-[[hook]]
-at = 0x1C8427
-call = "DistanceShorter"
-
-[[hook]]
-at = 0x1CA677
-call = "DistanceShorter"
-
-[[hook]]
-at = 0x1D0FB1
-call = "DistanceShorter"
-
-[[hook]]
-at = 0x1CA942
-call = "DistanceShorter"
-
-[[hook]]
-at = 0x16086D
-call = "DistanceShorter"
-
-[[hook]]
-at = 0x17DAD3
-call = "DistanceShorter"
-
-[[hook]]
-at = 0x1CA69C
-call = "LimitLonger"
-
-[[hook]]
-at = 0x1D0FD6
-call = "LimitLonger"
-
-[[hook]]
-at = 0x1CA77A
-call = "LimitLonger"
-
-[[hook]]
-at = 0x1CB465
-call = "LimitLonger"
-
-[[hook]]
-at = 0x1D12C1
-call = "LimitLonger"
-
-[[hook]]
-at = 0x16DF94
-call = "LimitLonger"
-
-[[hook]]
-at = 0x15ADA8
-call = "LimitLonger"
-
-[[hook]]
-at = 0x16A1D8
-call = "DistanceShorterSquared"
-
-[[hook]]
-at = 0x1CA65F
-call = "PropLimit"
-
-[[hook]]
-at = 0x16DFFB
-call = "ParticleFade"
-
-[[hook]]
-at = 0x160919
-call = "GroundCoverFull"
-
-[[hook]]
-at = 0x1EE5EA
-call = "DrawListRoom"
 
 # src/d3d/D3D8Device.cpp
 [[hook]]
