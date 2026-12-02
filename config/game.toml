@@ -291,10 +291,6 @@ at = 0x16F7C6
 call = "StoreViewport"
 
 [[hook]]
-at = 0x20F0DE
-call = "SkipVideo"
-
-[[hook]]
 at = 0x1BB2BA
 call = "ZoomStep"
 

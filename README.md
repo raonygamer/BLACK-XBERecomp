@@ -13,7 +13,7 @@ Blackout is an unofficial PC recompilation of the original Xbox version of **BLA
 
 The host translates and executes the Xbox game and provides its Direct3D renderer. The baseline distribution includes one module, Runtime, pinned at `packages/blackout-runtime/`. Runtime provides the native Mods page, input, audio, display configuration, simulation timing, localization, UI, fonts and cinematic playback. Mod authors use its C++23 SDK. [Blackout Runtime](https://github.com/raonygamer/blackout-runtime) · [Native mod guide](docs/native-mods.md)
 
-Graphics, Gameplay, Development and Enhanced FMVs are independently installable. Blackout Mods can build each one separately or combine them into a versioned pack. Building the host requires only the baseline Runtime and your retail game input. [Blackout Mods](https://github.com/raonygamer/blackout-mods)
+Graphics, Gameplay, Development, Subtitles and Enhanced FMVs are independently installable. Blackout Mods can build each one separately or combine them into a versioned pack. Building the host requires only the baseline Runtime and your retail game input. [Blackout Mods](https://github.com/raonygamer/blackout-mods)
 
 Runtime reconstructs the two scalable menu fonts from the bitmap atlases on the player’s US game disc. Options → Interface → Text → Scalable Fonts switches back to the original bitmaps. Mods can register additional TTF or OTF faces through the public font service.
 
