@@ -1,5 +1,6 @@
 #include <blackout/OutputPass.hpp>
 #include <blackout/RasterSampling.hpp>
+#include <blackout/RenderTrace.hpp>
 #include <blackout/VideoTexture.hpp>
 #include <span>
 // The title's Direct3D 8 calls drawn with Direct3D 12
@@ -29,7 +30,6 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "app/Presentation.hpp"
@@ -163,14 +163,6 @@ namespace gpu
                 Acc += perfMs(T);
             }
         };
-
-        // F3 captures only with diag::CaptureDir set
-        bool captureOn()
-        {
-            if (diag::CaptureDir().empty())
-                LOG_FIRST(1, "capture: set XBE_CAPTURE_DIR");
-            return !diag::CaptureDir().empty();
-        }
 
         const char* s_BlitHLSL = R"(
 cbuffer B : register(b1) { float4 uvrect; float4 opts; float4 colour[3]; };
@@ -861,12 +853,7 @@ float psmain(O i) : SV_Depth {
             void uploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages, GuestExtent size, DrawConstants& c);
             void fillTextureConstants(const State& s, const DrawShaders& sh, const DrawTextures& stages, DrawConstants& c);
             void fillTexelConstants(int i, const TextureDesc& d, const DrawTextures& stages, DrawConstants& c);
-            void captureDraw(const State& s, uint32_t prim, uint32_t count, const PsoKey& k, const DrawConstants& c, const DrawTextures& stages);
-            void captureTextures(const State& s, const DrawTextures& stages);
-            void endDrawCapture(const State& s, const Assembled& a, uint32_t count, const DrawConstants& c);
-            void captureInputs(const State& s, const Assembled& a, const DrawConstants& c);
-            void captureShaders(const State& s, const Assembled& a, const DrawShaders& sh, const PixelKey& pk, const d3d::MaterialPrograms& materials);
-            void captureShader(const char* kind, uint64_t key, const std::string& src);
+            void traceDraw(const State& state, uint32_t primitive, uint32_t count, const PsoKey& pipeline, const DrawConstants& constants, const DrawTextures& stages, const Assembled& vertices);
             void setTextureViewsAndSamplers(const State& s, DrawTextures& stages);
             uint32_t ensureStageSamplers(const State& s, const DrawTextures& stages);
             void setViewportScissor(const State& s, GuestExtent guest);
@@ -889,8 +876,7 @@ float psmain(O i) : SV_Depth {
             void createGammaLUT();
             void loadSettings();
             // Present, in call order, each callee right after its caller
-            void finishCapture(const Surface& front);
-            void startCapture();
+            void advanceTrace(const Surface& front);
             void updateHDRDisplay();
             void resizeSwap();
             bool resizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space);
@@ -928,20 +914,9 @@ float psmain(O i) : SV_Depth {
             ComPtr<ID3D12Resource> shrink(ID3D12Resource* src, D3D12_RESOURCE_STATES& st, DXGI_FORMAT fmt, uint32_t w, uint32_t h, const ShrinkOptions& o = {});
             bool readBack(ID3D12Resource* res, uint32_t w, uint32_t h, std::vector<uint8_t>& out);
 
-            // a resource capSave shrinks to w x h and writes, in state *state, colour times mul
-            struct CapImage
-            {
-                ID3D12Resource* Res;
-                D3D12_RESOURCE_STATES* State;
-                DXGI_FORMAT Fmt;
-                uint32_t W;
-                uint32_t H;
-                float Mul = 1;
-            };
-
-            void capSave(const CapImage& img, const char* name);
-            void capSave(Target& t, const char* name, float mul);
-            void capStep(const Surface& rt);
+            static blackout::TraceTarget traceTarget(Target* target);
+            blackout::TraceReadback traceReadback();
+            void readTraceImage(Target& target, float scale, void* context, blackout::TraceReadback::Pixels receive);
 
             // Clear's arguments past the state
             struct ClearArgs
@@ -1016,7 +991,6 @@ float psmain(O i) : SV_Depth {
             uint64_t m_VideoSerial{}, m_LastVideoPresent{};
             std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> m_BlitPsos;
             Extension* m_Ext = nullptr;
-            // one frame capture: every draw in a text file, each target as the frame leaves it, the textures it read
             bool m_PauseRequested = false, m_PauseFlash = false, m_PauseActive = false;
             uint64_t m_PauseCanvasFrame = UINT64_MAX;
             ComPtr<ID3D12Resource> m_PauseBackground;
@@ -1039,12 +1013,7 @@ float psmain(O i) : SV_Depth {
             const blackout::FrameProgram* m_FrameProgram{};
             void copyToCanvas(ID3D12Resource* source, D3D12_RESOURCE_STATES& state, Target& canvas);
             D3D12_VIEWPORT presentationViewport() const;
-            FILE* m_Cap = nullptr;
-            std::filesystem::path m_CapDir;
-            uint32_t m_CapI = 0;
-            uint32_t m_CapRt = 0;
-            std::vector<std::array<uint32_t, 26>> m_CapLights;
-            std::unordered_set<uint64_t> m_CapSh;
+            std::shared_ptr<const blackout::RenderTrace> m_Trace;
             ComPtr<ID3D12Resource> m_Lut;
             D3D12_RESOURCE_STATES m_LutState = D3D12_RESOURCE_STATE_COPY_DEST;
             uint8_t m_Ramp[768] = {};
@@ -1653,8 +1622,8 @@ float psmain(O i) : SV_Depth {
             ID3D12Resource* from = flat(src, st);
             if (!from)
                 return false;
-            if (m_Cap)
-                fprintf(m_Cap, "%04u depth copy %08X to %08X\n", m_CapI++, src.data, dst.data);
+            if (m_Trace)
+                m_Trace->event({ blackout::TraceEventKind::DepthCopy, src.data, dst.data });
             Transition(from, *st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             Transition(dst.res.Get(), dst.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
             if (!depthPass(from, 1, cpu(m_DSVHeap.Get(), dst.view, m_DSVInc), dst.w, dst.h, ms(dst)))
@@ -2577,8 +2546,6 @@ float psmain(O i) : SV_Depth {
             return base;
         }
 
-        constexpr uint32_t s_QuadVertices = 6; // a quad drawn as two triangles
-
         DrawShaders classifyShaders(const State& s, const Assembled& a)
         {
             DrawShaders sh;
@@ -3020,110 +2987,32 @@ float psmain(O i) : SV_Depth {
             m_Cl->SetGraphicsRootConstantBufferView(1, dc.GPU);
         }
 
-        void D3D12Backend::captureTextures(const State& s, const DrawTextures& stages)
+        void D3D12Backend::traceDraw(const State& s, uint32_t primitive, uint32_t count, const PsoKey& k, const DrawConstants& c, const DrawTextures& stages, const Assembled& a)
         {
-            for (int i = 0; i < 4; i++)
+            blackout::TraceDraw draw{
+                s.rt.data, m_BoundDs ? s.zs.data : 0, primitive, count, s.vs_handle, s.ps ? s.ps->handle : 0, k.Blend, k.Src, k.Dst, k.Zen, k.Zfunc, k.Zwrite, k.Zbias, k.Zslope, k.Cull, k.Wmask, {}, a.regs, a.vertices.data(), a.vertices.size(), s.vsc.data(), s.vsc.size(), -96, c.pc, std::size(c.pc), s.light_enable, s.lights.data(), s.lights.size()
+            };
+            for (int i = 0; i < 4; ++i)
             {
-                ID3D12Resource* res = stages.Res[i];
                 TextureDesc d;
-                if (!s.textures[size_t(i)] || !Describe(s.textures[size_t(i)], d))
+                if (!s.textures[i] || !Describe(s.textures[i], d))
                     continue;
-                bool tg = m_Targets.count(targetMapKey(d.data, Format(d.format).depth));
-                fprintf(m_Cap, " | t%d %08X fmt %X %ux%u%s%s", i, d.data, d.format, d.width, d.height, tg ? " target" : "", res ? "" : " unbound");
-                const auto& sampler = s.tss[size_t(i)];
-                fprintf(m_Cap, " mips=%u min=%u mag=%u mip=%u bias=%.4g maxmip=%u aniso=%u", stages.Sv[i].ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D ? stages.Sv[i].Texture2D.MipLevels : d.levels, sampler[kTssMinFilter], sampler[kTssMagFilter], sampler[kTssMipFilter], double(bits(sampler[kTssMipLodBias])), sampler[kTssMaxMipLevel], sampler[kTssMaxAnisotropy]);
-                auto effective = stageSampler(s, i, stages, m_RasterSampling.get());
-                fprintf(m_Cap, " host-filter=%u host-aniso=%u host-bias=%.4g lod=%.4g..%.4g", unsigned(effective.Filter), effective.MaxAnisotropy, double(effective.MipLODBias), double(effective.MinLOD), double(effective.MaxLOD));
-                if (res)
+                const auto& sampler = s.tss[i];
+                const auto effective = stageSampler(s, i, stages, m_RasterSampling.get());
+                auto* resource = stages.Res[i];
+                auto& texture = draw.Textures[i];
+                texture = { true, m_Targets.contains(targetMapKey(d.data, Format(d.format).depth)), resource != nullptr,
+                            d.data, d.format, d.width, d.height, stages.Sv[i].ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D ? stages.Sv[i].Texture2D.MipLevels : d.levels,
+                            sampler[kTssMinFilter], sampler[kTssMagFilter], sampler[kTssMipFilter], sampler[kTssMaxMipLevel], sampler[kTssMaxAnisotropy], bits(sampler[kTssMipLodBias]),
+                            unsigned(effective.Filter), effective.MaxAnisotropy, effective.MipLODBias, effective.MinLOD, effective.MaxLOD };
+                if (resource)
                 {
-                    auto actual = res->GetDesc();
-                    fprintf(m_Cap, " uploaded=%llux%u", (unsigned long long)actual.Width, actual.Height);
+                    const auto description = resource->GetDesc();
+                    texture.ResourceWidth = description.Width;
+                    texture.ResourceHeight = description.Height;
                 }
             }
-        }
-
-        // s.vsc holds the 192 vertex shader constants in hardware order: D3D register + 96
-        constexpr int s_VsConstants = 192;
-        constexpr int s_VsConstantBias = 96;
-
-        void D3D12Backend::captureInputs(const State& s, const Assembled& a, const DrawConstants& c)
-        {
-            fprintf(m_Cap, "\n     verts");
-            uint32_t n = 0;
-            for (int r = 0; r < 16; r++) n += (a.regs >> r) & 1;
-            for (size_t v = 0; v < std::min<size_t>(4, n ? a.vertices.size() / (n * 4) : 0); v++)
-            {
-                fprintf(m_Cap, " [");
-                for (uint32_t k = 0; k < n * 4; k++) fprintf(m_Cap, " %g", a.vertices[v * n * 4 + k]);
-                fprintf(m_Cap, " ]");
-            }
-            for (int r = 0; r < s_VsConstants; r++)
-            {
-                const auto& v = s.vsc[r];
-                if (v[0] || v[1] || v[2] || v[3])
-                {
-                    fprintf(m_Cap, "\n     c%d %g %g %g %g", r - s_VsConstantBias, v[0], v[1], v[2], v[3]);
-                }
-            }
-            fprintf(m_Cap, "\n     pc");
-            for (size_t r = 0; r < std::size(c.pc); r++)
-            {
-                fprintf(m_Cap, " (%.3f %.3f %.3f %.3f)", c.pc[r][0], c.pc[r][1], c.pc[r][2], c.pc[r][3]);
-            }
-        }
-
-        // the draw's line: its state, then its textures
-        void D3D12Backend::captureDraw(const State& s, uint32_t prim, uint32_t count, const PsoKey& k, const DrawConstants& c, const DrawTextures& stages)
-        {
-            fprintf(m_Cap, "%04u draw rt %08X ds %08X prim %u count %u vs %08X ps %08X blend %u %X %X zen %u %X zwrite %u zbias %d %.2f cull %u cw %X c0 %.3f %.3f %.3f %.3f", m_CapI++, s.rt.data, m_BoundDs ? s.zs.data : 0, prim, count, s.vs_handle, s.ps ? s.ps->handle : 0, k.Blend, k.Src, k.Dst, k.Zen, k.Zfunc, k.Zwrite, k.Zbias, k.Zslope, k.Cull, k.Wmask, c.pc[0][0], c.pc[0][1], c.pc[0][2], c.pc[0][3]);
-            captureTextures(s, stages);
-        }
-
-        // small draws: their inputs and constants; then ends the draw's line
-        void D3D12Backend::endDrawCapture(const State& s, const Assembled& a, uint32_t count, const DrawConstants& c)
-        {
-            if (count <= s_QuadVertices)
-                captureInputs(s, a, c);
-            fputc('\n', m_Cap);
-            // Native light selection changes per object. A checkpoint alone only sees
-            // the final selection, so retain each distinct submitted local light.
-            for (unsigned slot = 0; slot < s.lights.size(); ++slot)
-            {
-                if (!(s.light_enable & (1u << slot)))
-                    continue;
-                const auto& light = s.lights[slot];
-                if (light[0] != 1 && light[0] != 2)
-                    continue;
-                if (std::find(m_CapLights.begin(), m_CapLights.end(), light) != m_CapLights.end())
-                    continue;
-                m_CapLights.push_back(light);
-                float values[26];
-                std::memcpy(values, light.data(), sizeof(values));
-                fprintf(m_Cap, "Local light %zu slot=%u draw=%u type=%u data", m_CapLights.size() - 1, slot, m_CapI - 1, light[0]);
-                for (unsigned j = 1; j < 26; ++j) fprintf(m_Cap, " %.9g", values[j]);
-                fputc('\n', m_Cap);
-            }
-        }
-
-        // each shader once, as translated
-        void D3D12Backend::captureShader(const char* kind, uint64_t key, const std::string& src)
-        {
-            if (!m_CapSh.insert(key).second)
-                return;
-            char name[48];
-            snprintf(name, sizeof(name), "%s_%016llX.hlsl", kind, (unsigned long long)key);
-            if (FILE* f = _wfopen((m_CapDir / name).c_str(), L"w"))
-            {
-                fwrite(src.data(), 1, src.size(), f);
-                fclose(f);
-            }
-            fprintf(m_Cap, "     %s\n", name);
-        }
-
-        void D3D12Backend::captureShaders(const State& s, const Assembled& a, const DrawShaders& sh, const PixelKey& pk, const d3d::MaterialPrograms& materials)
-        {
-            captureShader("vs", sh.Vkey, vertexHlsl(s, a, sh));
-            captureShader("ps", sh.Pkey, materials.shaderSource(pk));
+            m_Trace->draw(draw);
         }
 
         D3D12_SRV_DIMENSION nullViewDimension(uint8_t kind)
@@ -3268,8 +3157,8 @@ float psmain(O i) : SV_Depth {
         {
             PerfScope perf_draw{ s_Perf.Draw };
             s_Perf.Draws++;
-            if (m_Cap)
-                capStep(s.rt);
+            if (m_Trace)
+                m_Trace->target(traceReadback(), s.rt.header ? mem::VirtualFromPhysical(s.rt.data) : 0);
             if (depthCopy(s))
                 return;
             DrawEnd draw_end{ m_Ext };
@@ -3316,11 +3205,19 @@ float psmain(O i) : SV_Depth {
             DrawConstants c{};
             uploadConstants(s, sh, k, stages, size, c);
 
-            if (m_Cap)
+            if (m_Trace)
             {
-                captureDraw(s, prim, count, k, c, stages);
-                endDrawCapture(s, a, count, c);
-                captureShaders(s, a, sh, pk, materials);
+                traceDraw(s, prim, count, k, c, stages, a);
+                if (m_Trace->wantsShader(true, sh.Vkey))
+                {
+                    const auto source = vertexHlsl(s, a, sh);
+                    m_Trace->shader(true, sh.Vkey, source.data(), source.size());
+                }
+                if (m_Trace->wantsShader(false, sh.Pkey))
+                {
+                    const auto source = materials.shaderSource(pk);
+                    m_Trace->shader(false, sh.Pkey, source.data(), source.size());
+                }
             }
 
             // texture views and samplers, viewport and scissor, blend factor and stencil reference
@@ -3588,24 +3485,24 @@ float psmain(O i) : SV_Depth {
             if (flags & s_ClearForeground)
             {
                 m_ForegroundTarget = color ? s.rt.data : 0;
-                if (m_Cap)
-                    fprintf(m_Cap, "%04u HUD %s rt %08X ds %08X\n", m_CapI++, color ? "begin" : "end", s.rt.data, s.zs.data);
+                if (m_Trace)
+                    m_Trace->event({ color ? blackout::TraceEventKind::ForegroundBegin : blackout::TraceEventKind::ForegroundEnd, s.rt.data, s.zs.data });
                 return;
             }
             if (m_PauseActive)
                 return;
             if (flags & s_ClearDrawList)
             {
-                if (m_Cap)
-                    fprintf(m_Cap, "%04u draw list %u -> %u rt %08X\n", m_CapI++, m_DrawList, color, s.rt.data);
+                if (m_Trace)
+                    m_Trace->event({ blackout::TraceEventKind::DrawList, m_DrawList, s.rt.data, 0, color });
                 m_DrawList = color;
                 return;
             }
             PerfScope perf_clear{ s_Perf.Clear };
-            if (m_Cap)
+            if (m_Trace)
             {
-                capStep(s.rt);
-                fprintf(m_Cap, "%04u clear rt %08X ds %08X flags %X color %08X z %.3f\n", m_CapI++, s.rt.data, s.zs.data, flags, color, z);
+                m_Trace->target(traceReadback(), s.rt.header ? mem::VirtualFromPhysical(s.rt.data) : 0);
+                m_Trace->event({ blackout::TraceEventKind::Clear, s.rt.data, s.zs.data, flags, color, z });
             }
             Target* rt = (flags & kClearTarget) ? ensureTarget(s.rt, false) : nullptr;
             if (rt)
@@ -3796,13 +3693,8 @@ float psmain(O i) : SV_Depth {
                 return;
             PerfScope perf_copy{ s_Perf.Copy };
             Target* src_t = findTarget(src, false);
-            if (m_Cap)
-            {
-                const char* from = "memory";
-                if (src_t)
-                    from = src_t->drawn ? "target" : "idle target";
-                fprintf(m_Cap, "%04u copy %08X %s to %08X\n", m_CapI++, src.data, from, dst.data);
-            }
+            if (m_Trace)
+                m_Trace->event({ blackout::TraceEventKind::Copy, src.data, dst.data, 0, 0, 0, src_t != nullptr, src_t && src_t->drawn });
             // pixels the CPU made: the copy happens in memory, textures and targets pick it up from there
             if (!src_t || !src_t->drawn)
             {
@@ -3833,12 +3725,8 @@ float psmain(O i) : SV_Depth {
                 return;
             }
             copyByRegion(*src_t, from, *st, *dst_t, l);
-            if (m_Cap)
-            {
-                char name[32];
-                snprintf(name, sizeof(name), "%04u_copy_%08X", m_CapI, dst_t->data);
-                capSave(*dst_t, name, dst_t->range);
-            }
+            if (m_Trace)
+                m_Trace->image(traceReadback(), traceTarget(dst_t), "copy", dst_t->range);
         }
 
         // the output the window's display has: a factory made before Windows HDR was switched no longer tells
@@ -4214,33 +4102,17 @@ float psmain(O i) : SV_Depth {
             setBlitTarget(destination, m_BbW, m_BbH);
         }
 
-        void D3D12Backend::finishCapture(const Surface& front)
+        void D3D12Backend::advanceTrace(const Surface& front)
         {
-            capStep(Surface{});
-            Target* final = m_PauseActive ? &m_PauseOutput : findTarget(front, false);
-            if (final)
+            if (m_Trace)
             {
-                std::fprintf(m_Cap, "presenting %ux%u pixels (guest %ux%u)\n", final->w, final->h, final->gw, final->gh);
-                capSave(*final, "final", final->range);
+                auto* target = m_PauseActive ? &m_PauseOutput : findTarget(front, false);
+                m_Trace->end(traceReadback(), traceTarget(target));
+                m_Trace.reset();
             }
-            fclose(m_Cap);
-            m_Cap = nullptr;
-            LOGI("d3d12: frame captured to %s", m_CapDir.string().c_str());
-        }
-
-        void D3D12Backend::startCapture()
-        {
-            SYSTEMTIME tm;
-            GetLocalTime(&tm);
-            char stamp[32];
-            snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
-            std::error_code ec;
-            m_CapDir = std::filesystem::weakly_canonical(app::ExeDir() / diag::CaptureDir() / stamp, ec);
-            std::filesystem::create_directories(m_CapDir, ec);
-            m_Cap = _wfopen((m_CapDir / "frame.txt").c_str(), L"w");
-            m_CapI = m_CapRt = 0;
-            m_CapLights.clear();
-            m_CapSh.clear();
+            const bool requested = g_capture.exchange(false);
+            if (auto observer = mods::service<blackout::RenderTrace>(blackout::RenderTraceService); observer && observer->begin(m_Presents, requested))
+                m_Trace = std::move(observer);
         }
 
         // ramp_ holds the red, green and blue ramps, 256 entries each
@@ -4357,23 +4229,7 @@ float psmain(O i) : SV_Depth {
         void D3D12Backend::Present(const Surface& front)
         {
             PerfScope perf_present{ s_Perf.Present };
-            if (m_Cap)
-            {
-                finishCapture(front);
-            }
-            else if ((g_capture.exchange(false) || [](uint64_t frame)
-            {
-                static const uint64_t s_Requested = []
-                {
-                    const char* value = std::getenv("BLACK_CAPTURE_FRAME");
-                    return value ? std::strtoull(value, nullptr, 10) : 0ull;
-                }();
-                return s_Requested && frame == s_Requested;
-            }(m_Presents)) &&
-                     captureOn())
-            {
-                startCapture();
-            }
+            advanceTrace(front);
             updateHDRDisplay();
             resizeSwap();
             Target* t = ensureTarget(front, false);
@@ -4697,85 +4553,41 @@ float psmain(O i) : SV_Depth {
             return true;
         }
 
-        // BMP file and info header: byte offsets of the fields capSave writes
-        constexpr int s_BmpHeaderBytes = 54;
-        constexpr int s_BmpFileSize = 2;
-        constexpr int s_BmpPixelOffset = 10;
-        constexpr int s_BmpInfoSize = 14;
-        constexpr int s_BmpWidth = 18;
-        constexpr int s_BmpHeight = 22; // negative: rows top down
-        constexpr int s_BmpPlanes = 26;
-        constexpr int s_BmpBitCount = 28;
-        constexpr int s_BmpImageSize = 34;
-        constexpr uint32_t s_BmpInfoBytes = 40;
-
-        void D3D12Backend::capSave(const CapImage& img, const char* name)
+        blackout::TraceTarget D3D12Backend::traceTarget(Target* t)
         {
-            ComPtr<ID3D12Resource> down = shrink(img.Res, *img.State, img.Fmt, img.W, img.H, { .Mul = img.Mul });
-            std::vector<uint8_t> px;
-            if (!down || !readBack(down.Get(), img.W, img.H, px))
-                return;
-            FILE* f = _wfopen((m_CapDir / (std::string(name) + ".bmp")).c_str(), L"wb");
-            if (!f)
-                return;
-            uint8_t hd[s_BmpHeaderBytes] = { 'B', 'M' }; // BITMAPFILEHEADER and BITMAPINFOHEADER, top down 32 bit
-            auto put = [&](int o, uint32_t v)
-            {
-                std::memcpy(hd + o, &v, 4);
-            };
-            put(s_BmpFileSize, s_BmpHeaderBytes + uint32_t(px.size()));
-            put(s_BmpPixelOffset, s_BmpHeaderBytes);
-            put(s_BmpInfoSize, s_BmpInfoBytes);
-            put(s_BmpWidth, img.W);
-            put(s_BmpHeight, uint32_t(-int32_t(img.H)));
-            hd[s_BmpPlanes] = 1;
-            hd[s_BmpBitCount] = 32;
-            put(s_BmpImageSize, uint32_t(px.size()));
-            fwrite(hd, 1, s_BmpHeaderBytes, f);
-            fwrite(px.data(), 1, px.size(), f);
-            fclose(f);
+            return t ? blackout::TraceTarget{ t, t->data, t->w, t->h, t->gw, t->gh, t->range } : blackout::TraceTarget{};
         }
 
-        void D3D12Backend::capSave(Target& t, const char* name, float mul)
+        blackout::TraceReadback D3D12Backend::traceReadback()
         {
-            D3D12_RESOURCE_STATES* st;
-            ID3D12Resource* r = flat(t, st);
-            if (!r)
-                return;
-            DXGI_FORMAT fmt = t.depth ? sceneDepthSRVFormat() : t.fmt;
-            capSave({ .Res = r, .State = st, .Fmt = fmt, .W = t.gw, .H = t.gh, .Mul = mul }, name);
+            return { this, [](void* context, uint32_t address, bool depth)
+            {
+                auto& targets = static_cast<D3D12Backend*>(context)->m_Targets;
+                auto it = targets.find(targetMapKey(address, depth));
+                return traceTarget(it == targets.end() ? nullptr : &it->second);
+            }, [](void* context, const blackout::TraceTarget& target, float scale, void* receiver, blackout::TraceReadback::Pixels pixels)
+            {
+                static_cast<D3D12Backend*>(context)->readTraceImage(*static_cast<Target*>(target.Resource), scale, receiver, pixels);
+            } };
         }
 
-        // the frame moves to another target: save the one it leaves
-        void D3D12Backend::capStep(const Surface& rt)
+        void D3D12Backend::readTraceImage(Target& target, float scale, void* context, blackout::TraceReadback::Pixels receive)
         {
-            uint32_t d = rt.header ? mem::VirtualFromPhysical(rt.data) : 0;
-            if (d == m_CapRt)
+            D3D12_RESOURCE_STATES* state;
+            auto* resource = flat(target, state);
+            if (!resource)
                 return;
-            auto it = m_Targets.find(targetMapKey(m_CapRt, false));
-            if (m_CapRt && it != m_Targets.end())
-            {
-                char name[32];
-                snprintf(name, sizeof(name), "%04u_%08X", m_CapI, m_CapRt);
-                capSave(it->second, name, it->second.range);
-            }
-            auto z = m_Targets.find(targetMapKey(m_CapRt, true));
-            if (m_CapRt && z != m_Targets.end())
-            {
-                char name[32];
-                snprintf(name, sizeof(name), "%04u_%08X_z", m_CapI, m_CapRt);
-                capSave(z->second, name, 1);
-            }
-            m_CapRt = d;
+            auto format = target.depth ? sceneDepthSRVFormat() : target.fmt;
+            auto down = shrink(resource, *state, format, target.gw, target.gh, { .Mul = scale });
+            std::vector<uint8_t> pixels;
+            if (down && readBack(down.Get(), target.gw, target.gh, pixels))
+                receive(context, pixels.data(), pixels.size());
         }
 
-        void D3D12Backend::Capture(Target& t, const char* tag, float mul)
+        void D3D12Backend::Capture(Target& target, const char* tag, float scale)
         {
-            if (!m_Cap)
-                return;
-            char name[32];
-            snprintf(name, sizeof(name), "%04u_%s_%08X", m_CapI, tag, t.data);
-            capSave(t, name, mul);
+            if (m_Trace)
+                m_Trace->image(traceReadback(), traceTarget(&target), tag, scale);
         }
 
         void D3D12Backend::SetGamma(const uint8_t* ramp)

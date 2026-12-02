@@ -262,6 +262,8 @@ The window thread consults an optional `blackout::WindowCursor` provider when di
 
 ### Keyboard input for runtime providers
 
+A renderer diagnostic module can publish `blackout::RenderTrace` under `RenderTraceService`. Returning true from `begin` subscribes it for one frame. Draws expose the guest and effective sampler state, vertex and shader constants, and submitted lights. Request shader source by stage and key. Use `TraceReadback` during a callback to inspect a resident render target. Borrowed target handles, draw data and pixel buffers expire when the callback returns.
+
 On hosts using bootstrap ABI 7, Runtime Input selects the first held control from the active controller’s full-precision physical pressures. Existing consumers can continue using `GamepadSource::pressed()` or `GamepadHardware::pressed()`.
 
 On bootstrap ABI 6, Runtime processes native window messages directly. It publishes the same keyboard, pointer, text input, and gamepad services for consumers. The host supplies physical controller samples and the presented viewport dimensions.
