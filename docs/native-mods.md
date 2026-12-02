@@ -247,6 +247,8 @@ For a bindable keyboard shortcut, publish a `blackout::KeyboardShortcut` under `
 
 `BlocksGame` suppresses player input while the tool is active. `ShowsCursor` requests the window cursor. These queries can run on different threads from the event handlers, so synchronize shared state and keep the callbacks short. Individual callbacks may be null.
 
+The window thread consults an optional `blackout::WindowCursor` provider when displaying the menu pointer. Its `apply(frameHeight)` operation receives the presented viewport height in pixels. Return true after selecting the native cursor for that thread. Returning false requests the system arrow. Runtime Interface publishes this service when custom artwork is available. Keep cached cursor handles valid while displayed and release them during teardown. See `<blackout/WindowCursor.hpp>`.
+
 ### Keyboard input for runtime providers
 
 A runtime provider publishes `blackout::KeyboardPad` from `<blackout/KeyboardPad.hpp>` under `input.keyboard.pad.1` to drive the first Xbox controller port. The host merges the returned analog buttons, digital buttons and stick values with physical controller input. The provider decides how bindings, menu navigation and text entry interact. A held pause key keeps the action selected at key-down until release. This allows the same binding to open pause during gameplay and back out on a subsequent press.

@@ -12,14 +12,15 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "common/Aspect.hpp"
 #include "common/Controller.hpp"
-#include "common/Cursor.hpp"
 #include "common/Monitor.hpp"
 #include "common/MouseKeyboard.hpp"
 #include "common/Options.hpp"
 #include "common/input/InputCapture.hpp"
 #include "common/input/PortReader.hpp"
 #include "mods/lifecycle/ModManager.hpp"
+#include <blackout/WindowCursor.hpp>
 #include <imgui.h>
 
 namespace game
@@ -31,14 +32,24 @@ namespace game
         constexpr uint32_t s_HostApplyDisplay = WM_APP + 1; // main.cpp's kApplyDisplay
         constexpr intptr_t s_KeyWasDown = 1 << 30;          // WM_KEYDOWN lParam: a held key's repeat
 
-        // the panel shows the system arrow, the game's menus their own cursor, play none
-        HCURSOR windowCursor()
+        void applyWindowCursor(HWND window)
         {
-            if (input::InputCapture::showsCursor())
-                return LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
-            if (input::cursorShown())
-                return static_cast<HCURSOR>(app::cursorImage());
-            return nullptr;
+            if (!input::InputCapture::showsCursor())
+            {
+                if (!input::cursorShown())
+                {
+                    SetCursor(nullptr);
+                    return;
+                }
+                RECT rect{};
+                if (auto appearance = mods::service<blackout::WindowCursor>(blackout::WindowCursorService); appearance && GetClientRect(window, &rect))
+                {
+                    const auto bounds = game::presentationBounds(float(rect.right), float(rect.bottom), game::aspect());
+                    if (bounds.Height > 0 && appearance->apply(static_cast<std::uint32_t>(bounds.Height)))
+                        return;
+                }
+            }
+            SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
         }
 
         // the panel's keys and the mouse; F3 and the display mode stay with the host
@@ -95,7 +106,7 @@ namespace game
             case WM_SETCURSOR:
                 if (LOWORD(lp) == HTCLIENT)
                 {
-                    SetCursor(windowCursor());
+                    applyWindowCursor(static_cast<HWND>(hwnd));
                     *result = TRUE;
                     return true;
                 }
