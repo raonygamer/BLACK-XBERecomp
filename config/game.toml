@@ -12,6 +12,7 @@ code_sections = [".text", "DSOUND", "WMADEC", "XMV", "XGRPH", "D3D", "XPP"]
 
 # extra entry points
 [functions]
+0x121A9B = ""  # Submit the local movie destination and source rectangles.
 0x1407C1 = ""  # Speech language eligibility.
 0x147B09 = ""  # Bank path arguments: EDX mission, ECX language suffix.
 0x154271 = ""  # Stream path arguments: EAX mission, ECX language suffix.

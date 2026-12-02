@@ -13,8 +13,6 @@
 #include "game/Layout.hpp"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
-#include <blackout/RetailFilmDefinition.hpp>
-#include <blackout/RetailGameState.hpp>
 
 using namespace kernel;
 using namespace layout;
@@ -158,79 +156,16 @@ namespace
 // textured quads and solid quads, two corners each
 X86_EXTERN_FUNC(__imp__sub_000D6C00);
 
-namespace
-{
-
-    enum class Film
-    {
-        None,
-        Shown,
-        Logos,
-        Menu
-    };
-    Film s_Film = Film::None;
-
-    Film currentFilm()
-    {
-        auto game = R32(retail::Game::Current.address());
-        if (!game)
-            return Film::Shown;
-        auto film = G<retail::Game>(game).Frontend.FilmIndex;
-        if (retail::FilmDefinition::background(static_cast<const retail::FilmDefinition*>(HostPtr(retail::FilmDefinition::Table.address())), film))
-            return Film::Menu;
-        return film == retail::FilmDefinition::Logo ? Film::Logos : Film::Shown;
-    }
-
-    // corners are x, y pairs: x (axis 0) or y (axis 1) scaled about the middle
-    void scaleQuad(float* q, int axis, float scale)
-    {
-        float middle = (q[axis] + q[axis + 2]) / 2;
-        q[axis] = middle + (q[axis] - middle) * scale;
-        q[axis + 2] = middle + (q[axis + 2] - middle) * scale;
-    }
-
-} // namespace
-
-// The film quad covers the frame, shown as wide as the output. A menu's film stays stretched, no wider than 16:9.
-// Filled, a film is made taller about the middle so it fills the screen, top and bottom cut; else narrowed to 4:3.
-// The EA intro is always 4:3: filling cuts its text
 X86_FUNC(sub_000D6C00)
 {
     uint32_t quads = R32(ctx.esp + 8);
-    if (s_Film == Film::None && s_Inset > 0)
+    if (s_Inset > 0)
     {
         SavedUv uv(ctx, quads * 2);
         insetQuads(&G<float>(ctx.eax), uv.UV, quads);
         return emit(ctx, base, quads * 2, __imp__sub_000D6C00);
     }
-    if (s_Film == Film::None || !game::wide())
-        return emit(ctx, base, quads * 2, __imp__sub_000D6C00);
-    float* q = &G<float>(ctx.eax);
-    float saved[4] = { q[0], q[1], q[2], q[3] };
-    if (s_Film == Film::Menu)
-        scaleQuad(q, 0, std::min(1.0f, 16.0f / 9.0f / game::aspect()));
-    else
-    {
-        float horizontal = game::narrow();
-        float vertical = 1.f;
-        if (s_Film == Film::Shown)
-            if (auto presentation = mods::service<mods::MoviePresentation>(mods::MoviePresentationService))
-                horizontal = presentation->frameScale(horizontal, vertical);
-        scaleQuad(q, 0, horizontal);
-        if (vertical != 1.f)
-            scaleQuad(q, 1, vertical);
-    }
-    __imp__sub_000D6C00(ctx, base);
-    std::copy(saved, saved + 4, q);
-}
-
-X86_EXTERN_FUNC(__imp__sub_001217C0);
-
-X86_FUNC(sub_001217C0)
-{
-    s_Film = currentFilm();
-    __imp__sub_001217C0(ctx, base);
-    s_Film = Film::None;
+    emit(ctx, base, quads * 2, __imp__sub_000D6C00);
 }
 
 X86_EXTERN_FUNC(__imp__sub_000D6AA0);
