@@ -239,6 +239,12 @@ Publish a `blackout::InputCapture` from `<blackout/InputCapture.hpp>` under `inp
 
 `BlocksGame` suppresses player input while the tool is active. `ShowsCursor` requests the window cursor. These queries can run on different threads from the event handlers, so synchronize shared state and keep the callbacks short. Individual callbacks may be null.
 
+### Keyboard input for runtime providers
+
+A runtime provider publishes `blackout::KeyboardPad` from `<blackout/KeyboardPad.hpp>` under `input.keyboard.pad.1` to drive the first Xbox controller port. The host merges the returned analog buttons, digital buttons and stick values with physical controller input. The provider decides how bindings, menu navigation and text entry interact. A held pause key keeps the action selected at key-down until release. This allows the same binding to open pause during gameplay and back out on a subsequent press.
+
+The host calls `suspend()` on loss of input focus. The provider suppresses held inputs until release, reports its readiness through `ready()`, and implements `tapConfirm()` for a title-screen click. Providers that publish only `input.keyboard.bindings.1` supply remapped samples. Implement the pad service to provide the full desktop menu controls. Mods editing player bindings continue to use `blackout::KeyboardBindings`.
+
 ## Guest pointers and heap storage
 
 Include `<blackout/GAllocator.hpp>` and call `blackout::bindGuestMemory(*api)` once in `BlackoutLoad`, before publishing services. It returns false on hosts that do not expose the guest memory extension. Existing API v2 mods retain the same table prefix.

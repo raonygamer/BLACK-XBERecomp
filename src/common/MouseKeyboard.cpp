@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <blackout/KeyboardPad.hpp>
 #include <cctype>
 #include <chrono>
 #include <iterator>
@@ -37,8 +38,6 @@ namespace input
         std::atomic<int> s_Dy{ 0 };
         std::atomic<uint64_t> s_TakeMs{ 0 };        // TakeMouse, asked every tick in play
         std::atomic<uint64_t> s_LastCaptureMS{ 0 }; // PressedKey
-        std::atomic<bool> s_Settle{ false };
-        std::atomic<uint64_t> s_ConfirmUntil{ 0 };
         std::atomic<bool> s_Menu{ false };
         std::atomic<bool> s_Keyboard{ true };
         std::atomic<bool> s_Text{ false };
@@ -167,9 +166,6 @@ namespace input
             { VK_OEM_PERIOD, "Period" },
             { VK_OEM_2, "Slash" },
         };
-
-        // not bindable: in the game's menus the arrows are the dpad, Enter accepts, Backspace backs out
-        constexpr int s_Fixed[] = { VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK };
 
         // US layout scan codes of the keys that move with the layout: a bind names the US key at that position
         struct Position
@@ -366,30 +362,9 @@ namespace input
                 refreshCursor();
         }
 
-        // keys held from before the game had the input wait for release; true once none is held
-        bool updateSettle(const blackout::KeyboardBindings* bindings)
+        auto keyboardPad()
         {
-            if (!s_Settle)
-                return true;
-            if (bindings ? bindings->anyHeld() : keyDown(VK_ESCAPE))
-                return false;
-            for (int vk : s_Fixed)
-                if (keyDown(vk))
-                    return false;
-            s_Settle = false;
-            return true;
-        }
-
-        void applyPause(Pad& pad, bool pressed, bool menu)
-        {
-            static bool s_Held{}, s_Back{};
-            if (pressed && !s_Held)
-                s_Back = menu;
-            if (pressed && !s_Back)
-                pad.buttons |= 1u << 4;
-            if (pressed && s_Back && menu)
-                pad.analog[1] = 255;
-            s_Held = pressed;
+            return mods::service<blackout::KeyboardPad>(blackout::KeyboardPadService);
         }
 
     } // namespace
@@ -445,7 +420,8 @@ namespace input
     void releaseCursor()
     {
         ClipCursor(nullptr);
-        s_Settle = true;
+        if (auto pad = keyboardPad())
+            pad->suspend();
         std::lock_guard lock(s_CharsLock);
         s_CharCount = 0;
     }
@@ -467,24 +443,18 @@ namespace input
 
     void keyboard(Pad& p)
     {
+        const auto pad = keyboardPad();
         if (!active())
         {
-            s_Settle = true;
+            if (pad)
+                pad->suspend();
             return;
         }
-        auto mapping = activeMapping();
-        if (!updateSettle(mapping.get()))
-            return;
-        const bool play = inGameplay();
-        const bool menu = s_Menu;
-        const bool typing = s_Text;
-        const bool fixed_down = std::any_of(std::begin(s_Fixed), std::end(s_Fixed), keyDown);
         blackout::KeyboardSample sample{};
-        if (mapping)
-            sample = mapping->sample(play, menu, typing);
-        else
-            sample.Pause = keyDown(VK_ESCAPE);
-        applyPause(p, sample.Pause, menu);
+        if (pad)
+            sample = pad->sample(inGameplay(), s_Menu, s_Text);
+        else if (auto mapping = activeMapping())
+            sample = mapping->sample(inGameplay(), s_Menu, s_Text);
         for (std::size_t i = 0; i < std::size(sample.Analog); ++i)
             if (sample.Analog[i])
                 p.analog[i] = sample.Analog[i];
@@ -497,18 +467,7 @@ namespace input
             p.rx = sample.RX;
         if (sample.RY)
             p.ry = sample.RY;
-        // Enter, Space and Backspace act in menus only; in play they do what they are bound to, in a name they type
-        bool confirm = !play && !s_Text && (keyDown(VK_RETURN) || keyDown(VK_SPACE));
-        if (confirm || nowMs() < s_ConfirmUntil)
-            p.analog[0] = 0xFF;
-        if ((!play && !s_Text && keyDown(VK_BACK)) || (s_Menu && keyDown(VK_RBUTTON)))
-            p.analog[1] = 0xFF;
-        // the arrows, kFixed's first four, are the dpad's bits
-        if (!play)
-        {
-            for (int i = 0; i < 4; i++) p.buttons |= uint16_t(keyDown(s_Fixed[i]) << i);
-        }
-        if (fixed_down || sample.Used || sample.Pause)
+        if (sample.Used)
             setKeyboard(true);
     }
 
@@ -582,12 +541,16 @@ namespace input
 
     bool leftButton()
     {
-        return active() && !s_Settle && keyDown(VK_LBUTTON);
+        if (!active() || !keyDown(VK_LBUTTON))
+            return false;
+        const auto pad = keyboardPad();
+        return !pad || pad->ready();
     }
 
     void tapConfirm()
     {
-        s_ConfirmUntil = nowMs() + s_TapMs;
+        if (auto pad = keyboardPad())
+            pad->tapConfirm();
     }
 
     void onChar(unsigned c)
