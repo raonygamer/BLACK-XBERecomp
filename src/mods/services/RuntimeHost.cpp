@@ -115,6 +115,7 @@ namespace mods
             s_Services.publishHost(blackout::NativeStageService, &game::Stage::api());
             s_Services.publishHost(blackout::PointerInputService, &s_Pointer);
             s_Services.publishHost(blackout::KeyboardHardwareService, &input::hardware());
+            s_Services.publishHost(blackout::TextInputService, &input::textInput());
             s_Services.publishHost(blackout::PreferenceStringTableService, &settings::PreferenceStore::stringTable());
             s_Services.publishHost(blackout::PreferenceStringsService, &settings::PreferenceStore::strings());
             s_Services.publishHost(blackout::MenuGlyphsService, &game::glyphs());

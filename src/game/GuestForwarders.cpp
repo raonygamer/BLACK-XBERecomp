@@ -15,3 +15,8 @@ X86_FUNC(sub_001F37E0)
 {
     __imp__sub_001F37E0(ctx, base);
 }
+
+// Older guest DLLs import this callback in addition to the native page tick.
+__declspec(dllexport) void NameEntry(X86Context&, std::uint8_t*)
+{
+}

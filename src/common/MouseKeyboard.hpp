@@ -1,5 +1,6 @@
 #pragma once
 #include <blackout/KeyboardBindings.hpp>
+#include <blackout/TextInput.hpp>
 #include <cstddef>
 #include <string>
 
@@ -42,12 +43,10 @@ namespace input
     // the cursor in the shown frame, 0 to 1 across and down, and the left button; false while it is not shown
     bool readPointer(float& x, float& y, bool& down);
     bool cursor(float& x, float& y, bool& down);
-    int takeWheel();   // wheel notches in the menus since the last call, up positive
-    bool leftButton(); // the left mouse button held in the game window
-    void tapConfirm(); // a short press of A on the pad itself
-    // a name being typed: the keys type (OnChar) and press nothing but the arrows and pause
-    void setTextEntry(bool on); // game thread, each tick
-    void onChar(unsigned c);    // window thread, WM_CHAR
-    std::u16string takeChars(); // typed since the last call, Backspace as '\b', Enter as '\r'
+    int takeWheel();         // wheel notches in the menus since the last call, up positive
+    bool leftButton();       // the left mouse button held in the game window
+    void tapConfirm();       // a short press of A on the pad itself
+    void onChar(unsigned c); // window thread, WM_CHAR
+    const blackout::TextInput& textInput();
 
 } // namespace input

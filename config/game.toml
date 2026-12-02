@@ -560,10 +560,6 @@ call = "ExitMenu"
 at = 0x11A610
 call = "ExitMenuSounds"
 
-[[hook]]
-at = 0x12437B
-call = "NameEntry"
-
 # src/d3d/D3D8Device.cpp
 [[hook]]
 at = 0x16D850

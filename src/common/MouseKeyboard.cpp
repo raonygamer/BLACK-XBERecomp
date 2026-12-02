@@ -43,8 +43,8 @@ namespace input
         std::atomic<bool> s_Keyboard{ true };
         std::atomic<bool> s_Text{ false };
         std::mutex s_CharsLock;
-        std::u16string s_Chars; // typed, not yet taken
-        constexpr size_t s_MaxChars = 64;
+        std::array<char16_t, 64> s_Chars{};
+        std::size_t s_FirstChar{}, s_CharCount{};
         std::atomic<int> s_Wheel{ 0 };
         constexpr uint64_t s_PlayMs = 250;
         constexpr uint64_t s_TapMs = 80;
@@ -65,6 +65,7 @@ namespace input
             int Vk;
             const char* Name;
         };
+
         constexpr Name s_Names[] = {
             { VK_LBUTTON, "LMB" },
             { VK_RBUTTON, "RMB" },
@@ -176,6 +177,7 @@ namespace input
             int Vk;
             UINT Scan;
         };
+
         constexpr Position s_Positions[] = {
             { '1', 0x02 },
             { '2', 0x03 },
@@ -302,29 +304,35 @@ namespace input
         {
             return s_Hwnd && GetForegroundWindow() == s_Hwnd;
         }
+
         bool active()
         {
             return foreground() && !input::InputCapture::showsCursor();
         }
+
         bool wheel(int vk)
         {
             return vk == s_WheelUp || vk == s_WheelDown;
         }
+
         bool keyDown(int vk)
         {
             if (wheel(vk))
                 return nowMs() - s_WheelMs[vk == s_WheelDown] < s_TapMs;
             return GetAsyncKeyState(liveVk(vk)) < 0;
         }
+
         bool mouse(int vk)
         {
             bool button = vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
             return button || wheel(vk);
         }
+
         bool inGameplay()
         {
             return nowMs() - s_TakeMs < s_PlayMs;
         }
+
         bool keyCaptureUp()
         {
             return nowMs() - s_LastCaptureMS <= s_CaptureWindowMS;
@@ -438,6 +446,8 @@ namespace input
     {
         ClipCursor(nullptr);
         s_Settle = true;
+        std::lock_guard lock(s_CharsLock);
+        s_CharCount = 0;
     }
 
     bool takeMouse(float& dx, float& dy, bool aim)
@@ -530,10 +540,12 @@ namespace input
     {
         return s_Keyboard;
     }
+
     bool inMenu()
     {
         return s_Menu.load();
     }
+
     bool cursorShown()
     {
         return s_Menu && s_Keyboard;
@@ -581,27 +593,41 @@ namespace input
         s_ConfirmUntil = nowMs() + s_TapMs;
     }
 
-    void setTextEntry(bool on)
-    {
-        if (s_Text.exchange(on) == on)
-            return;
-        std::lock_guard lock(s_CharsLock);
-        s_Chars.clear();
-    }
-
     void onChar(unsigned c)
     {
-        if (!s_Text || !active() || c > 0xFFFF)
+        if (c > 0xffff || !active())
             return;
         std::lock_guard lock(s_CharsLock);
-        if (s_Chars.size() < s_MaxChars)
-            s_Chars += char16_t(c);
+        if (s_Text && s_CharCount < s_Chars.size())
+        {
+            s_Chars[(s_FirstChar + s_CharCount) % s_Chars.size()] = static_cast<char16_t>(c);
+            ++s_CharCount;
+        }
     }
 
-    std::u16string takeChars()
+    const blackout::TextInput& textInput()
     {
-        std::lock_guard lock(s_CharsLock);
-        return std::exchange(s_Chars, {});
+        static constexpr blackout::TextInput s_Input{
+            [](bool enabled)
+        {
+            if (s_Text.load() == enabled)
+                return;
+            std::lock_guard lock(s_CharsLock);
+            s_CharCount = 0;
+            s_Text.store(enabled);
+        },
+            [](char16_t* unit)
+        {
+            std::lock_guard lock(s_CharsLock);
+            if (!unit || !s_CharCount)
+                return false;
+            *unit = s_Chars[s_FirstChar];
+            s_FirstChar = (s_FirstChar + 1) % s_Chars.size();
+            --s_CharCount;
+            return true;
+        }
+        };
+        return s_Input;
     }
 
     std::string binding(size_t action)
