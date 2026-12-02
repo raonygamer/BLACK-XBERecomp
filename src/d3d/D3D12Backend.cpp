@@ -60,34 +60,6 @@ namespace gpu
     namespace
     {
 
-        // Startup-only A/B option: retain the original projection and stencil semantics.
-        bool floatSceneDepth()
-        {
-            static const bool s_Enabled = []
-            {
-                const char* value = std::getenv("BLACK_DEPTH32");
-                const bool on = value && std::strcmp(value, "0") != 0;
-                LOGR("Scene depth: %s", on ? "D32_FLOAT_S8X24 (BLACK_DEPTH32)" : "D24_UNORM_S8");
-                return on;
-            }();
-            return s_Enabled;
-        }
-
-        DXGI_FORMAT sceneDepthResourceFormat()
-        {
-            return floatSceneDepth() ? DXGI_FORMAT_R32G8X24_TYPELESS : DXGI_FORMAT_R24G8_TYPELESS;
-        }
-
-        DXGI_FORMAT sceneDepthDSVFormat()
-        {
-            return floatSceneDepth() ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : DXGI_FORMAT_D24_UNORM_S8_UINT;
-        }
-
-        DXGI_FORMAT sceneDepthSRVFormat()
-        {
-            return floatSceneDepth() ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS : DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
-        }
-
         constexpr int s_Frames = 3;
         constexpr uint64_t s_UploadSize = 64ull << 20;
         constexpr uint32_t s_SRVCount = 3 * 32768;
@@ -1430,9 +1402,9 @@ float psmain(O i) : SV_Depth {
             D3D12_CLEAR_VALUE cv{};
             if (t.depth)
             {
-                td.Format = sceneDepthResourceFormat();
+                td.Format = DXGI_FORMAT_R24G8_TYPELESS;
                 td.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-                cv.Format = sceneDepthDSVFormat();
+                cv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
                 cv.DepthStencil.Depth = 1;
                 t.state = D3D12_RESOURCE_STATE_DEPTH_WRITE;
             }
@@ -1462,7 +1434,7 @@ float psmain(O i) : SV_Depth {
             if (t.depth)
             {
                 D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
-                dv.Format = sceneDepthDSVFormat();
+                dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
                 bool ms = gpu::ms(t) > 1;
                 dv.ViewDimension = ms ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
                 m_Dev->CreateDepthStencilView(t.res.Get(), &dv, cpu(m_DSVHeap.Get(), t.view, m_DSVInc));
@@ -1548,7 +1520,7 @@ float psmain(O i) : SV_Depth {
                 HRESULT hr = m_Dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &q, sizeof(q));
                 return SUCCEEDED(hr) && q.NumQualityLevels;
             };
-            while (n > 1 && !(has(s_BGRA) && has(sceneDepthDSVFormat()))) n--;
+            while (n > 1 && !(has(s_BGRA) && has(DXGI_FORMAT_D24_UNORM_S8_UINT))) n--;
             LOGI("d3d12: MSAA %ux (asked %u)", n, want);
             return n;
         }
@@ -1656,7 +1628,7 @@ float psmain(O i) : SV_Depth {
             p.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
             p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
             p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            p.DSVFormat = sceneDepthDSVFormat();
+            p.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
             p.SampleDesc.Count = samples;
             if (FAILED(m_Dev->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&pso))))
                 return nullptr;
@@ -1674,7 +1646,7 @@ float psmain(O i) : SV_Depth {
             setFullViewport(w, h);
             uint32_t slot = allocSRVSlots(1);
             D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
-            sv.Format = sceneDepthSRVFormat();
+            sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
             sv.ViewDimension = ms ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
             sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             if (!ms)
@@ -1999,7 +1971,7 @@ float psmain(O i) : SV_Depth {
                 Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
-                dv.Format = sceneDepthDSVFormat();
+                dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
                 dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
                 // borrows the next free view without taking it, only for this recording
                 D3D12_CPU_DESCRIPTOR_HANDLE dh = cpu(m_DSVHeap.Get(), m_FreeDSV.back(), m_DSVInc);
@@ -2105,7 +2077,7 @@ float psmain(O i) : SV_Depth {
             d.PrimitiveTopologyType = topologyType(k.Topo);
             d.NumRenderTargets = k.HasRt ? 1 : 0;
             d.RTVFormats[0] = k.HasRt ? DXGI_FORMAT(k.Rtfmt) : DXGI_FORMAT_UNKNOWN;
-            d.DSVFormat = k.HasDs ? sceneDepthDSVFormat() : DXGI_FORMAT_UNKNOWN;
+            d.DSVFormat = k.HasDs ? DXGI_FORMAT_D24_UNORM_S8_UINT : DXGI_FORMAT_UNKNOWN;
             d.SampleDesc.Count = std::max(k.MSAA, 1u);
         }
 
@@ -2169,7 +2141,7 @@ float psmain(O i) : SV_Depth {
             }
             if (m_Ext)
                 m_Ext->Sampled(d, &t, 0, info);
-            sv.Format = t.depth ? sceneDepthSRVFormat() : t.fmt;
+            sv.Format = t.depth ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : t.fmt;
             // the console reads the pixels it is about to overwrite: give the draw a copy
             if (feedback)
                 return Feedback(t);
@@ -4577,7 +4549,7 @@ float psmain(O i) : SV_Depth {
             auto* resource = flat(target, state);
             if (!resource)
                 return;
-            auto format = target.depth ? sceneDepthSRVFormat() : target.fmt;
+            auto format = target.depth ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : target.fmt;
             auto down = shrink(resource, *state, format, target.gw, target.gh, { .Mul = scale });
             std::vector<uint8_t> pixels;
             if (down && readBack(down.Get(), target.gw, target.gh, pixels))
