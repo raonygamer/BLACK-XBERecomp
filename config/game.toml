@@ -20,7 +20,15 @@ code_sections = [".text", "DSOUND", "WMADEC", "XMV", "XGRPH", "D3D", "XPP"]
 0x16B335 = ""  # Muzzle sprite's local transform has been copied.
 0x16DF4D = ""  # Particle projection with inverse view width in XMM1.
 0x176F7A = ""  # Draw the sorted entries of a render list.
+0x1BB2BA = ""  # Calculate camera zoom.
 0x1BB2D6 = ""  # Store the active weapon camera's FOV.
+0x1BD69F = ""  # Scale stick turn speed.
+0x1BD6A8 = ""  # Apply the turn to the controller.
+0x1DCDAB = ""  # Begin targeting assistance.
+0x1DCE3B = ""  # Continue after targeting assistance.
+0x1EC903 = ""  # Update the aim latch.
+0x1ECE64 = ""  # Begin controller aim assistance.
+0x1ECF48 = ""  # Continue after controller aim assistance.
 0x2034D6 = ""  # Camera tangent has been calculated.
 
 # functions the host replaces or calls by name, 0 where the image has none
@@ -298,10 +306,6 @@ at = 0x16F7C6
 call = "StoreViewport"
 
 [[hook]]
-at = 0x1BB2BA
-call = "ZoomStep"
-
-[[hook]]
 at = 0x1E5FB7
 call = "RecoilDecay"
 
@@ -486,34 +490,10 @@ call = "GroundCoverFull"
 at = 0x1EE5EA
 call = "DrawListRoom"
 
-# Guest camera instruction probes
-[[hook]]
-at = 0x1BD6A8
-call = "MouseLook"
-
-[[hook]]
-at = 0x1ECE64
-call = "AimAssist"
-on_false = 0x1ECF48
-
-[[hook]]
-at = 0x1DCDAB
-call = "AimAssist"
-on_false = 0x1DCE3B
-
-[[hook]]
-at = 0x1EC903
-call = "HoldAim"
-
 # src/d3d/D3D8Device.cpp
 [[hook]]
 at = 0x16D850
 call = "EndImmediate"
-
-# Guest stick speed before zoom and frame time
-[[hook]]
-at = 0x1BD69F
-call = "StickLook"
 
 # src/game/Hooks.cpp, the 0.8 step of the move speed
 [[hook]]
