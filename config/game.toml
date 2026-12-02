@@ -15,6 +15,12 @@ code_sections = [".text", "DSOUND", "WMADEC", "XMV", "XGRPH", "D3D", "XPP"]
 0x1407C1 = ""  # Speech language eligibility.
 0x147B09 = ""  # Bank path arguments: EDX mission, ECX language suffix.
 0x154271 = ""  # Stream path arguments: EAX mission, ECX language suffix.
+0x15E632 = ""  # Store the translation in an accepted effect slot.
+0x16B335 = ""  # Muzzle sprite's local transform has been copied.
+0x16DF4D = ""  # Particle projection with inverse view width in XMM1.
+0x176F7A = ""  # Draw the sorted entries of a render list.
+0x1BB2D6 = ""  # Store the active weapon camera's FOV.
+0x2034D6 = ""  # Camera tangent has been calculated.
 
 # functions the host replaces or calls by name, 0 where the image has none
 [symbols]
@@ -295,30 +301,6 @@ at = 0x1BB2BA
 call = "ZoomStep"
 
 [[hook]]
-at = 0x1BB2D6
-call = "FieldOfView"
-
-[[hook]]
-at = 0x2034D6
-call = "LodTangent"
-
-[[hook]]
-at = 0x16B312
-call = "FlashSprite"
-
-[[hook]]
-at = 0x176C6E
-call = "GunEffect"
-
-[[hook]]
-at = 0x162A20
-call = "GunEffectStart"
-
-[[hook]]
-at = 0x1E285F
-call = "TracerStart"
-
-[[hook]]
 at = 0x1E5FB7
 call = "RecoilDecay"
 
@@ -490,10 +472,6 @@ call = "DistanceShorterSquared"
 [[hook]]
 at = 0x1CA65F
 call = "PropLimit"
-
-[[hook]]
-at = 0x16DF4D
-call = "ParticleView"
 
 [[hook]]
 at = 0x16DFFB

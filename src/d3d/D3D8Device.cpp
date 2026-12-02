@@ -16,7 +16,6 @@
 #include "d3d/GuestResources.hpp"
 #include "d3d/MaterialPrograms.hpp"
 #include "d3d/RenderMarkers.hpp"
-#include "game/Layout.hpp"
 #include "gpu/backend.h"
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
@@ -259,8 +258,7 @@ namespace d3d
             return f == 0x2C || f == 0x30 ? 65535.0f : 16777215.0f;
         }
 
-        float s_ViewScale = 1.0f;
-        float s_NearDepth = 0.0f;
+        blackout::RasterView s_View{};
 
         // c-38 and c-37 hold the viewport scale and offset, as D3D_GetViewportOffsetAndScale computes them.
         // The scale's unused w carries NearDepth's plane to the host shaders
@@ -273,8 +271,8 @@ namespace d3d
             s_State.zscale = zScale(s_State.zs);
             float hw = v.w * 0.5f;
             float hh = v.h * 0.5f;
-            s_State.vsc[s_ViewportScale] = { hw * s_ViewScale, -hh * s_ViewScale, (v.max_z - v.min_z) * s_State.zscale,
-                                             s_NearDepth };
+            s_State.vsc[s_ViewportScale] = { hw * s_View.ScaleXY, -hh * s_View.ScaleXY, (v.max_z - v.min_z) * s_State.zscale,
+                                             s_View.NearDepth };
             float x = v.x + s_State.ss_offset_x + hw;
             float y = v.y + s_State.ss_offset_y + hh;
             s_State.vsc[s_ViewportOffset] = { x, y, v.min_z * s_State.zscale, 0 };
@@ -318,27 +316,16 @@ namespace d3d
         return s_Lock;
     }
 
-    // draws grow about the viewport's centre, depth stays
-    void viewScale(float xy)
+    blackout::RasterView exchangeView(blackout::RasterView view)
     {
-        std::lock_guard<std::recursive_mutex> lock(s_Lock);
-        s_ViewScale = xy;
-        updateViewportConstants();
-    }
-
-    // draws keep what lies nearer than the plane at this view depth (0 off), in order, in front of what lies past it
-    void nearDepth(float plane)
-    {
-        std::lock_guard<std::recursive_mutex> lock(s_Lock);
-        s_NearDepth = plane;
-        updateViewportConstants();
-    }
-
-    void drawList(uint32_t index)
-    {
-        std::lock_guard<std::recursive_mutex> lock(s_Lock);
-        if (s_Backend)
-            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearDrawList, index, 0, 0);
+        std::lock_guard lock(s_Lock);
+        const auto previous = s_View;
+        s_View = view;
+        if (view.ScaleXY != previous.ScaleXY || view.NearDepth != previous.NearDepth)
+            updateViewportConstants();
+        if (s_Backend && view.Group != previous.Group)
+            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearDrawList, view.Group, 0, 0);
+        return previous;
     }
 
     void hud(bool enabled)

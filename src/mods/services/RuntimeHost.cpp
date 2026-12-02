@@ -118,6 +118,8 @@ namespace mods
             s_Services.publishHost(blackout::ContiguousMemoryService, &s_Memory);
             s_Services.publishHost(blackout::DiscReaderService, &GameDisc::reader());
             s_Services.publishHost(blackout::DiscFilesService, &GameDisc::service());
+            static constexpr blackout::RasterViews s_Views{ d3d::exchangeView };
+            s_Services.publishHost(blackout::RasterViewsService, &s_Views);
             static constexpr blackout::SceneSnapshot s_Snapshot{ d3d::pauseScene };
             s_Services.publishHost(blackout::SceneSnapshotService, &s_Snapshot);
             static constexpr blackout::WindowPointer s_WindowPointer{ input::setMenu, input::cursor, input::takeWheel };

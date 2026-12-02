@@ -1,4 +1,5 @@
 #pragma once
+#include <blackout/RasterView.hpp>
 #include <cstdint>
 
 namespace gpu
@@ -11,7 +12,7 @@ namespace gpu
 
 namespace d3d
 {
-    void drawList(uint32_t index);
+    blackout::RasterView exchangeView(blackout::RasterView view);
     void hud(bool enabled);
     void pauseScene(bool enabled);
     void flashOverlay(bool enabled);

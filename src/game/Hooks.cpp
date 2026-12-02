@@ -1,32 +1,17 @@
-#include <blackout/CameraProjection.hpp>
 // Hooks for default.xbe
 #include <chrono>
-#include <cmath>
 #include <thread>
 
 #include "app/app.h"
-#include "mods/lifecycle/ModManager.hpp"
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
-#include "common/Options.hpp"
 #include "common/Playback.hpp"
-#include "core/input.h"
-#include "d3d/RenderMarkers.hpp"
-#include "game/Layout.hpp"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
-#include <blackout/RetailWeaponInstance.hpp>
 #include <windows.h>
 
 using namespace kernel;
-using namespace layout;
-
-namespace d3d
-{
-    void viewScale(float xy);
-    void nearDepth(float plane);
-}
 
 namespace
 {
@@ -119,164 +104,4 @@ void AfterCreateDevice(X86Context& ctx, uint8_t* base)
     if (!s_Started)
         StartHostThread("vertical blank", verticalBlank);
     s_Started = true;
-}
-
-// weapon
-constexpr uint32_t s_WeaponOwner = 0xF0;
-// player
-constexpr uint32_t s_PlayerForward = 0xF0;
-constexpr uint32_t s_PlayerEye = 0x100;
-static thread_local blackout::Projection s_Projection{};
-
-void FieldOfView(X86Context& ctx, uint8_t*)
-{
-    auto& fov = ctx.xmm[1].f[0];
-    s_Projection = { fov };
-    if (auto modifier = mods::service<blackout::CameraProjection>(blackout::CameraProjectionService))
-    {
-        const auto& weapon = *static_cast<const retail::WeaponInstance*>(HostPtr(ctx.ecx));
-        const auto optics = weapon.Optics.address();
-        float aimedZoom = optics ? static_cast<const retail::WeaponOptics*>(HostPtr(optics))->Zoom : 1.f;
-        modifier->transform(ctx.xmm[0].f[0], aimedZoom, s_Projection);
-        fov = s_Projection.FieldOfView;
-    }
-}
-
-constexpr uint32_t s_CameraFOV = 0x750;
-constexpr uint32_t s_CameraTangent = 0x16A0;
-
-static float GameViewShare(float fov)
-{
-    return fov == s_Projection.FieldOfView ? s_Projection.CullingScale : 1.f;
-}
-
-// LOD, draw distance and particle count compares scale with the camera's tangent (ebx camera): they keep the
-// game's own view, a wider one drops models and effects in front of the player
-void LodTangent(X86Context& ctx, uint8_t*)
-{
-    G<float>(ctx.ebx + s_CameraTangent) *= GameViewShare(G<float>(ctx.ebx + s_CameraFOV));
-}
-
-// The list of the first person models, gun, arms and muzzle mesh: drawn at the viewmodel setting.
-// Wider than the game's 70 it shows parts nearer than the near plane, which are kept
-X86_EXTERN_FUNC(__imp__sub_00176F60);
-
-X86_FUNC(sub_00176F60)
-{
-    uint32_t first = R32(s_Display) + s_DisplayDrawLists;
-    uint32_t index = ctx.esi >= first && (ctx.esi - first) % s_DrawListSize == 0 ? (ctx.esi - first) / s_DrawListSize : UINT32_MAX;
-    static thread_local uint32_t s_CurrentList = UINT32_MAX;
-    uint32_t previous_list = s_CurrentList;
-    s_CurrentList = index;
-    d3d::drawList(index);
-    bool list = index == s_GunDrawList;
-    bool scale = list && s_Projection.ModelScale != 1;
-    bool keep_near = list && s_Projection.ModelNearPlane > 0;
-    if (scale)
-        d3d::viewScale(s_Projection.ModelScale);
-    if (keep_near)
-        d3d::nearDepth(s_Projection.ModelNearPlane);
-    __imp__sub_00176F60(ctx, base);
-    if (scale)
-        d3d::viewScale(1);
-    if (keep_near)
-        d3d::nearDepth(0);
-    s_CurrentList = previous_list;
-    d3d::drawList(previous_list);
-}
-
-static uint32_t Player()
-{
-    return R32(s_World) + s_WorldPlayer;
-}
-
-// What sits on the gun follows its picture: across the player's view a point or an axis grows by the same share,
-// its depth stays
-static void OnGun(uint32_t at, bool point)
-{
-    float* v = &G<float>(at);
-    const float* forward = &G<float>(Player() + s_PlayerForward);
-    const float* eye = &G<float>(Player() + s_PlayerEye);
-    float d[3];
-    float depth = 0;
-    for (int i = 0; i < 3; i++)
-    {
-        d[i] = v[i] - (point ? eye[i] : 0);
-        depth += d[i] * forward[i];
-    }
-    for (int i = 0; i < 3; i++) v[i] += (s_Projection.ModelScale - 1) * (d[i] - forward[i] * depth);
-}
-
-constexpr uint32_t s_MatrixPosition = 48; // the last of a matrix's four rows
-
-// A locator's matrix moved onto the gun's picture, as a copy: the game's own stays where bullets start
-static uint32_t Follow(uint32_t matrix, uint32_t owner, bool axes)
-{
-    if (s_Projection.ModelScale == 1 || matrix == 0x5655C0 || owner != Player())
-        return matrix;
-    static uint32_t s_Copy = mem::AllocSystem(64, 16);
-    std::memcpy(HostPtr(s_Copy), HostPtr(matrix), 64);
-    for (uint32_t row = axes ? 0 : s_MatrixPosition; row < 64; row += 16) OnGun(s_Copy + row, row == s_MatrixPosition);
-    return s_Copy;
-}
-
-constexpr uint32_t s_EffectOwner = 0x44;
-
-// the muzzle flash sprite, drawn with the matrix
-void FlashSprite(X86Context& ctx, uint8_t*)
-{
-    ctx.eax = Follow(ctx.eax, Player(), true);
-}
-
-// effects that follow a locator of their owner (edi)
-void GunEffect(X86Context& ctx, uint8_t*)
-{
-    ctx.eax = Follow(ctx.eax, ctx.edi, false);
-}
-
-// effects that start at one
-void GunEffectStart(X86Context& ctx, uint8_t*)
-{
-    ctx.edx = Follow(ctx.edx, R32(ctx.ebx + s_EffectOwner), false);
-}
-
-// bullet and its shot
-constexpr uint32_t s_BulletShot = 0x70;
-constexpr uint32_t s_ShotWeapon = 4;
-
-// esi a bullet that missed, eax where its tracer starts
-void TracerStart(X86Context& ctx, uint8_t*)
-{
-    uint32_t shot = R32(ctx.esi + s_BulletShot);
-    uint32_t weapon = shot ? R32(shot + s_ShotWeapon) : 0;
-    if (s_Projection.ModelScale == 1 || !weapon || R32(weapon + s_WeaponOwner) != Player())
-        return;
-    static uint32_t s_Copy = mem::AllocSystem(16, 16);
-    std::memcpy(HostPtr(s_Copy), HostPtr(ctx.eax), 16);
-    ctx.eax = s_Copy;
-    OnGun(s_Copy, true);
-}
-
-constexpr uint32_t s_FromTracerA = 0x1DBAAB; // return addresses of the two tracers
-constexpr uint32_t s_FromTracerB = 0x1DC4D4;
-
-// The player's muzzle matrix: moved for the two tracers that start from it
-X86_EXTERN_FUNC(__imp__sub_001D2860);
-
-X86_FUNC(sub_001D2860)
-{
-    uint32_t from = R32(ctx.esp);
-    uint32_t out = R32(ctx.esp + 4);
-    __imp__sub_001D2860(ctx, base);
-    if (s_Projection.ModelScale != 1 && (from == s_FromTracerA || from == s_FromTracerB))
-        OnGun(out + s_MatrixPosition, true);
-}
-
-constexpr uint32_t s_ViewportFOV = 0x6C; // a copy of the camera's
-
-// eax the viewport, xmm1 one over its view window width: particle fades scale with it. A wide view ends the
-// fade in before the 0.08 near plane and smoke, fire and trails go
-void ParticleView(X86Context& ctx, uint8_t*)
-{
-    ctx.xmm[1].f[0] /= GameViewShare(G<float>(ctx.eax + s_ViewportFOV));
 }
