@@ -22,6 +22,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "app/BuildProcesses.hpp"
 #include "app/app.h"
 #include "core/input.h"
 #include "core/log.h"
@@ -300,85 +301,8 @@ namespace app
             return std::clamp<size_t>(std::min(by_memory, by_cpu), 1, MAXIMUM_WAIT_OBJECTS);
         }
 
-        // starts and waits on the build's processes; closing the job, or this process ending, ends them all
-        class Processes
-        {
-        public:
-            Processes()
-            {
-                m_Job = CreateJobObjectW(nullptr, nullptr);
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
-                limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                SetInformationJobObject(m_Job, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
-                SECURITY_ATTRIBUTES inherit{ sizeof(inherit), nullptr, TRUE };
-                DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-                DWORD attributes = FILE_ATTRIBUTE_NORMAL;
-                m_Log = CreateFileW(compileLog().c_str(), FILE_APPEND_DATA, share, &inherit, CREATE_ALWAYS, attributes, nullptr);
-            }
-
-            ~Processes()
-            {
-                CloseHandle(m_Job);
-                if (m_Log != INVALID_HANDLE_VALUE)
-                    CloseHandle(m_Log);
-            }
-
-            // null when it did not start; its output goes to logs\compile.log
-            HANDLE start(std::wstring command, const fs::path& dir)
-            {
-                STARTUPINFOW si{ sizeof(si) };
-                si.dwFlags = STARTF_USESTDHANDLES;
-                si.hStdOutput = m_Log;
-                si.hStdError = m_Log;
-                PROCESS_INFORMATION pi{};
-                DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS;
-                if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, flags, nullptr, dir.c_str(), &si, &pi))
-                {
-                    LOGE("game code: could not start %ls (%lu)", command.c_str(), GetLastError());
-                    return nullptr;
-                }
-                AssignProcessToJobObject(m_Job, pi.hProcess);
-                ResumeThread(pi.hThread);
-                CloseHandle(pi.hThread);
-                return pi.hProcess;
-            }
-
-            // closes the process; 0 when it exited cleanly
-            static DWORD exitCode(HANDLE process)
-            {
-                DWORD code = 1;
-                GetExitCodeProcess(process, &code);
-                CloseHandle(process);
-                return code;
-            }
-
-            static bool succeeded(HANDLE process)
-            {
-                return exitCode(process) == 0;
-            }
-
-            // false when cancelled, which ends every process of the build
-            bool waitAll(std::vector<HANDLE>& processes)
-            {
-                while (WaitForMultipleObjects(DWORD(processes.size()), processes.data(), TRUE, 250) == WAIT_TIMEOUT)
-                    if (s_Progress.Cancel)
-                        return cancel();
-                return true;
-            }
-
-            bool cancel()
-            {
-                TerminateJobObject(m_Job, 1);
-                return false;
-            }
-
-        private:
-            HANDLE m_Job = nullptr;
-            HANDLE m_Log = INVALID_HANDLE_VALUE;
-        };
-
         // xbe_recomp writes each image's C++ into its work folder, the images side by side
-        bool translate(std::vector<Target>& targets, Processes& run)
+        bool translate(std::vector<Target>& targets, BuildProcesses& run)
         {
             std::vector<HANDLE> processes;
             for (Target& target : targets)
@@ -393,14 +317,14 @@ namespace app
                     return recordFailure(L"xbe_recomp.exe could not be started.");
                 processes.push_back(process);
             }
-            if (!run.waitAll(processes))
+            if (!run.waitAll(processes, s_Progress.Cancel))
                 return false;
             bool ok = true;
             constexpr DWORD kDllNotFound = 0xC0000135; // STATUS_DLL_NOT_FOUND, the process never started
             const wchar_t* missing_runtime = L"xbe_recomp.exe needs msvcp140.dll and vcruntime140.dll beside it in the compiler folder. Extract the whole release again, then start the game.";
             for (size_t i = 0; i < processes.size(); i++)
             {
-                DWORD code = Processes::exitCode(processes[i]);
+                DWORD code = run.finish(processes[i]);
                 const std::string& xbe = targets[i].Image->XBE;
                 if (code == kDllNotFound)
                     ok = recordFailure(missing_runtime);
@@ -419,10 +343,10 @@ namespace app
         }
 
         // an object is written beside its final name and moved there once whole
-        bool finishJob(const Job& job, HANDLE process)
+        bool finishJob(const Job& job, DWORD exitCode)
         {
             std::wstring name = job.Source.parent_path().filename().wstring() + L"\\" + job.Source.filename().wstring();
-            if (!Processes::succeeded(process))
+            if (exitCode != 0)
                 return recordFailure(L"Compiling " + name + L" failed.");
             fs::path temp = job.Object;
             temp += ".tmp";
@@ -436,7 +360,7 @@ namespace app
         }
 
         // the biggest files first, as many at once as Slots allows
-        bool compile(std::vector<Job>& jobs, Processes& run)
+        bool compile(std::vector<Job>& jobs, BuildProcesses& run)
         {
             std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b)
             {
@@ -455,30 +379,32 @@ namespace app
             size_t next = 0;
             while (next < jobs.size() || !running.empty())
             {
+                if (s_Progress.Cancel)
+                    return false;
                 for (; running.size() < slots && next < jobs.size(); next++)
                 {
                     HANDLE process = run.start(compileCommand(jobs[next]), jobs[next].Source.parent_path());
                     if (!process)
                     {
                         recordFailure(L"clang.exe could not be started.");
-                        return run.cancel();
+                        return false;
                     }
                     running.push_back(process);
                     running_jobs.push_back(&jobs[next]);
                 }
                 DWORD wait = WaitForMultipleObjects(DWORD(running.size()), running.data(), FALSE, 250);
                 if (s_Progress.Cancel)
-                    return run.cancel();
+                    return false;
                 if (wait == WAIT_TIMEOUT)
                     continue;
                 size_t done = wait - WAIT_OBJECT_0;
                 if (done >= running.size())
                 {
                     recordFailure(L"Waiting on the compilers failed.");
-                    return run.cancel();
+                    return false;
                 }
-                if (!finishJob(*running_jobs[done], running[done]))
-                    return run.cancel();
+                if (!finishJob(*running_jobs[done], run.finish(running[done])))
+                    return false;
                 running.erase(running.begin() + done);
                 running_jobs.erase(running_jobs.begin() + done);
             }
@@ -486,32 +412,51 @@ namespace app
         }
 
         // lld links the objects against the executable's exports into the DLL, then the stamp says what it was built from
-        bool link(const Target& target, Processes& run)
+        bool link(const Target& target, BuildProcesses& run)
         {
             const Image& image = *target.Image;
             fs::path work = workDir(image);
             std::wstring command = quote(compilerDir() / "lld-link.exe") + L" " + s_LinkFlags + L" /def:exports.def";
-            command += L" /implib:code.lib /out:" + quote(codeDll(image));
+            const auto output = codeDll(image);
+            const fs::path pending = output.wstring() + L".tmp";
+            command += L" /implib:code.lib /out:" + quote(pending);
             command += L" " + quote(compilerDir() / (image.Exe + L".lib")) + L" x86_func_mapping.obj";
             for (uint32_t i = 0; i < partitionCount(image); i++) command += L" x86_recomp." + std::to_wstring(i) + L".obj";
             std::wstring dll = codeDll(image).filename().wstring();
             std::vector<HANDLE> process{ run.start(command, work) };
             if (!process[0])
                 return recordFailure(L"lld-link.exe could not be started.");
-            if (!run.waitAll(process))
+            if (!run.waitAll(process, s_Progress.Cancel))
                 return false;
-            if (!Processes::succeeded(process[0]))
+            if (run.finish(process[0]) != 0)
             {
                 std::wstring hint = L" If the game is already running, close it, then start it again.";
                 return recordFailure(L"Linking " + dll + L" failed." + hint);
             }
-            std::ofstream(stampFile(image)) << target.Stamp << "\n";
+            // An interrupted publish must never pair a new DLL with the previous image’s stamp.
+            const auto stamp = stampFile(image);
+            const fs::path pendingStamp = stamp.wstring() + L".tmp";
+            std::ofstream next(pendingStamp);
+            next << target.Stamp << '\n';
+            next.close();
+            if (!next)
+                return recordFailure(L"Writing the game code build stamp failed.");
+            std::ofstream invalid(stamp, std::ios::trunc);
+            invalid.close();
+            if (!invalid)
+                return recordFailure(L"Updating the game code build stamp failed.");
+            if (!MoveFileExW(pending.c_str(), output.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                return recordFailure(L"Installing " + dll + L" failed. Close any running copy of the game and retry.");
+            if (!MoveFileExW(pendingStamp.c_str(), stamp.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                return recordFailure(L"Installing the game code build stamp failed.");
             return true;
         }
 
         bool build(std::vector<Target>& targets)
         {
-            Processes run;
+            BuildProcesses run(compileLog());
+            if (!run.ready())
+                return recordFailure(L"The compiler job or compile log could not be opened.");
             if (!translate(targets, run))
                 return false;
             std::vector<Job> jobs;
