@@ -1,13 +1,8 @@
-#include <blackout/MenuSurface.hpp>
-// Button legends on keyboard and mouse: a menu prompt's icon goes and its text leads with the key, "(ENTER) confirm".
-// Texts naming the pad's buttons name the keys, a hint in play the key bound to its button. A change of device sets
-// the texts on screen again. Texts naming the console name the PC, whatever the device.
 #include <algorithm>
+#include <blackout/MenuSurface.hpp>
 #include <cstdio>
-#include <cstring>
 #include <mutex>
 #include <string>
-#include <string_view>
 #include <unordered_map>
 
 #include "common/Controller.hpp"
@@ -26,11 +21,6 @@ namespace
 {
 
     constexpr uint32_t s_ResetTexts = 0xECA90; // every text on screen is made again from its string
-    // string ids
-    constexpr uint32_t s_Confirm = 0xE0CA7C5F;
-    constexpr uint32_t s_Back = 0x64199B75;
-    constexpr uint32_t s_Backspace = 0x32D594BD;
-    constexpr uint32_t s_PressStart[] = { 0x2FCCE936, 0x905E4EE0, 0x661A3A37 };
     // a hint's "PRESS (A) :" strings, in the order the keyboard numbers the pad: A B X Y black white, the triggers,
     // dpad up down left right, start, back, the thumbs
     constexpr uint32_t s_Buttons[] = { 0x53773143, 0xCA7E60F9, 0x371C9983, 0x401BA915, 0x1C8B6988, 0xD7C11E04,
@@ -43,55 +33,8 @@ namespace
     constexpr int s_PickupButtons[] = { 3, 0, 1, 2 };
     constexpr uint32_t s_KeySize = 16;
 
-    void replace(std::string& text, std::string_view from, std::string_view to)
-    {
-        for (size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size())
-            text.replace(at, from.size(), to);
-    }
-
-    // the console in each language's wording, a phrase before its words: each is only in its own language
-    constexpr std::string_view s_ConsoleWords[][2] = {
-        { "XBOX CONSOLE", "PC" },
-        { "XBOX HARD DISK", "HARD DISK" },
-        { "la console Xbox", "le PC" },
-        { "disque dur Xbox", "disque dur" },
-        { "La Xbox", "Le PC" },
-        { "DIE XBOX-KONSOLE", "DEN PC" },
-        { "DIE XBOX-FESTPLATTE", "DIE FESTPLATTE" },
-        { "DIE XBOX HAT", "DER PC HAT" },
-        { "disco rigido di Xbox", "disco rigido" },
-        { "spegnere Xbox", "spegnere il PC" },
-        { "Xbox non", "Il PC non" },
-        { "LA CONSOLA XBOX", "EL PC" },
-        { "DISCO DE MEMORIA DE XBOX", "DISCO DE MEMORIA" },
-        { "XBOX NO TIENE", "EL PC NO TIENE" },
-        { "XBOX", "PC" },
-        { "Xbox", "PC" },
-    };
-
-    // a string as this PC words it, on the keyboard with its keys; empty when it stays
-    std::string wording(uint32_t id, const std::string& pad, bool keyboard)
-    {
-        std::string text = pad;
-        for (const auto& [from, to] : s_ConsoleWords) replace(text, from, to);
-        if ((keyboard || mods::service("input.prompts.1")) && std::find(std::begin(s_PressStart), std::end(s_PressStart), id) != std::end(s_PressStart))
-        {
-            const char* start = keyboard ? "ENTER" : controller::physicalButton(12).Label;
-            replace(text, "start", start);
-            replace(text, "START", start);
-        }
-        else if (keyboard)
-        {
-            // the font's A and B button glyphs
-            replace(text, "\xC2\xB2", "ENTER");
-            replace(text, "\xC2\xB9", "ESC");
-        }
-        return text == pad ? std::string() : text;
-    }
-
     std::mutex s_Lock;
-    // string id, and in bit 0 the keyboard, to its wording in guest memory, 0 for none
-    std::unordered_map<uint64_t, uint32_t> s_Wordings;
+    std::unordered_map<uint64_t, uint32_t> s_Hints;
 
     // a prompt is a clip of a "Button" icon and a "Text": on the keyboard the icon goes and the text takes its place
     int legend(uint32_t prompt, uint32_t text)
@@ -180,31 +123,24 @@ X86_FUNC(sub_001F3A80)
     }
     if (!ctx.eax)
         return;
-    bool keyboard = input::keyboardActive();
+    const auto* button = std::find(std::begin(s_Buttons), std::end(s_Buttons), id);
+    if (button == std::end(s_Buttons) || !mods::service("input.prompts.1"))
+        return;
+    const bool keyboard = input::keyboardActive();
+    const int action = int(button - s_Buttons);
+    std::string key = keyboard ? input::buttonKey(action) : controller::button(action).Label;
+    if (key.empty())
+        return;
+    const auto art = keyboard ? prompts::key(key) : prompts::find(controller::button(action).Icon);
+    if (art)
+        key = prompts::glyph(*art);
+    const std::string press = app::ui("PRESS");
     std::lock_guard lock(s_Lock);
-    auto [it, fresh] = s_Wordings.try_emplace((uint64_t(id) << 16) | (keyboard ? 0u : unsigned(prompts::find(controller::deviceIcon()) - prompts::Icons + 1)) | (mods::service("input.prompts.1") ? 0x8000u : 0u), 0);
-    const uint32_t* button = std::find(std::begin(s_Buttons), std::end(s_Buttons), id);
-    if ((keyboard || mods::service("input.prompts.1")) && button != std::end(s_Buttons))
-    {
-        // follows the bindings: worded at every ask
-        int action = int(button - s_Buttons);
-        std::string key = keyboard ? input::buttonKey(action) : controller::button(action).Label;
-        auto art = keyboard ? prompts::key(key) : prompts::find(controller::button(action).Icon);
-        if (mods::service("input.prompts.1") && art && !key.empty())
-            key = prompts::glyph(*art);
-        if (key.empty() || (!it->second && !(it->second = mem::AllocSystem(s_HintSize))))
-            return;
-        std::string press = app::ui("PRESS");
-        std::snprintf(static_cast<char*>(HostPtr(it->second)), s_HintSize, "%s %s :", press.c_str(), key.c_str());
-    }
-    else if (fresh)
-    {
-        std::string text = wording(id, ReadCString(ctx.eax, 1024), keyboard);
-        if (!text.empty() && (it->second = mem::AllocSystem(uint32_t(text.size() + 1))))
-            std::memcpy(HostPtr(it->second), text.c_str(), text.size() + 1);
-    }
-    if (it->second)
-        ctx.eax = it->second;
+    auto& hint = s_Hints[(uint64_t(id) << 16) | (keyboard ? 0u : unsigned(prompts::find(controller::deviceIcon()) - prompts::Icons + 1))];
+    if (!hint && !(hint = mem::AllocSystem(s_HintSize)))
+        return;
+    std::snprintf(static_cast<char*>(HostPtr(hint)), s_HintSize, "%s %s :", press.c_str(), key.c_str());
+    ctx.eax = hint;
 }
 
 // the front end's tick, before the Flash player runs
