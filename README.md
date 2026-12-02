@@ -6,12 +6,12 @@ Blackout is an unofficial PC recompilation of the original Xbox version of **BLA
 
 1. Put the USA or European Xbox game files in `assets/` beside `BLACK.exe`. The launcher accepts a disc image or extracted data. Supply your own copy of the game.
 2. Keep the distribution’s `mods/bundled/` folder beside the executable. Launch `BLACK.exe`. Distributions with the compiler can prepare the game DLL on first launch.
-3. Open **Options → General** for language and profile settings. **Display** contains Monitor, Camera and, when installed, Graphics. **Interface** contains menu animations, Text and Subtitles. Controller settings are under **Input**.
+3. Open **Options → General** for language and profile settings. **Display** contains Monitor, Camera and, when installed, Graphics. **Interface** contains menu animations, Text and, with the Subtitles mod installed, subtitles. Controller settings are under **Input**.
 4. Use **Options → Mods → Import** to install a versioned `.bmod` or a `.bpack`. The Mods page identifies the selected package and shows when a restart is required.
 
 ## Source and packages
 
-The host translates and executes the Xbox game and provides its Direct3D renderer. The baseline distribution includes one module, Runtime, pinned at `packages/blackout-runtime/`. Runtime provides the native Mods page, input, audio, display configuration, simulation timing, localization, UI, subtitles, fonts and cinematic playback. Mod authors use its C++23 SDK. [Blackout Runtime](https://github.com/raonygamer/blackout-runtime) · [Native mod guide](docs/native-mods.md)
+The host translates and executes the Xbox game and provides its Direct3D renderer. The baseline distribution includes one module, Runtime, pinned at `packages/blackout-runtime/`. Runtime provides the native Mods page, input, audio, display configuration, simulation timing, localization, UI, fonts and cinematic playback. Mod authors use its C++23 SDK. [Blackout Runtime](https://github.com/raonygamer/blackout-runtime) · [Native mod guide](docs/native-mods.md)
 
 Graphics, Gameplay, Development and Enhanced FMVs are independently installable. Blackout Mods can build each one separately or combine them into a versioned pack. Building the host requires only the baseline Runtime and your retail game input. [Blackout Mods](https://github.com/raonygamer/blackout-mods)
 

@@ -1,6 +1,6 @@
 #include "game/HUDLayers.hpp"
 #include <blackout/MenuOverlay.hpp>
-// Native text drawn over the finished frame: subtitles, frame rate, and the main menu watermark.
+// Native text drawn over the finished frame: HUD layers and the frontend overlay.
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -15,7 +15,7 @@
 #include "mods/lifecycle/ModManager.hpp"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
-#include <blackout/CaptionRenderer.hpp>
+#include <blackout/HUDLayer.hpp>
 
 using namespace kernel;
 using namespace layout;
@@ -64,6 +64,7 @@ namespace
     {
         float Red, Green, Blue;
     };
+
     // x and y in lines of a 480 frame from the output's top left
     void drawText(X86Context& ctx, uint32_t font, const View& view, const char* text, float x, float y, bool shadow, float size = s_Size, TextColour ink = { s_Grey, s_Grey, s_Grey }, float alpha = 1)
     {
@@ -104,19 +105,19 @@ namespace
         View Frame;
     };
 
-    float measureCaption(void* context, const char* text, float size)
+    float measureHUDText(void* context, const char* text, float size)
     {
         const auto& canvas = *static_cast<NativeCanvas*>(context);
         return textWidth(canvas.Font, text, size) / canvas.Frame.Narrow;
     }
 
-    void drawCaptionText(void* context, const char* text, float x, float y, float size, float grey, float alpha)
+    void drawHUDText(void* context, const char* text, float x, float y, float size, float grey, float alpha)
     {
         auto& canvas = *static_cast<NativeCanvas*>(context);
         drawText(canvas.CPU, canvas.Font, canvas.Frame, text, x, y, true, size, { grey, grey, grey }, alpha);
     }
 
-    void drawCaptionRect(void* context, float x, float y, float width, float height, float grey, float alpha)
+    void drawHUDRect(void* context, float x, float y, float width, float height, float grey, float alpha)
     {
         auto& canvas = *static_cast<NativeCanvas*>(context);
         drawRectangle(canvas.CPU, canvas.Frame, x, y, width, height, grey, alpha);
@@ -155,13 +156,11 @@ void DrawOverlay(X86Context& ctx, uint8_t*)
     auto overlay = mods::service<blackout::MenuOverlay>(blackout::MenuOverlayService);
     const char* page = currentPage();
     const bool showOverlay = overlay && overlay->visible(page);
-    auto renderer = mods::service<blackout::CaptionRenderer>(blackout::CaptionService);
-    bool captions = renderer && renderer->prepare();
     if (!font || !(h > 0 && w > 0))
         return;
     thread_local game::HUDLayers s_Layers;
     auto layers = s_Layers.visible();
-    if (!showOverlay && !captions && layers.empty())
+    if (!showOverlay && layers.empty())
         return;
     View view{ h / 480, w / h / game::aspect() };
     float& width = G<float>(font + s_FontScale);
@@ -170,11 +169,9 @@ void DrawOverlay(X86Context& ctx, uint8_t*)
     CallGuest(ctx, s_Begin, {});
     width = game_width * view.Narrow;
     NativeCanvas canvas{ ctx, font, view };
-    const blackout::CaptionCanvas drawing{ &canvas, output_width, measureCaption, drawCaptionText, drawCaptionRect, drawPlainText };
+    const blackout::HUDCanvas drawing{ &canvas, output_width, measureHUDText, drawHUDText, drawHUDRect, drawPlainText };
     if (showOverlay)
         overlay->draw(drawing, game::FPS.load(), page);
-    if (captions)
-        renderer->draw(drawing);
     for (const auto& layer : layers)
         layer->draw(drawing);
     s_Layers.finish();

@@ -631,16 +631,3 @@ call = "PromptGlyphUV"
 [[hook]]
 at = 0x12CB72
 call = "HudGlyphUV"
-
-# Speech streams have bound their clip and playback voice.
-[[hook]]
-at = 0x1537DF
-call = "MissionSubtitle"
-
-[[hook]]
-at = 0x1533BA
-call = "EnemySubtitle"
-
-[[hook]]
-at = 0x146EA0
-call = "StopSubtitle"
