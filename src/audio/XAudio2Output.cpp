@@ -17,10 +17,11 @@
 #include <thread>
 #include <vector>
 
-#include "app/app.h"
 #include "audio/Output.hpp"
-#include "common/Options.hpp"
+#include "common/Playback.hpp"
 #include "core/log.h"
+#include "mods/lifecycle/ModManager.hpp"
+#include <blackout/PresentationServices.hpp>
 
 namespace audio
 {
@@ -40,7 +41,6 @@ namespace audio
 
         std::atomic<bool> s_Surround{ false };
         std::atomic<bool> s_Mono{ false };
-        std::atomic<bool> s_Paused{ false };
 
         struct Output
         {
@@ -215,32 +215,28 @@ namespace audio
             std::vector<float> bufs(kSlots * kFrames * s_Channels);
             uint32_t depth = kMinQueued;
             bool stopped = false;
-            bool background = false;
-            ULONGLONG next_focus_check = 0;
+            ULONGLONG nextUpdate = 0;
             for (uint32_t n = 0;;)
             {
-                // A compositor can suspend presentation before the game reaches its focus check at Swap.
                 ULONGLONG now = GetTickCount64();
-                if (now >= next_focus_check)
+                if (now >= nextUpdate)
                 {
                     updateRouting(out);
-                    auto policy = mods::service<mods::FocusAudio>("window.background-pause.1");
-                    background = policy && policy->shouldMute(app::Window());
-                    next_focus_check = now + 20;
-                }
-                bool pause = background || s_Paused.load();
-                if (pause != stopped)
-                {
-                    stopped = pause;
-                    if (pause)
+                    nextUpdate = now + 20;
+                    const bool pause = platform::playbackSuspended();
+                    if (pause != stopped)
                     {
-                        out.Master->SetVolume(0);
-                        out.Voice->Stop();
-                    }
-                    else
-                    {
-                        out.Voice->Start();
-                        out.Master->SetVolume(1);
+                        stopped = pause;
+                        if (pause)
+                        {
+                            out.Master->SetVolume(0);
+                            out.Voice->Stop();
+                        }
+                        else
+                        {
+                            out.Voice->Start();
+                            out.Master->SetVolume(1);
+                        }
                     }
                 }
                 if (stopped)
@@ -281,11 +277,6 @@ namespace audio
     bool isMono()
     {
         return s_Mono;
-    }
-
-    void setPaused(bool paused)
-    {
-        s_Paused = paused;
     }
 
     void startOutput(std::function<void(float*, uint32_t)> render)

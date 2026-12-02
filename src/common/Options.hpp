@@ -22,9 +22,5 @@ namespace game
     Options& opt();
     inline std::atomic<bool> HDRDisplay{ false };  // the window's display has Windows HDR on, from the renderer
     inline std::atomic<bool> HideHUD{ false };     // the toggle HUD key: the gameplay HUD is not drawn
-    inline std::atomic<bool> FocusPaused{ false }; // the game thread waits for the window's focus
-    inline std::atomic<uint32_t> FocusPauses{ 0 }; // focus pauses ended so far
-    bool shouldPauseForFocus();
-    void waitWhileUnfocused(); // focus_pause.cpp: game thread, before the present
 
 } // namespace game

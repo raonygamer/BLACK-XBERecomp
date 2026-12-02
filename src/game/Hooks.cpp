@@ -9,6 +9,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "common/Options.hpp"
+#include "common/Playback.hpp"
 #include "core/input.h"
 #include "d3d/RenderMarkers.hpp"
 #include "game/Layout.hpp"
@@ -46,7 +47,7 @@ namespace
         for (;;)
         {
             // the film decoder paces on the count: it stands still through a focus pause
-            while (game::FocusPaused)
+            while (platform::playbackSuspended())
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 next = std::chrono::steady_clock::now();
