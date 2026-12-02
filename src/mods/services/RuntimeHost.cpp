@@ -29,7 +29,6 @@
 #define NOMINMAX
 #include <algorithm>
 #include <fstream>
-#include <mutex>
 #include <set>
 #include <windows.h>
 #define BLACK_MOD_HOST
@@ -194,12 +193,7 @@ namespace mods
             },
                 app::Window,
                 app::restartGame,
-                dispatch::HostThunk,
-                [](const char* endpoint)
-            {
-                std::lock_guard lock(app::UiLock());
-                app::Get().join_ip = endpoint ? endpoint : "";
-            }
+                dispatch::HostThunk
             };
         }();
         return s_Host;
