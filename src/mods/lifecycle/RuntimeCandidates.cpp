@@ -4,30 +4,54 @@
 #include <json.hpp>
 #include <map>
 #include <semver/semver.hpp>
+
 namespace mods
 {
     namespace
     {
         namespace fs = std::filesystem;
+
         struct Candidate
         {
             fs::path Directory;
             semver::version Version;
             bool Bundled, Pinned;
         };
+
+        std::map<std::string, std::string> versionPins(const fs::path& root)
+        {
+            std::map<std::string, std::string> pins;
+            std::error_code error;
+            if (fs::exists(root / "enabled.json", error) || error)
+            {
+                std::ifstream input(root / "enabled.json");
+                if (!input)
+                    return pins;
+                const auto document = nlohmann::json::parse(input, nullptr, false);
+                if (!input.bad() && document.is_object() &&
+                    (!document.contains("enabled") || document.at("enabled").is_object()) &&
+                    document.contains("versions") && document.at("versions").is_object())
+                    for (const auto& [uuid, version] : document.at("versions").items())
+                        if (version.is_string())
+                            pins.emplace(uuid, version.get<std::string>());
+                return pins;
+            }
+            std::ifstream preferences(root / "preferences.txt");
+            for (std::string line; std::getline(preferences, line);)
+            {
+                if (line.ends_with('\r'))
+                    line.pop_back();
+                const auto space = line.find(' ');
+                if (line.starts_with('@') && space != line.npos && space > 1 && space + 1 < line.size())
+                    pins[line.substr(1, space - 1)] = line.substr(space + 1);
+            }
+            return preferences.eof() && !preferences.bad() ? pins : std::map<std::string, std::string>{};
+        }
     }
+
     std::vector<fs::path> runtimeCandidates(const fs::path& root)
     {
-        std::map<std::string, std::string> pins;
-        std::ifstream preferences(root / "preferences.txt");
-        for (std::string line; std::getline(preferences, line);)
-        {
-            if (line.ends_with('\r'))
-                line.pop_back();
-            const auto space = line.find(' ');
-            if (line.starts_with('@') && space != line.npos)
-                pins.emplace(line.substr(1, space - 1), line.substr(space + 1));
-        }
+        const auto pins = versionPins(root);
         std::map<std::pair<std::string, std::string>, std::vector<Candidate>> groups;
         const auto bundled = root / "bundled";
         for (const auto& folder : { root, bundled })
