@@ -12,6 +12,9 @@ code_sections = [".text", "DSOUND", "WMADEC", "XMV", "XGRPH", "D3D", "XPP"]
 
 # extra entry points
 [functions]
+0x1407C1 = ""  # Speech language eligibility.
+0x147B09 = ""  # Bank path arguments: EDX mission, ECX language suffix.
+0x154271 = ""  # Stream path arguments: EAX mission, ECX language suffix.
 
 # functions the host replaces or calls by name, 0 where the image has none
 [symbols]
@@ -537,29 +540,6 @@ call = "EndImmediate"
 at = 0x2139D
 call = "HudItem"
 on_false = 0x213A0
-
-[[hook]]
-at = 0x147AFB
-call = "SpeechBankLanguage"
-
-[[hook]]
-at = 0x15425D
-call = "SpeechStreamLanguage"
-
-[[hook]]
-at = 0x1407BB
-call = "SpeechLanguageGate"
-after = true
-
-[[hook]]
-at = 0x1F8120
-call = "GameLanguage"
-after = true
-
-[[hook]]
-at = 0x1F813B
-call = "GameLanguage"
-after = true
 
 # Guest stick speed before zoom and frame time
 [[hook]]
