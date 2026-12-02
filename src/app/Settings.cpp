@@ -7,10 +7,9 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <atomic>
-#include <mutex>
 
-#include "app/app.h"
+#include "app/Presentation.hpp"
+#include "app/WindowOutput.hpp"
 
 namespace app
 {
@@ -52,48 +51,13 @@ namespace app
 
     bool Widescreen()
     {
-        // asked per frame and per HUD quad: the desktop mode lookup only runs when the resolution setting changes
-        static std::atomic<uint64_t> s_Key{ ~0ull };
-        static std::atomic<bool> s_Wide{ true };
-        const Settings& s = Get();
-        uint64_t k = uint64_t(s.width) << 32 | s.height;
-        if (s_Key.exchange(k) != k)
-        {
-            Mode m = Output();
-            s_Wide = m.width * 2 >= m.height * 3; // 3:2 or wider
-        }
-        return s_Wide;
-    }
-
-    // Output for every frame: the desktop mode lookup reads the registry, so it runs again only when the resolution
-    // setting or the window's monitor changes
-    Mode cachedOutput()
-    {
-        struct Key
-        {
-            uint32_t Width;
-            uint32_t Height;
-            HMONITOR Monitor;
-            bool operator==(const Key&) const = default;
-        };
-
-        static std::mutex s_Lock;
-        static Key s_Key{};
-        static Mode s_Mode{};
-        const Settings& s = Get();
-        Key now{ s.width, s.height, MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY) };
-        std::lock_guard<std::mutex> guard(s_Lock);
-        if (!(now == s_Key) || !s_Mode.height)
-        {
-            s_Key = now;
-            s_Mode = Output();
-        }
-        return s_Mode;
+        const auto output = WindowOutput::dimensions();
+        return output.height && std::uint64_t(output.width) * 2 >= std::uint64_t(output.height) * 3;
     }
 
     float RenderScale(uint32_t guest_height)
     {
-        float h = cachedOutput().height * (Get().render_percent / 100.0f);
+        float h = WindowOutput::dimensions().height * renderFraction();
         return guest_height ? std::max(h / guest_height, 0.1f) : 1.0f;
     }
 

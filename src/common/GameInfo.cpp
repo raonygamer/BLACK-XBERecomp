@@ -9,8 +9,7 @@
 #include <windows.h>
 
 #include "app/app.h"
-#include "common/Monitor.hpp"
-#include "common/Options.hpp"
+#include "app/WindowOutput.hpp"
 #include "common/input/PortReader.hpp"
 #include "mods/lifecycle/ModManager.hpp"
 #include <imgui.h>
@@ -21,24 +20,11 @@ namespace game
     namespace
     {
 
-        constexpr uint32_t s_HostApplyDisplay = WM_APP + 1; // main.cpp's kApplyDisplay
-
         bool message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result)
         {
-            using namespace app;
-            switch (msg)
-            {
-            case WM_DESTROY:
+            if (msg == WM_DESTROY)
                 mods::shutdown();
-                break;
-            case WM_CREATE:
-                updateSplashMonitor();
-                updateWindowMonitor(hwnd);
-                break;
-            case s_HostApplyDisplay:
-                updateWindowMonitor(hwnd);
-                break;
-            }
+            app::WindowOutput::message(hwnd, msg);
             return mods::windowMessage(hwnd, msg, wp, lp, result);
         }
 
@@ -49,12 +35,6 @@ namespace game
         }
 
     } // namespace
-
-    Options& opt()
-    {
-        static Options s_O;
-        return s_O;
-    }
 
 } // namespace game
 

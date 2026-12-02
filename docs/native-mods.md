@@ -242,6 +242,12 @@ Copy `mod.dll` and `mod.json` into `mods/guest-example/` beside the executable a
 - A retired entry still performs the original stack cleanup. It returns zero for a scalar result and has no effect for a void result. An exception escaping a callback body receives the same neutral result. Handle and log errors in the callback when the guest API needs a different result.
 - Runtime 1.2 allocates a distinct 32-bit guest address per registration. The runtime intercepts guest indirect calls to issued addresses and forwards ordinary calls to the original dispatcher. A retired address keeps its calling convention until process exit so escaped guest pointers return a neutral result. Register once per callback lifetime and check the result.
 
+## Display output for runtime providers
+
+Runtime owns monitor selection, pending changes and saved preferences. To apply a selection from a runtime provider, acquire `blackout::PresentationService` from `<blackout/Presentation.hpp>` and call `placeWindow` with the display device name, window mode and output dimensions. Zero width and height select the monitor’s desktop resolution. An empty or unavailable device name selects the primary monitor.
+
+Placement runs on the window thread. A new request replaces any request still in the queue. To obtain the applied aspect ratio and scaled render height, use `blackout::RasterLayers::dimensions()`. The values track the window when the user moves it between monitors.
+
 ## Input capture
 
 Publish a `blackout::InputCapture` from `<blackout/InputCapture.hpp>` under `input.capture.<mod-id>` to handle an overlay or alternate control mode. Runtime offers key presses and relative mouse movement to active providers in service-name order until one consumes the event. Keyboard rebinding has priority. Use the repeat flag to distinguish a new key press from a held key.

@@ -2,7 +2,7 @@
 #include "app/GameImage.hpp"
 #include "app/Restart.hpp"
 #include "common/Controller.hpp"
-#include "common/Aspect.hpp"
+#include "app/WindowOutput.hpp"
 #include <blackout/RasterLayers.hpp>
 #include <blackout/GamepadSource.hpp>
 #include <blackout/GamepadPrompts.hpp>
@@ -120,7 +120,7 @@ namespace mods
             s_Services.publishHost(blackout::DiscFilesService, &GameDisc::service());
             static constexpr blackout::RasterLayers s_Layers{ []() -> blackout::RasterDimensions
             {
-                return { game::aspect(), app::RenderScale(1) };
+                return { app::WindowOutput::aspect(), app::RenderScale(1) };
             }, d3d::setForeground, d3d::setOverlay };
             s_Services.publishHost(blackout::RasterLayersService, &s_Layers);
             static constexpr blackout::RasterViews s_Views{ d3d::exchangeView };

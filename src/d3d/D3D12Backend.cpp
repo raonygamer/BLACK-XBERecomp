@@ -34,9 +34,9 @@
 
 #include "app/Presentation.hpp"
 #include "app/app.h"
-#include "common/Aspect.hpp"
+#include "app/WindowOutput.hpp"
 #include <blackout/PresentationArea.hpp>
-#include "common/Options.hpp"
+#include <blackout/PresentationServices.hpp>
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/MaterialPrograms.hpp"
@@ -3362,7 +3362,7 @@ float psmain(O i) : SV_Depth {
 
         D3D12_VIEWPORT D3D12Backend::presentationViewport() const
         {
-            const auto bounds = blackout::PresentationArea::fit(float(m_BbW), float(m_BbH), game::aspect());
+            const auto bounds = blackout::PresentationArea::fit(float(m_BbW), float(m_BbH), app::WindowOutput::aspect());
             return { bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0, 1 };
         }
 
@@ -3857,7 +3857,7 @@ float psmain(O i) : SV_Depth {
             bool known_peak = found && desc.MaxLuminance > 0 && desc.MaxLuminance <= s_MaxPeakNits;
             m_PeakNits = known_peak ? desc.MaxLuminance : s_DefaultPeakNits;
             m_PaperNits = sdrWhiteNits(mon);
-            game::HDRDisplay = m_HDRDisplay;
+            app::recordHDRSupport(m_HDRDisplay);
             LOGR("Display HDR: %s, peak %.0f nits, SDR white %.0f nits", m_HDRDisplay ? "on" : "off", m_PeakNits, m_PaperNits);
         }
 
@@ -3868,7 +3868,7 @@ float psmain(O i) : SV_Depth {
             GetClientRect(hwnd, &rc);
             uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
             uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
-            bool hdr = m_HDRDisplay && game::opt().HDROutput;
+            bool hdr = m_HDRDisplay && app::requestedHDR();
             if (w == m_BbW && h == m_BbH && hdr == m_HDRWant)
                 return;
             Flush();
@@ -4391,7 +4391,7 @@ float psmain(O i) : SV_Depth {
             drawFrame(t, bi);
             submit(false);
             m_PresentFence[m_Presents % (s_Frames + 1)].store(m_FenceValue);
-            bool vsync = app::Get().vsync;
+            bool vsync = app::verticalSync();
             auto perf_swap = PerfClock::now();
             m_Swap->Present(vsync ? 1 : 0, !vsync && m_Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
             s_Perf.Swap += perfMs(perf_swap);

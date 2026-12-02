@@ -8,8 +8,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "app/Presentation.hpp"
 #include "app/app.h"
-#include "common/Options.hpp"
 #include "core/diag.h"
 #include "d3d/GPUFrame.hpp"
 #include "d3d/GuestResources.hpp"
@@ -771,7 +771,7 @@ HLE_STDCALL(D3DDevice_Swap, 1)
             gpu::waitGPUFrame(s_BackendPresents - 1);
         s_BackendPresents++;
     }
-    app::Pace();
+    app::pacePresentation();
     rotateBuffers();
     s_State.rt = surfaceOf(dev(s_DevRenderTarget));
     uint32_t n = dev(s_DevSwapCount) + 1;
