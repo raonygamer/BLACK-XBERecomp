@@ -17,7 +17,6 @@ namespace game
     void beginMenuIcons();
     void resolveMenuIcons(X86Context& ctx, uint32_t root);
     void sampleMenuOverlay(std::uint32_t root);
-    bool placeMenuIcon(X86Context& ctx, uint32_t clip, const prompts::Icon* art, bool binding = false);
     void endMenuIcons(float opacity);
     bool isMenuIconAnchor(uint32_t clip);
     const std::vector<MenuIcon>& menuIcons();

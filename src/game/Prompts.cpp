@@ -130,8 +130,8 @@ namespace
             // sprites beside the text. Confirm and Back use a named Button instead.
             if (!icon && text && legend(child, text) == 8)
             {
-                const auto* art = keyboard ? prompts::key("LURD") : prompts::find("xbox-dpad-ud");
-                if (game::placeMenuIcon(ctx, text, art, true))
+                const auto* art = keyboard ? "K:UP+DOWN" : "xbox-dpad-ud";
+                if (game::glyphs().place(ctx, text, art))
                     for (auto part = flash::firstChild(child); part; part = R32(part + flash::s_ClipNext))
                         if (flash::depth(part) < flash::depth(text) && !*flash::name(part))
                             W32(part + flash::s_ClipFlags, R32(part + flash::s_ClipFlags) & ~flash::s_ClipShown);
@@ -158,12 +158,12 @@ namespace
             int button = customButton >= 0 ? customButton : legend(child, text);
             if (button < 0)
                 continue;
-            const prompts::Icon* art = keyboard
-                                           ? prompts::key(button == 1 ? (customButton == 1 ? "BACKSPACE" : "ESCAPE") : button == 8 ? "LURD"
-                                                                                                                                   : "ENTER")
-                                           : prompts::find(button == 8 ? "xbox-dpad-ud" : controller::physicalButton(button).Icon);
+            const char* art = keyboard
+                                  ? (button == 1 ? (customButton == 1 ? "K:BACKSPACE" : "K:ESCAPE") : button == 8 ? "K:UP+DOWN"
+                                                                                                                  : "K:ENTER")
+                                  : (button == 8 ? "xbox-dpad-ud" : controller::physicalButton(button).Icon);
             auto flags = R32(icon + flash::s_ClipFlags);
-            if (game::placeMenuIcon(ctx, keyboard ? text : icon, art, keyboard))
+            if (game::glyphs().place(ctx, text, art))
                 W32(icon + flash::s_ClipFlags, flags & ~flash::s_ClipShown);
         }
     }

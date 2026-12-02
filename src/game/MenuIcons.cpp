@@ -14,7 +14,7 @@ namespace game
         {
             uint32_t Clip, Data, Parent;
             const prompts::Icon* Art;
-            bool Binding;
+            const prompts::Icon* LeadingKey;
         };
         std::vector<IconAnchor> s_Anchors;
         // Recording and presentation each own their frame on their respective threads.
@@ -24,16 +24,15 @@ namespace game
         bool resolveIcon(X86Context& ctx, const IconAnchor& anchor, MenuIcon& result)
         {
             const auto clip = anchor.Clip;
-            const bool binding = anchor.Binding;
             float box[4];
             uint32_t ui = R32(s_UI), display = R32(s_Display);
-            if (!ui || !display || !clipBox(ctx, clip, box, !binding))
+            if (!ui || !display || !clipBox(ctx, clip, box))
                 return false;
             float h = box[3] - box[1];
-            float size = binding ? std::clamp(h, 12.f, 20.f) : std::min(box[2] - box[0], h);
-            if (!(size > 0 && size < 150))
+            float size = std::clamp(h, 12.f, 20.f);
+            if (!(h > 0 && std::isfinite(h)))
                 return false;
-            float x = binding ? box[0] - size - 2 : (box[0] + box[2] - size) * 0.5f;
+            float x = box[0] - size - 2;
             float y = (box[1] + box[3] - size) * 0.5f;
             float sx = G<float>(ui + s_StageScaleX) / float(R32(display + s_DisplayWidth));
             float sy = G<float>(ui + s_StageScaleY) / float(R32(display + s_DisplayHeight));
@@ -57,7 +56,15 @@ namespace game
                         continue;
                     MenuIcon icon{};
                     if (resolveIcon(ctx, anchor, icon))
+                    {
                         icons.push_back(icon);
+                        if (anchor.LeadingKey)
+                        {
+                            icon.Art = anchor.LeadingKey;
+                            icon.X -= icon.Width;
+                            icons.push_back(icon);
+                        }
+                    }
                 }
                 if (R32(child + flash::s_ClipFlags) & flash::s_ClipShown)
                     resolveTree(ctx, child, icons);
@@ -67,25 +74,33 @@ namespace game
 
     const blackout::MenuGlyphs& glyphs()
     {
-        static constexpr blackout::MenuGlyphs s_Glyphs{ [](X86Context& cpu, std::uint32_t clip, const char* icon)
+        static constexpr blackout::MenuGlyphs s_Glyphs{ [](X86Context&, std::uint32_t clip, const char* icon)
         {
-            if (!icon)
+            if (!clip || !icon)
                 return false;
-            std::string_view name(icon);
-            return placeMenuIcon(cpu, clip, name.starts_with("K:") ? prompts::key(std::string(name.substr(2))) : prompts::find(icon), true);
+            const std::string_view name(icon);
+            const prompts::Icon* leading = nullptr;
+            const prompts::Icon* art;
+            if (name.starts_with("K:"))
+            {
+                const auto keys = name.substr(2);
+                const auto separator = keys.find('+');
+                if (separator != keys.npos && separator != 0 && separator + 1 < keys.size())
+                    leading = prompts::key(std::string(keys.substr(0, separator)));
+                art = prompts::key(std::string(leading ? keys.substr(separator + 1) : keys));
+            }
+            else
+                art = prompts::find(name);
+            if (!art)
+                return false;
+            s_Anchors.push_back({ clip, R32(clip + flash::s_ClipData), R32(clip + flash::s_ClipParent), art, leading });
+            return true;
         } };
         return s_Glyphs;
     }
     void beginMenuIcons()
     {
         s_Anchors.clear();
-    }
-    bool placeMenuIcon(X86Context&, uint32_t clip, const prompts::Icon* art, bool binding)
-    {
-        if (!clip || !art)
-            return false;
-        s_Anchors.push_back({ clip, R32(clip + flash::s_ClipData), R32(clip + flash::s_ClipParent), art, binding });
-        return true;
     }
     void endMenuIcons(float opacity)
     {
