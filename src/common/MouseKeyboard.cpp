@@ -410,7 +410,7 @@ namespace input
             return;
         }
         clip();
-        if (!(m.usFlags & MOUSE_MOVE_ABSOLUTE))
+        if (relative && !input::InputCapture::blocksGame())
         {
             s_Dx += m.lLastX;
             s_Dy += m.lLastY;
@@ -426,19 +426,17 @@ namespace input
         s_CharCount = 0;
     }
 
-    bool takeMouse(float& dx, float& dy, bool aim)
+    const blackout::RelativePointer& relativePointer()
     {
-        uint64_t now = nowMs();
-        bool stale = now - s_TakeMs.exchange(now) >= s_PlayMs;
-        int x = s_Dx.exchange(0);
-        int y = s_Dy.exchange(0);
-        if ((!x && !y) || stale || !active())
-            return false;
-        dx = static_cast<float>(x);
-        dy = static_cast<float>(y);
-        if (auto response = mods::service<mods::KeyboardResponse>(mods::KeyboardResponseService))
-            response->mouseMotion(dx, dy, aim);
-        return true;
+        static constexpr blackout::RelativePointer s_Relative{ [](std::int32_t& x, std::int32_t& y)
+        {
+            const auto now = nowMs();
+            const bool stale = now - s_TakeMs.exchange(now) >= s_PlayMs;
+            x = s_Dx.exchange(0);
+            y = s_Dy.exchange(0);
+            return (x || y) && !stale && active();
+        }, InputCapture::blocksGame };
+        return s_Relative;
     }
 
     void keyboard(Pad& p)

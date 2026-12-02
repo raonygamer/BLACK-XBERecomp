@@ -111,6 +111,7 @@ namespace mods
             s_Services.publishHost(blackout::DiscFilesService, &GameDisc::service());
             static constexpr blackout::PointerInput s_Pointer{ input::readPointer, input::keyboardActive };
             s_Services.publishHost(blackout::PointerInputService, &s_Pointer);
+            s_Services.publishHost(blackout::RelativePointerService, &input::relativePointer());
             s_Services.publishHost(blackout::KeyboardHardwareService, &input::hardware());
             s_Services.publishHost(blackout::TextInputService, &input::textInput());
             s_Services.publishHost(blackout::PreferenceStringTableService, &settings::PreferenceStore::stringTable());

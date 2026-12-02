@@ -69,6 +69,10 @@ BLACKOUT_PROBE(void, ShardTurn, )
 BLACKOUT_PROBE(void, ShardStep, )
 BLACKOUT_PROBE(void, ReloadBlurHold, )
 BLACKOUT_PROBE(void, SkipVideo, )
+BLACKOUT_PROBE(void, MouseLook, )
+BLACKOUT_PROBE(void, StickLook, )
+BLACKOUT_PROBE(void, HoldAim, )
+BLACKOUT_PROBE(bool, AimAssist, return)
 #undef BLACKOUT_PROBE
 
 void MenuTick(X86Context& cpu, std::uint8_t*)

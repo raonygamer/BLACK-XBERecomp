@@ -15,13 +15,6 @@ namespace layout
     constexpr uint32_t s_GameState = 0x21070;
     constexpr uint32_t s_FrontEnd = 0x20220;
 
-    // timer: whole steps and parts of a step over the divisor, the step's dt and the time
-    constexpr uint32_t s_TimerWholeSteps = 0x0C;
-    constexpr uint32_t s_TimerPartSteps = 0x10;
-    constexpr uint32_t s_TimerDivisor = 0x18;
-    constexpr uint32_t s_TimerDt = 0x1C;
-    constexpr uint32_t s_TimerTime = 0x20;
-
     // world container: its tick reads as a timer
     constexpr uint32_t s_World = 0x2D45D4;
     constexpr uint32_t s_WorldPlayer = 0x30;
@@ -40,10 +33,6 @@ namespace layout
     constexpr uint32_t s_DrawListRoom = 0;
     constexpr uint32_t s_DrawListCap = 0xC;
     constexpr uint32_t s_StageX = 0x295DA4; // float: the 640 Flash stage sits this far in on a widescreen
-
-    // weapon and its data
-    constexpr uint32_t s_WeaponData = 0xEC;
-    constexpr uint32_t s_DataAimZoom = 0xB4; // float: 1 for a weapon that does not aim
 
     // UI object, the front end the menu hooks get in ebp
     constexpr uint32_t s_UI = 0x2D199C;
