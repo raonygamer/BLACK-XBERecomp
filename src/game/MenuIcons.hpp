@@ -5,6 +5,7 @@
 namespace game
 {
     const blackout::SpriteAtlas& spriteAtlas();
+    const blackout::SpriteFont& spriteFont();
     void collectSprites(X86Context& cpu, std::uint32_t root, const blackout::MovieSprites* provider);
     void clearSprites();
     void swapSprites(std::vector<blackout::ViewSprite>& frame);

@@ -3,6 +3,8 @@
 #include "common/PromptArt.hpp"
 #include "game/flash/ClipBounds.hpp"
 
+#include <array>
+
 namespace game
 {
     namespace
@@ -16,6 +18,23 @@ namespace game
         {
             const auto* art = name ? prompts::find(name) : nullptr;
             return art ? static_cast<std::uint32_t>(art - prompts::Icons) + 1 : 0;
+        } };
+        return s_Service;
+    }
+
+    const blackout::SpriteFont& spriteFont()
+    {
+        static const auto s_Glyphs = []
+        {
+            std::array<std::string, std::size(prompts::Icons)> result;
+            for (std::size_t i = 0; i < result.size(); ++i)
+                result[i] = prompts::glyph(prompts::Icons[i]);
+            return result;
+        }();
+        static constexpr blackout::SpriteFont s_Service{ [](const char* name) -> const char*
+        {
+            const auto id = spriteAtlas().find(name);
+            return id ? s_Glyphs[id - 1].c_str() : nullptr;
         } };
         return s_Service;
     }
