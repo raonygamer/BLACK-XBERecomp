@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <blackout/KeyboardPad.hpp>
+#include <blackout/KeyboardShortcut.hpp>
 #include <cctype>
 #include <chrono>
 #include <cwctype>
@@ -746,10 +747,15 @@ namespace input
         return 0;
     }
 
-    bool hudKey(int vk)
+    bool shortcut(int vk)
     {
-        auto mapping = activeMapping();
-        return mapping && !keyCaptureUp() && mapping->matches("hide_hud", positionVk(vk));
+        if (keyCaptureUp())
+            return false;
+        const int key = positionVk(vk);
+        for (const auto& entry : mods::services(blackout::KeyboardShortcutPrefix))
+            if (std::static_pointer_cast<const blackout::KeyboardShortcut>(entry)->press(key))
+                return true;
+        return false;
     }
 
 } // namespace input

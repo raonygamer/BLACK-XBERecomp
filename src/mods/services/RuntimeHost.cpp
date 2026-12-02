@@ -2,6 +2,8 @@
 #include "app/GameImage.hpp"
 #include "app/Restart.hpp"
 #include "common/Controller.hpp"
+#include "common/Aspect.hpp"
+#include <blackout/RasterLayers.hpp>
 #include "common/MouseKeyboard.hpp"
 #include "common/input/PortReader.hpp"
 #include "kernel/memory.h"
@@ -118,6 +120,11 @@ namespace mods
             s_Services.publishHost(blackout::ContiguousMemoryService, &s_Memory);
             s_Services.publishHost(blackout::DiscReaderService, &GameDisc::reader());
             s_Services.publishHost(blackout::DiscFilesService, &GameDisc::service());
+            static constexpr blackout::RasterLayers s_Layers{ []() -> blackout::RasterDimensions
+            {
+                return { game::aspect(), app::RenderScale(1) };
+            }, d3d::setForeground, d3d::setOverlay };
+            s_Services.publishHost(blackout::RasterLayersService, &s_Layers);
             static constexpr blackout::RasterViews s_Views{ d3d::exchangeView };
             s_Services.publishHost(blackout::RasterViewsService, &s_Views);
             static constexpr blackout::SceneSnapshot s_Snapshot{ d3d::pauseScene };

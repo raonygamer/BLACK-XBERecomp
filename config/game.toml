@@ -510,12 +510,6 @@ call = "HoldAim"
 at = 0x16D850
 call = "EndImmediate"
 
-# src/game/HUD.cpp
-[[hook]]
-at = 0x2139D
-call = "HudItem"
-on_false = 0x213A0
-
 # Guest stick speed before zoom and frame time
 [[hook]]
 at = 0x1BD69F

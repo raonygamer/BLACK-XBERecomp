@@ -328,11 +328,11 @@ namespace d3d
         return previous;
     }
 
-    void hud(bool enabled)
+    void setForeground(bool enabled)
     {
         std::lock_guard<std::recursive_mutex> lock(s_Lock);
         if (s_Backend)
-            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearHUD, enabled ? 1 : 0, 0, 0);
+            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearForeground, enabled ? 1 : 0, 0, 0);
     }
 
     void pauseScene(bool enabled)
@@ -342,11 +342,11 @@ namespace d3d
             s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearPauseScene, enabled ? 1 : 0, 0, 0);
     }
 
-    void flashOverlay(bool enabled)
+    void setOverlay(bool enabled)
     {
         std::lock_guard<std::recursive_mutex> lock(s_Lock);
         if (s_Backend)
-            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearFlashOverlay, enabled ? 1 : 0, 0, 0);
+            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearOverlay, enabled ? 1 : 0, 0, 0);
     }
 
 } // namespace d3d

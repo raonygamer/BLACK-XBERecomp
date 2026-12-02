@@ -243,6 +243,8 @@ Copy `mod.dll` and `mod.json` into `mods/guest-example/` beside the executable a
 
 Publish a `blackout::InputCapture` from `<blackout/InputCapture.hpp>` under `input.capture.<mod-id>` to handle an overlay or alternate control mode. The host offers key presses and relative mouse movement to active providers in service-name order until one consumes the event. Keyboard rebinding has priority. Use the repeat flag to distinguish a new key press from a held key.
 
+For a bindable keyboard shortcut, publish a `blackout::KeyboardShortcut` under `input.keyboard.shortcut.<mod-id>`. Its `press` callback receives the physical binding code on the first keydown after rebinding and input capture have had priority. Return true to consume the shortcut. Handling a shortcut preserves mouse capture.
+
 `BlocksGame` suppresses player input while the tool is active. `ShowsCursor` requests the window cursor. These queries can run on different threads from the event handlers, so synchronize shared state and keep the callbacks short. Individual callbacks may be null.
 
 ### Keyboard input for runtime providers

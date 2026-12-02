@@ -21,6 +21,5 @@ namespace game
 
     Options& opt();
     inline std::atomic<bool> HDRDisplay{ false };  // the window's display has Windows HDR on, from the renderer
-    inline std::atomic<bool> HideHUD{ false };     // the toggle HUD key: the gameplay HUD is not drawn
 
 } // namespace game

@@ -43,15 +43,4 @@ namespace game
         return { std::floor((width - frameWidth) * .5f), std::floor((height - frameHeight) * .5f), frameWidth, frameHeight };
     }
 
-    // the share of the frame's width a 4:3 picture takes
-    inline float narrow()
-    {
-        return 4.0f / 3.0f / aspect();
-    }
-
-    inline bool wide()
-    {
-        return aspect() > 1.34f;
-    }
-
 } // namespace game

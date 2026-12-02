@@ -65,9 +65,8 @@ namespace game
                     *result = 0;
                     return true;
                 }
-                if (!(lp & s_KeyWasDown) && input::hudKey(int(wp)))
+                if (!(lp & s_KeyWasDown) && input::shortcut(int(wp)))
                 {
-                    HideHUD = !HideHUD;
                     *result = 0;
                     return true;
                 }

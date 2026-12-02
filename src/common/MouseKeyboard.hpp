@@ -32,7 +32,7 @@ namespace input
     const blackout::KeyboardHardware& hardware();
     bool captureCancelled();
     int pressedKey();    // a bindable key or mouse button held now, 0 for none
-    bool hudKey(int vk); // the toggle HUD action is bound to this key and no key capture wants it
+    bool shortcut(int virtualKey);
     // the first key bound to a pad button, upper case, empty for none: 0 to 7 A B X Y black white and the triggers,
     // 8 to 15 dpad up down left right, start, back, the thumbs
     std::string buttonKey(int button);

@@ -3626,12 +3626,12 @@ float psmain(O i) : SV_Depth {
                     releasePausedScene();
                 return;
             }
-            if (flags & s_ClearFlashOverlay)
+            if (flags & s_ClearOverlay)
             {
                 pauseOverlay(s, color != 0);
                 return;
             }
-            if (flags & s_ClearHUD)
+            if (flags & s_ClearForeground)
             {
                 m_ForegroundTarget = color ? s.rt.data : 0;
                 if (m_Cap)
