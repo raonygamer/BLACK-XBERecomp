@@ -29,18 +29,4 @@ namespace game
         }
         return s_Aspect;
     }
-
-    struct PresentationBounds
-    {
-        float Left, Top, Width, Height;
-    };
-
-    inline PresentationBounds presentationBounds(float width, float height, float frameAspect)
-    {
-        const float frameWidth = std::round(std::min(width, height * frameAspect));
-        const float frameHeight = std::round(std::min(height, width / frameAspect));
-        // A one-pixel difference between the bars keeps the frame on the output pixel grid.
-        return { std::floor((width - frameWidth) * .5f), std::floor((height - frameHeight) * .5f), frameWidth, frameHeight };
-    }
-
-} // namespace game
+}

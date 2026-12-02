@@ -1,5 +1,6 @@
 #include "mods/services/ServiceRegistry.hpp"
 #include <cassert>
+#include <thread>
 
 int main()
 {
@@ -29,6 +30,23 @@ int main()
     assert(registry.suspendClients(&active));
     assert(!registry.acquireForMod("settings", &active).Interface);
     assert(!registry.acquireForMod("settings", &client).Interface);
+    registry.resumeClients(&active);
+    auto first = registry.acquireForMod("settings", &client);
+    auto second = registry.acquireForMod("settings", &client);
+    value.reset();
     registry.removeOwner(&active);
+    std::thread worker([&]
+    {
+        registry.release(first);
+    });
+    worker.join();
+    assert(registry.hasClient(&active));
+    assert(*static_cast<const int*>(second.Interface) == 42);
+    registry.release(second);
+    assert(!registry.hasClient(&active));
+    registry.publishHost("hardware", &client);
+    auto hardware = registry.acquireForMod("hardware", &active);
+    assert(hardware.Interface == &client && hardware.Token);
+    registry.release(hardware);
     assert(!registry.acquireForMod("settings", &active).Interface);
 }

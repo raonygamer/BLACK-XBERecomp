@@ -7,7 +7,7 @@ namespace controller
     class PortReader
     {
     public:
-        static const blackout::InputPolling& service();
+        static blackout::PortButtons read(int port);
         static void map(int port, input::Pad& raw);
 
     private:

@@ -244,7 +244,7 @@ Copy `mod.dll` and `mod.json` into `mods/guest-example/` beside the executable a
 
 ## Input capture
 
-Publish a `blackout::InputCapture` from `<blackout/InputCapture.hpp>` under `input.capture.<mod-id>` to handle an overlay or alternate control mode. The host offers key presses and relative mouse movement to active providers in service-name order until one consumes the event. Keyboard rebinding has priority. Use the repeat flag to distinguish a new key press from a held key.
+Publish a `blackout::InputCapture` from `<blackout/InputCapture.hpp>` under `input.capture.<mod-id>` to handle an overlay or alternate control mode. Runtime offers key presses and relative mouse movement to active providers in service-name order until one consumes the event. Keyboard rebinding has priority. Use the repeat flag to distinguish a new key press from a held key.
 
 Starting with bootstrap ABI 5, polling keyboard or controller hardware has no side effects on shortcut routing. A native binding screen can publish a `blackout::InputReservation` for its screen ID. Its callback runs on the menu thread and returns true from activation until the binding completes or is cancelled. Runtime exposes the active screen’s state through `InputReservationService` and releases it when the screen leaves.
 
@@ -255,6 +255,8 @@ For a bindable keyboard shortcut, publish a `blackout::KeyboardShortcut` under `
 The window thread consults an optional `blackout::WindowCursor` provider when displaying the menu pointer. Its `apply(frameHeight)` operation receives the presented viewport height in pixels. Return true after selecting the native cursor for that thread. Returning false requests the system arrow. Runtime Interface publishes this service when custom artwork is available. Keep cached cursor handles valid while displayed and release them during teardown. See `<blackout/WindowCursor.hpp>`.
 
 ### Keyboard input for runtime providers
+
+On bootstrap ABI 6, Runtime processes native window messages directly. It publishes the same keyboard, pointer, text input, and gamepad services for consumers. The host supplies physical controller samples and the presented viewport dimensions.
 
 Bootstrap ABI 3 forwards physical controller reports to `blackout::PortMapping` (`input.ports.mapping.1`). Its `map` operation receives a port context and an in/out report. When requested, fill the physical button snapshot after a newly connected controller's triggers settle and before applying bindings. The logical report goes to the Xbox port. Return true when the active input source changes so the host can refresh the cursor. The same provider routes rumble. With no provider, the port reports its physical state.
 

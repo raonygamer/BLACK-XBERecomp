@@ -4,7 +4,8 @@
 #include "common/Controller.hpp"
 #include "common/Aspect.hpp"
 #include <blackout/RasterLayers.hpp>
-#include "common/MouseKeyboard.hpp"
+#include <blackout/GamepadSource.hpp>
+#include <blackout/GamepadPrompts.hpp>
 #include "common/input/PortReader.hpp"
 #include "kernel/memory.h"
 #include "mods/lifecycle/ModManager.hpp"
@@ -22,7 +23,6 @@
 #include <blackout/MenuSurface.hpp>
 #include <blackout/SceneSnapshot.hpp>
 #include <blackout/ServiceDirectory.hpp>
-#include <blackout/WindowPointer.hpp>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <algorithm>
@@ -35,7 +35,6 @@
 #include "app/app.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
-#include <blackout/PointerInput.hpp>
 #include <cstdio>
 
 namespace dispatch
@@ -128,17 +127,10 @@ namespace mods
             s_Services.publishHost(blackout::RasterViewsService, &s_Views);
             static constexpr blackout::SceneSnapshot s_Snapshot{ d3d::pauseScene };
             s_Services.publishHost(blackout::SceneSnapshotService, &s_Snapshot);
-            static constexpr blackout::WindowPointer s_WindowPointer{ input::setMenu, input::cursor, input::takeWheel };
-            s_Services.publishHost(blackout::WindowPointerService, &s_WindowPointer);
-            static constexpr blackout::PointerInput s_Pointer{ input::readPointer, input::keyboardActive };
-            s_Services.publishHost(blackout::PointerInputService, &s_Pointer);
-            s_Services.publishHost(blackout::RelativePointerService, &input::relativePointer());
-            s_Services.publishHost(blackout::KeyboardHardwareService, &input::hardware());
-            s_Services.publishHost(blackout::TextInputService, &input::textInput());
-            s_Services.publishHost(blackout::InputPollingService, &controller::PortReader::service());
+            static constexpr blackout::GamepadSource s_Gamepads{controller::PortReader::read,controller::pressedButton,controller::touchpadDevice};
+            s_Services.publishHost(blackout::GamepadSourceService,&s_Gamepads);
             static constexpr blackout::ActiveGamepad s_ActivePad{ controller::activeDevice };
             s_Services.publishHost(blackout::ActiveGamepadService, &s_ActivePad);
-            s_Services.publishHost(blackout::GamepadHardwareService, &controller::hardware());
             s_Services.publishHost(blackout::GamepadOutputService, &controller::output());
         }
     }

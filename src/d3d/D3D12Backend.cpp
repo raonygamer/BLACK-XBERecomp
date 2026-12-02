@@ -35,6 +35,7 @@
 #include "app/Presentation.hpp"
 #include "app/app.h"
 #include "common/Aspect.hpp"
+#include <blackout/PresentationArea.hpp>
 #include "common/Options.hpp"
 #include "core/diag.h"
 #include "core/log.h"
@@ -3361,7 +3362,7 @@ float psmain(O i) : SV_Depth {
 
         D3D12_VIEWPORT D3D12Backend::presentationViewport() const
         {
-            const auto bounds = game::presentationBounds(float(m_BbW), float(m_BbH), game::aspect());
+            const auto bounds = blackout::PresentationArea::fit(float(m_BbW), float(m_BbH), game::aspect());
             return { bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0, 1 };
         }
 

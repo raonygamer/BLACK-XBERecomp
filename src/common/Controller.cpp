@@ -1,7 +1,6 @@
 #include "common/Controller.hpp"
 #include "ControllerSensors.hpp"
 
-#include "common/MouseKeyboard.hpp"
 #include "common/input/DeviceActivity.hpp"
 #include "mods/lifecycle/ModManager.hpp"
 #include <SDL3/SDL.h>
@@ -20,6 +19,12 @@ namespace controller
         std::array<std::atomic<blackout::GamepadDevice>, 4> s_Devices{};
         int s_DevicePort{ -1 };
 
+        void signal(unsigned device, blackout::GamepadSignal event, int value = 0)
+        {
+            if (auto activity = input::deviceActivity())
+                activity->gamepad(device, event, value);
+        }
+
         bool SDLCALL deviceInput(void*, SDL_Event* event)
         {
             ControllerSensors::receive(*event);
@@ -29,20 +34,20 @@ namespace controller
             case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
             case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
             case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
-                input::gamepadSignal(event->gtouchpad.which, event->type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP ? ReleaseTouch : Touch, event->gtouchpad.finger);
+                signal(event->gtouchpad.which, event->type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP ? ReleaseTouch : Touch, event->gtouchpad.finger);
                 break;
             case SDL_EVENT_GAMEPAD_REMOVED:
-                input::gamepadSignal(event->gdevice.which, Removed);
+                signal(event->gdevice.which, Removed);
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 if (event->gbutton.button == SDL_GAMEPAD_BUTTON_TOUCHPAD)
-                    input::gamepadSignal(event->gbutton.which, event->gbutton.down ? Touch : ReleaseTouch, -1);
+                    signal(event->gbutton.which, event->gbutton.down ? Touch : ReleaseTouch, -1);
                 else if (event->gbutton.down)
-                    input::gamepadSignal(event->gbutton.which, ButtonDown);
+                    signal(event->gbutton.which, ButtonDown);
                 break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-                input::gamepadSignal(event->gaxis.which, Axis, event->gaxis.value);
+                signal(event->gaxis.which, Axis, event->gaxis.value);
                 break;
             }
             return true;
@@ -60,7 +65,7 @@ namespace controller
         }
     }
 
-    static int pressedButton()
+    int pressedButton()
     {
         SDL_LockJoysticks();
         auto* pad = activeGamepad();
@@ -89,12 +94,6 @@ namespace controller
         }
         SDL_UnlockJoysticks();
         return pressed;
-    }
-
-    const blackout::GamepadHardware& hardware()
-    {
-        static constexpr blackout::GamepadHardware s_Hardware{ pressedButton, input::captureCancelled, physicalButton };
-        return s_Hardware;
     }
 
     blackout::GamepadDevice feedbackDevice(int port)
@@ -127,12 +126,6 @@ namespace controller
         }
         };
         return s_Hardware;
-    }
-
-    Prompt physicalButton(int i)
-    {
-        auto artwork = mods::service<blackout::GamepadPrompts>(blackout::GamepadPromptsService);
-        return artwork ? artwork->physical(i) : Prompt{ "", "" };
     }
 
     bool touchpadDevice(unsigned vendor, unsigned product)

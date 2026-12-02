@@ -60,6 +60,12 @@ namespace mods
         );
     }
 
+    bool windowMessage(void* hwnd, std::uint32_t message, std::uintptr_t wp, std::intptr_t lp, std::intptr_t* result)
+    {
+        const auto runtime = s_Runtime.load();
+        return runtime && runtime->WindowMessage && runtime->WindowMessage(hwnd, message, wp, lp, result);
+    }
+
     void shutdown()
     {
         if (auto runtime = s_Runtime.exchange(nullptr))

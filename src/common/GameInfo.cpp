@@ -9,15 +9,10 @@
 #include <windows.h>
 
 #include "app/app.h"
-#include "common/Aspect.hpp"
-#include "common/Controller.hpp"
 #include "common/Monitor.hpp"
-#include "common/MouseKeyboard.hpp"
 #include "common/Options.hpp"
-#include "common/input/InputCapture.hpp"
 #include "common/input/PortReader.hpp"
 #include "mods/lifecycle/ModManager.hpp"
-#include <blackout/WindowCursor.hpp>
 #include <imgui.h>
 
 namespace game
@@ -27,29 +22,7 @@ namespace game
     {
 
         constexpr uint32_t s_HostApplyDisplay = WM_APP + 1; // main.cpp's kApplyDisplay
-        constexpr intptr_t s_KeyWasDown = 1 << 30;          // WM_KEYDOWN lParam: a held key's repeat
 
-        void applyWindowCursor(HWND window)
-        {
-            if (!input::InputCapture::showsCursor())
-            {
-                if (!input::cursorShown())
-                {
-                    SetCursor(nullptr);
-                    return;
-                }
-                RECT rect{};
-                if (auto appearance = mods::service<blackout::WindowCursor>(blackout::WindowCursorService); appearance && GetClientRect(window, &rect))
-                {
-                    const auto bounds = game::presentationBounds(float(rect.right), float(rect.bottom), game::aspect());
-                    if (bounds.Height > 0 && appearance->apply(static_cast<std::uint32_t>(bounds.Height)))
-                        return;
-                }
-            }
-            SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
-        }
-
-        // the panel's keys and the mouse; F3 and the display mode stay with the host
         bool message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result)
         {
             using namespace app;
@@ -65,53 +38,8 @@ namespace game
             case s_HostApplyDisplay:
                 updateWindowMonitor(hwnd);
                 break;
-            case WM_KEYDOWN:
-            case WM_SYSKEYDOWN:
-                if (input::capturingKey())
-                    break;
-                if (input::InputCapture::key(int(wp), (lp & s_KeyWasDown) != 0))
-                {
-                    input::releaseCursor();
-                    *result = 0;
-                    return true;
-                }
-                if (!(lp & s_KeyWasDown) && input::shortcut(int(wp)))
-                {
-                    *result = 0;
-                    return true;
-                }
-                break;
-            case WM_SYSCOMMAND:
-                // a bound Alt must not open the window menu
-                if ((wp & 0xFFF0) == SC_KEYMENU)
-                {
-                    *result = 0;
-                    return true;
-                }
-                break;
-            case WM_CHAR:
-                input::onChar(unsigned(wp));
-                break;
-            case WM_INPUT_DEVICE_CHANGE:
-                input::pointerDeviceChanged(reinterpret_cast<void*>(lp));
-                break;
-            case WM_INPUT:
-                input::onRawInput(reinterpret_cast<void*>(lp));
-                break;
-            case WM_ACTIVATE:
-                if (LOWORD(wp) == WA_INACTIVE)
-                    input::releaseCursor();
-                break;
-            case WM_SETCURSOR:
-                if (LOWORD(lp) == HTCLIENT)
-                {
-                    applyWindowCursor(static_cast<HWND>(hwnd));
-                    *result = TRUE;
-                    return true;
-                }
-                break;
             }
-            return false;
+            return mods::windowMessage(hwnd, msg, wp, lp, result);
         }
 
         void rumble(int port, uint16_t& left, uint16_t& right)
@@ -140,13 +68,12 @@ const app::GameInfo app::kGame = {
                L"chars, data, export, language, levels, sound and videos folders beside it.",
     .images = { { "default.xbe", "Black" } },
     .loaded = mods::load,
-    .window = [](void* hwnd)
+    .window = [](void*)
 {
     // The SDK starts a Win32 ImGui input backend. The game owns the cursor and input queue.
     auto& io = ImGui::GetIO();
     io.SetAppAcceptingEvents(false);
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
-    input::startMouse(hwnd);
 },
     .message = game::message,
     .pad = controller::PortReader::map,

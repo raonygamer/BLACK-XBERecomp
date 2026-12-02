@@ -1,8 +1,8 @@
 #include "PortReader.hpp"
 #include "common/Controller.hpp"
-#include "common/MouseKeyboard.hpp"
 #include "mods/lifecycle/ModManager.hpp"
 #include <algorithm>
+#include <blackout/GamepadSource.hpp>
 #include <utility>
 
 namespace controller
@@ -35,11 +35,10 @@ namespace controller
     {
         if (port == 0)
             poll();
-        if (const auto mapper = mods::service<blackout::PortMapping>(blackout::PortMappingService))
+        if (const auto mapper = mods::service<blackout::PortReports>(blackout::PortReportsService))
         {
             blackout::PadReport sample{ buttons(raw), raw.lx, raw.ly, raw.rx, raw.ry };
-            if (mapper->map(input::portContext(port, feedbackDevice(port)), sample, s_Sample))
-                input::updateCursor();
+            mapper->map(port, feedbackDevice(port), sample, s_Sample);
             const auto& mapped = sample.Buttons;
             std::ranges::copy(mapped.Analog, raw.analog);
             raw.buttons = mapped.Digital;
@@ -53,18 +52,14 @@ namespace controller
             *s_Sample = buttons(raw);
     }
 
-    const blackout::InputPolling& PortReader::service()
+    blackout::PortButtons PortReader::read(int port)
     {
-        static constexpr blackout::InputPolling s_Polling{ [](int port)
-        {
-            blackout::PortButtons sample{};
-            if (static_cast<unsigned>(port) >= 4)
-                return sample;
-            // Poll invokes the host pad callback synchronously on this thread, before returning its mapped buttons.
-            PortReader reader(sample.Physical);
-            sample.Logical = buttons(input::Poll(port));
+        blackout::PortButtons sample{};
+        if (static_cast<unsigned>(port) >= 4)
             return sample;
-        }, input::leftButton };
-        return s_Polling;
+        // Poll invokes the host pad callback synchronously on this thread, before returning its mapped buttons.
+        PortReader reader(sample.Physical);
+        sample.Logical = buttons(input::Poll(port));
+        return sample;
     }
 }

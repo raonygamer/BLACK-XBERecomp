@@ -60,22 +60,40 @@ namespace mods
             return {};
         if (m_Suspended.contains(it->second.Owner))
             return {};
+        if (!it->second.Owner)
+            return { it->second.Value.get(), this };
         const void* provider = it->second.Owner == caller ? nullptr : it->second.Owner;
-        auto token = std::make_unique<Token>(Token{ provider, it->second.Value });
-        if (provider)
-            ++m_Clients[provider];
-        return { token->Value.get(), token.release() };
+
+        std::pmr::polymorphic_allocator<Token> allocator(&m_LeaseMemory);
+        auto* token = allocator.new_object<Token>(provider, it->second.Value);
+        try
+        {
+            if (provider)
+                ++m_Clients[provider];
+        }
+        catch (...)
+        {
+            allocator.delete_object(token);
+            throw;
+        }
+        return { token->Value.get(), token };
     }
 
     void ServiceRegistry::release(blackout::ServiceLease lease)
     {
-        std::unique_ptr<Token> token(static_cast<Token*>(lease.Token));
-        if (!token || !token->Provider)
+        if (!lease.Token || lease.Token == this)
             return;
+        auto* token = static_cast<Token*>(lease.Token);
+        // Drop the provider's last reference after unlocking. Its cleanup may call the registry.
+        auto lifetime = std::move(token->Value);
         std::lock_guard lock(m_Mutex);
-        auto it = m_Clients.find(token->Provider);
-        if (--it->second == 0)
-            m_Clients.erase(it);
+        if (token->Provider)
+        {
+            auto it = m_Clients.find(token->Provider);
+            if (--it->second == 0)
+                m_Clients.erase(it);
+        }
+        std::pmr::polymorphic_allocator<Token>(&m_LeaseMemory).delete_object(token);
     }
 
     bool ServiceRegistry::suspendClients(const void* owner)
@@ -83,14 +101,16 @@ namespace mods
         std::lock_guard lock(m_Mutex);
         if (m_Clients.contains(owner))
             return false;
-        m_Suspended.insert(owner);
+        if (m_Suspended.insert(owner).second)
+            changed();
         return true;
     }
 
     void ServiceRegistry::resumeClients(const void* owner)
     {
         std::lock_guard lock(m_Mutex);
-        m_Suspended.erase(owner);
+        if (m_Suspended.erase(owner))
+            changed();
     }
 
     bool ServiceRegistry::hasClient(const void* owner)
