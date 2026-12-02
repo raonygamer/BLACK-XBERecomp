@@ -124,9 +124,6 @@ namespace d3d
             return true;
         }
 
-        // The view supplied by RwCameraBeginUpdate (0x2B830), before projection setup.
-        // Later gun/HUD passes can replace D3D transforms, so retain the scene camera.
-
         std::unordered_map<uint32_t, std::shared_ptr<gpu::VertexShader>> s_Vs;
         std::unordered_map<uint32_t, std::shared_ptr<gpu::PixelShader>> s_Ps;
         std::array<uint32_t, 3> s_Buffers{}; // front, back surfaces

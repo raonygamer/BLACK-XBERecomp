@@ -13,6 +13,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -26,7 +27,7 @@
 
 #include "app/app.h"
 #include "common/Aspect.hpp"
-#include "common/Options.hpp"
+#include "mods/lifecycle/ModManager.hpp"
 #include "common/input/InputCapture.hpp"
 
 namespace input
@@ -407,6 +408,15 @@ namespace input
                 PostMessageW(s_Hwnd, WM_SETCURSOR, WPARAM(s_Hwnd), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
         }
 
+        int pressedKey()
+        {
+            s_LastCaptureMS = nowMs();
+            for (const Name& n : s_Names)
+                if (keyDown(n.Vk))
+                    return n.Vk;
+            return 0;
+        }
+
         auto activeMapping()
         {
             return mods::service<blackout::KeyboardBindings>(blackout::KeyboardBindingsService);
@@ -692,24 +702,6 @@ namespace input
         return s_Input;
     }
 
-    std::string binding(size_t action)
-    {
-        auto mapping = activeMapping();
-        return mapping ? mapping->binding(action) : "";
-    }
-
-    void bind(size_t action, int vk, int slot)
-    {
-        if (auto mapping = activeMapping())
-            mapping->bind(action, vk, slot);
-    }
-
-    void unbind(size_t action)
-    {
-        if (auto mapping = activeMapping())
-            mapping->unbind(action);
-    }
-
     bool capturingKey()
     {
         return keyCaptureUp();
@@ -726,25 +718,10 @@ namespace input
         return s_Hardware;
     }
 
-    std::string buttonKey(int button)
-    {
-        auto mapping = activeMapping();
-        return mapping ? mapping->buttonKey(button) : "";
-    }
-
     bool captureCancelled()
     {
         s_LastCaptureMS = nowMs();
         return keyDown(VK_ESCAPE);
-    }
-
-    int pressedKey()
-    {
-        s_LastCaptureMS = nowMs();
-        for (const Name& n : s_Names)
-            if (keyDown(n.Vk))
-                return n.Vk;
-        return 0;
     }
 
     bool shortcut(int vk)

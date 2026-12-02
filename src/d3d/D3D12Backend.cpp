@@ -436,50 +436,6 @@ float psmain(O i) : SV_Depth {
             return src;
         }
 
-        // A small draw whose every float2 input lies in 0..1: sprites, HUD pieces, text. Upscaled, the far edge's last half
-        // texel is drawn too and wrap blends in the opposite edge (thin lines on HUD sprites); clamp takes the edge texel.
-        bool unitTexcoords(const Assembled& a)
-        {
-            constexpr float kLo = -1e-4f;
-            constexpr float kHi = 1.0001f;
-            constexpr uint32_t kSmallDrawVertices = 4096;
-            if (!a.vertices.empty() || !a.vertex_count || a.vertex_count > kSmallDrawVertices)
-                return false;
-            bool any = false;
-            for (int r = 0; r < 16; r++)
-            {
-                const VertexElement& e = a.elements[size_t(r)];
-                if (!(a.regs >> r & 1) || e.format != DXGI_FORMAT_R32G32_FLOAT)
-                    continue;
-                const VertexBuffer& vb = a.buffers[e.buffer];
-                if (!vb.src || !vb.stride || uint64_t(a.vertex_count) * vb.stride > vb.bytes)
-                    return false;
-                for (uint32_t v = 0; v < a.vertex_count; v++)
-                {
-                    float uv[2];
-                    std::memcpy(uv, vb.src + size_t(v) * vb.stride + e.offset, sizeof(uv));
-                    if (!(uv[0] >= kLo && uv[0] <= kHi && uv[1] >= kLo && uv[1] <= kHi))
-                        return false;
-                }
-                any = true;
-            }
-            return any;
-        }
-
-        constexpr uint32_t s_TaddressWrap = 1;
-        constexpr uint32_t s_TaddressClamp = 3;
-
-        // UnitTexcoords only changes stages that wrap
-        bool anyStageWraps(const State& s)
-        {
-            for (const auto& t : s.tss)
-            {
-                if (t[kTssAddressU] == s_TaddressWrap || t[kTssAddressV] == s_TaddressWrap)
-                    return true;
-            }
-            return false;
-        }
-
         D3D12_TEXTURE_ADDRESS_MODE address(uint32_t v)
         {
             switch (v)
@@ -910,8 +866,8 @@ float psmain(O i) : SV_Depth {
             void captureInputs(const State& s, const Assembled& a, const DrawConstants& c);
             void captureShaders(const State& s, const Assembled& a, const DrawShaders& sh, const PixelKey& pk, const d3d::MaterialPrograms& materials);
             void captureShader(const char* kind, uint64_t key, const std::string& src);
-            void setTextureViewsAndSamplers(const State& s, const Assembled& a, DrawTextures& stages);
-            uint32_t ensureStageSamplers(const State& s, const DrawTextures& stages, bool clamp);
+            void setTextureViewsAndSamplers(const State& s, DrawTextures& stages);
+            uint32_t ensureStageSamplers(const State& s, const DrawTextures& stages);
             void setViewportScissor(const State& s, GuestExtent guest);
             void setBlendFactorStencilRef(const State& s);
             void drawGeometry(const Assembled& a);
@@ -2552,7 +2508,7 @@ float psmain(O i) : SV_Depth {
         constexpr uint32_t s_TexfLinear = 2;
         constexpr uint32_t s_TexfAnisotropic = 3;
 
-        D3D12_SAMPLER_DESC stageSampler(const State& s, int i, const DrawTextures& stages, bool clamp, const blackout::RasterSampling* sampling)
+        D3D12_SAMPLER_DESC stageSampler(const State& s, int i, const DrawTextures& stages, const blackout::RasterSampling* sampling)
         {
             D3D12_SAMPLER_DESC sd = {};
             const auto& t = s.tss[size_t(i)];
@@ -2581,11 +2537,8 @@ float psmain(O i) : SV_Depth {
                 sd.Filter = D3D12_FILTER_ANISOTROPIC;
                 sd.MaxAnisotropy = std::min<uint32_t>(an, 16);
             }
-            // clamp: the draw's coordinates all lie in 0..1 (UnitTexcoords), so wrap is read as clamp
-            uint32_t u = t[kTssAddressU];
-            uint32_t v = t[kTssAddressV];
-            sd.AddressU = address(clamp && u == s_TaddressWrap ? s_TaddressClamp : u);
-            sd.AddressV = address(clamp && v == s_TaddressWrap ? s_TaddressClamp : v);
+            sd.AddressU = address(t[kTssAddressU]);
+            sd.AddressV = address(t[kTssAddressV]);
             sd.AddressW = address(t[kTssAddressW]);
             sd.MipLODBias = bits(t[kTssMipLodBias]);
             sd.MinLOD = float(t[kTssMaxMipLevel]);
@@ -2603,10 +2556,10 @@ float psmain(O i) : SV_Depth {
             return sd;
         }
 
-        uint32_t D3D12Backend::ensureStageSamplers(const State& s, const DrawTextures& stages, bool clamp)
+        uint32_t D3D12Backend::ensureStageSamplers(const State& s, const DrawTextures& stages)
         {
             D3D12_SAMPLER_DESC sd[4];
-            for (int i = 0; i < 4; i++) sd[i] = stageSampler(s, i, stages, clamp, m_RasterSampling.get());
+            for (int i = 0; i < 4; i++) sd[i] = stageSampler(s, i, stages, m_RasterSampling.get());
             uint64_t key = Hash(sd, sizeof(sd));
             auto it = m_Samplers.find(key);
             if (it != m_Samplers.end())
@@ -3078,7 +3031,7 @@ float psmain(O i) : SV_Depth {
                 fprintf(m_Cap, " | t%d %08X fmt %X %ux%u%s%s", i, d.data, d.format, d.width, d.height, tg ? " target" : "", res ? "" : " unbound");
                 const auto& sampler = s.tss[size_t(i)];
                 fprintf(m_Cap, " mips=%u min=%u mag=%u mip=%u bias=%.4g maxmip=%u aniso=%u", stages.Sv[i].ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D ? stages.Sv[i].Texture2D.MipLevels : d.levels, sampler[kTssMinFilter], sampler[kTssMagFilter], sampler[kTssMipFilter], double(bits(sampler[kTssMipLodBias])), sampler[kTssMaxMipLevel], sampler[kTssMaxAnisotropy]);
-                auto effective = stageSampler(s, i, stages, false, m_RasterSampling.get());
+                auto effective = stageSampler(s, i, stages, m_RasterSampling.get());
                 fprintf(m_Cap, " host-filter=%u host-aniso=%u host-bias=%.4g lod=%.4g..%.4g", unsigned(effective.Filter), effective.MaxAnisotropy, double(effective.MipLODBias), double(effective.MinLOD), double(effective.MaxLOD));
                 if (res)
                 {
@@ -3182,7 +3135,7 @@ float psmain(O i) : SV_Depth {
         }
 
         // a stage without a texture gets a null view of its kind; the samplers read the views after
-        void D3D12Backend::setTextureViewsAndSamplers(const State& s, const Assembled& a, DrawTextures& stages)
+        void D3D12Backend::setTextureViewsAndSamplers(const State& s, DrawTextures& stages)
         {
             uint32_t slot = allocSRVSlots(4);
             for (int i = 0; i < 4; i++)
@@ -3196,7 +3149,7 @@ float psmain(O i) : SV_Depth {
                 m_Dev->CreateShaderResourceView(stages.Res[i], &sv, cpu(m_SRVHeap.Get(), slot + i, m_SRVInc));
             }
             m_Cl->SetGraphicsRootDescriptorTable(2, gpu(m_SRVHeap.Get(), slot, m_SRVInc));
-            uint32_t samplers = ensureStageSamplers(s, stages, anyStageWraps(s) && unitTexcoords(a));
+            uint32_t samplers = ensureStageSamplers(s, stages);
             m_Cl->SetGraphicsRootDescriptorTable(3, gpu(m_SmpHeap.Get(), samplers, m_SmpInc));
         }
 
@@ -3370,7 +3323,7 @@ float psmain(O i) : SV_Depth {
             }
 
             // texture views and samplers, viewport and scissor, blend factor and stencil reference
-            setTextureViewsAndSamplers(s, a, stages);
+            setTextureViewsAndSamplers(s, stages);
             setViewportScissor(s, size);
             setBlendFactorStencilRef(s);
 
