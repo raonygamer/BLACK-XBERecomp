@@ -2,8 +2,6 @@
 #include "GameWindow.hpp"
 #include "WindowOutput.hpp"
 #include "app/app.h"
-#include "core/log.h"
-#include "gpu/backend.h"
 #include "kernel/kernel.h"
 #include <atomic>
 #include <stdexcept>
@@ -66,18 +64,6 @@ namespace app
 
         switch (message)
         {
-        case WM_KEYDOWN:
-            if (word == VK_F3)
-            {
-                gpu::g_capture = true;
-                for (auto& thread : kernel::Threads())
-                    if (thread->ctx)
-                    {
-                        LOGI("thread %X", thread->id);
-                        kernel::LogGuestStack(*thread->ctx, 32);
-                    }
-            }
-            return 0;
         case WM_ACTIVATE:
             WindowOutput::activate(window, LOWORD(word) != WA_INACTIVE, kernel::g_relaunching);
             break;

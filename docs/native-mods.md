@@ -270,6 +270,10 @@ The window thread consults an optional `blackout::WindowCursor` provider when di
 
 ### Keyboard input for runtime providers
 
+Acquire `blackout::GuestInspection` under `GuestInspectionService` to visit samples of running guest threads. Each callback receives the thread ID, guest stack bounds and integer registers. To inspect a stack, check ESP against the bounds and copy the desired words with `api.readGuest`. Use `isCodeAddress` to identify words in the translated code range. Threads continue running while sampled, so candidate addresses are diagnostic hints.
+
+A mod can acquire `blackout::RenderTraceControl` under `RenderTraceControlService` and call `request()` from any thread. The render thread passes the request to its trace provider on the next frame. Multiple pending requests coalesce.
+
 A renderer diagnostic module can publish `blackout::RenderTrace` under `RenderTraceService`. Returning true from `begin` subscribes it for one frame. Draws expose the guest and effective sampler state, vertex and shader constants, and submitted lights. Request shader source by stage and key. Use `TraceReadback` during a callback to inspect a resident render target. Borrowed target handles, draw data and pixel buffers expire when the callback returns.
 
 On hosts using bootstrap ABI 7, Runtime Input selects the first held control from the active controller’s full-precision physical pressures. Existing consumers can continue using `GamepadSource::pressed()` or `GamepadHardware::pressed()`.

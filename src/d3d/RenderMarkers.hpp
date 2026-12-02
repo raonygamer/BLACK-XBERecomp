@@ -16,4 +16,5 @@ namespace d3d
     void setForeground(bool enabled);
     void pauseScene(bool enabled);
     void setOverlay(bool enabled);
+    void requestTrace();
 } // namespace d3d

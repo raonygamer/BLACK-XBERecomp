@@ -324,6 +324,11 @@ namespace d3d
         return previous;
     }
 
+    void requestTrace()
+    {
+        gpu::g_capture.store(true, std::memory_order_relaxed);
+    }
+
     void setForeground(bool enabled)
     {
         std::lock_guard<std::recursive_mutex> lock(s_Lock);

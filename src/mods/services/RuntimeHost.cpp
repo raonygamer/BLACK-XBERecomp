@@ -9,10 +9,12 @@
 #include "mods/memory/GuestCall.hpp"
 #include "mods/memory/GuestHeap.hpp"
 #include "mods/services/GameDisc.hpp"
+#include "mods/services/GuestInspection.hpp"
 #include "mods/services/ServiceRegistry.hpp"
 #include <blackout/GamepadPrompts.hpp>
 #include <blackout/GamepadTransport.hpp>
 #include <blackout/RasterLayers.hpp>
+#include <blackout/RenderTrace.hpp>
 
 #include "d3d/GuestResources.hpp"
 #include "d3d/MaterialPrograms.hpp"
@@ -102,6 +104,9 @@ namespace mods
                         visit(context, name.c_str());
             } };
             s_Services.publishHost(blackout::ServiceDirectoryService, &s_Directory);
+            s_Services.publishHost(blackout::GuestInspectionService, &guestInspection());
+            static constexpr blackout::RenderTraceControl s_TraceControl{ d3d::requestTrace };
+            s_Services.publishHost(blackout::RenderTraceControlService, &s_TraceControl);
             s_Services.publishHost(blackout::GameImageService, &app::selectedImage());
             s_Services.publishHost(blackout::PresentationService, &app::presentation());
             s_Services.publishHost(blackout::PresentationTimingService, &app::presentationTiming());
