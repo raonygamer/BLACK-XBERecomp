@@ -65,7 +65,7 @@ namespace controller
         }
     }
 
-    int pressedButton()
+    blackout::GamepadPressures readActive()
     {
         SDL_LockJoysticks();
         auto* pad = activeGamepad();
@@ -77,23 +77,17 @@ namespace controller
             SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK,
             SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK
         };
-        int pressed = -1;
+        blackout::GamepadPressures pressures{};
         if (pad)
         {
-            for (int i = 0; i < 16; ++i)
-            {
-                bool down = i == 6 || i == 7
-                                ? SDL_GetGamepadAxis(pad, i == 6 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8192
-                                : SDL_GetGamepadButton(pad, buttons[i]);
-                if (down)
-                {
-                    pressed = i;
-                    break;
-                }
-            }
+            for (std::size_t i = 0; i < pressures.size(); ++i)
+                if (buttons[i] != SDL_GAMEPAD_BUTTON_INVALID)
+                    pressures[i] = SDL_GetGamepadButton(pad, buttons[i]) ? INT16_MAX : 0;
+            pressures[6] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+            pressures[7] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
         }
         SDL_UnlockJoysticks();
-        return pressed;
+        return pressures;
     }
 
     blackout::GamepadDevice feedbackDevice(int port)
@@ -130,16 +124,21 @@ namespace controller
 
     bool touchpadDevice(unsigned vendor, unsigned product)
     {
+        SDL_LockJoysticks();
         bool found = false;
         int count{};
         auto ids = SDL_GetGamepads(&count);
-        for (int i = 0; ids && i < count; ++i)
+        for (int i = 0; ids && i < count && !found; ++i)
         {
-            const auto type = SDL_GetGamepadTypeForID(ids[i]);
-            if ((type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5) && vendor == SDL_GetGamepadVendorForID(ids[i]) && product == SDL_GetGamepadProductForID(ids[i]))
-                found = true;
+            const auto id = ids[i];
+            if (vendor != SDL_GetGamepadVendorForID(id) || product != SDL_GetGamepadProductForID(id))
+                continue;
+            auto* pad = SDL_GetGamepadFromID(id);
+            const auto type = SDL_GetGamepadTypeForID(id);
+            found = (pad && SDL_GetNumGamepadTouchpads(pad) > 0) || type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5;
         }
         SDL_free(ids);
+        SDL_UnlockJoysticks();
         return found;
     }
 

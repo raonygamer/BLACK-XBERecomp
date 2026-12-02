@@ -262,6 +262,8 @@ The window thread consults an optional `blackout::WindowCursor` provider when di
 
 ### Keyboard input for runtime providers
 
+On hosts using bootstrap ABI 7, Runtime Input selects the first held control from the active controller’s full-precision physical pressures. Existing consumers can continue using `GamepadSource::pressed()` or `GamepadHardware::pressed()`.
+
 On bootstrap ABI 6, Runtime processes native window messages directly. It publishes the same keyboard, pointer, text input, and gamepad services for consumers. The host supplies physical controller samples and the presented viewport dimensions.
 
 Bootstrap ABI 3 forwards physical controller reports to `blackout::PortMapping` (`input.ports.mapping.1`). Its `map` operation receives a port context and an in/out report. When requested, fill the physical button snapshot after a newly connected controller's triggers settle and before applying bindings. The logical report goes to the Xbox port. Return true when the active input source changes so the host can refresh the cursor. The same provider routes rumble. With no provider, the port reports its physical state.

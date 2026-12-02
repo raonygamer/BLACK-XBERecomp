@@ -1,11 +1,8 @@
 #include "mods/services/RuntimeHost.hpp"
 #include "app/GameImage.hpp"
 #include "app/Restart.hpp"
-#include "common/Controller.hpp"
 #include "app/WindowOutput.hpp"
-#include <blackout/RasterLayers.hpp>
-#include <blackout/GamepadSource.hpp>
-#include <blackout/GamepadPrompts.hpp>
+#include "common/Controller.hpp"
 #include "common/input/PortReader.hpp"
 #include "kernel/memory.h"
 #include "mods/lifecycle/ModManager.hpp"
@@ -13,6 +10,9 @@
 #include "mods/memory/GuestHeap.hpp"
 #include "mods/services/GameDisc.hpp"
 #include "mods/services/ServiceRegistry.hpp"
+#include <blackout/GamepadPrompts.hpp>
+#include <blackout/GamepadTransport.hpp>
+#include <blackout/RasterLayers.hpp>
 
 #include "d3d/GuestResources.hpp"
 #include "d3d/MaterialPrograms.hpp"
@@ -127,8 +127,8 @@ namespace mods
             s_Services.publishHost(blackout::RasterViewsService, &s_Views);
             static constexpr blackout::SceneSnapshot s_Snapshot{ d3d::pauseScene };
             s_Services.publishHost(blackout::SceneSnapshotService, &s_Snapshot);
-            static constexpr blackout::GamepadSource s_Gamepads{controller::PortReader::read,controller::pressedButton,controller::touchpadDevice};
-            s_Services.publishHost(blackout::GamepadSourceService,&s_Gamepads);
+            static constexpr blackout::GamepadTransport s_Gamepads{ controller::PortReader::read, controller::readActive, controller::touchpadDevice };
+            s_Services.publishHost(blackout::GamepadTransportService, &s_Gamepads);
             static constexpr blackout::ActiveGamepad s_ActivePad{ controller::activeDevice };
             s_Services.publishHost(blackout::ActiveGamepadService, &s_ActivePad);
             s_Services.publishHost(blackout::GamepadOutputService, &controller::output());
@@ -189,7 +189,8 @@ namespace mods
             },
                 app::Window,
                 app::restartGame,
-                dispatch::HostThunk, [](const char* endpoint)
+                dispatch::HostThunk,
+                [](const char* endpoint)
             {
                 std::lock_guard lock(app::UiLock());
                 app::Get().join_ip = endpoint ? endpoint : "";
