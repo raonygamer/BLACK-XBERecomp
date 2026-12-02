@@ -8,9 +8,11 @@
 #include "game/flash/TextBindings.hpp"
 #include "mods/lifecycle/ModManager.hpp"
 #include <blackout/MenuLayoutPass.hpp>
+#include <blackout/MenuNavigation.hpp>
 #include <blackout/MenuPage.hpp>
 #include <blackout/MenuSurface.hpp>
 #include <blackout/MenuTimeline.hpp>
+#include <blackout/MovieInputPass.hpp>
 #include <windows.h>
 
 namespace
@@ -68,7 +70,7 @@ namespace
     {
         const bool asked = R32(ui + s_PageAsked) == 1;
         return { cpu, root, asked ? static_cast<const char*>(HostPtr(ui + s_TargetPage)) : nullptr,
-                 bool(R32(ui + s_PageLeaving)), inputTaken(ui) && R32(ui + s_MenuInput) == kInputConfirm,
+                 bool(R32(ui + s_PageLeaving)), inputTaken(ui) && R32(ui + s_MenuInput) == blackout::menu::Confirm,
                  flash::member, duplicateClip, setString, flash::button, flash::link, [](uint32_t clip)
         {
             return flash::findField(clip, nullptr);
@@ -140,6 +142,15 @@ bool game::updateModuleScene(X86Context& cpu)
 }
 
 // These names are imports of existing recompiled code DLLs.
+void MenuCursor(X86Context& cpu, uint8_t*)
+{
+    if (auto input = mods::service<blackout::MovieInputPass>(blackout::MovieInputPassService))
+    {
+        auto scratch = cpu;
+        input->tick({ frame(scratch, 0), flash::members, flash::find });
+    }
+}
+
 void ExitMenu(X86Context& cpu, uint8_t*)
 {
     using namespace kernel;

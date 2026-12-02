@@ -15,11 +15,14 @@
 
 #include "d3d/GuestResources.hpp"
 #include "d3d/MaterialPrograms.hpp"
+#include "d3d/RenderMarkers.hpp"
 #include <bit>
 #include <blackout/ContiguousMemory.hpp>
 #include <blackout/GuestGraphicsMemory.hpp>
 #include <blackout/MenuSurface.hpp>
+#include <blackout/SceneSnapshot.hpp>
 #include <blackout/ServiceDirectory.hpp>
+#include <blackout/WindowPointer.hpp>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <algorithm>
@@ -109,6 +112,10 @@ namespace mods
             s_Services.publishHost(blackout::ContiguousMemoryService, &s_Memory);
             s_Services.publishHost(blackout::DiscReaderService, &GameDisc::reader());
             s_Services.publishHost(blackout::DiscFilesService, &GameDisc::service());
+            static constexpr blackout::SceneSnapshot s_Snapshot{ d3d::pauseScene };
+            s_Services.publishHost(blackout::SceneSnapshotService, &s_Snapshot);
+            static constexpr blackout::WindowPointer s_WindowPointer{ input::setMenu, input::cursor, input::takeWheel };
+            s_Services.publishHost(blackout::WindowPointerService, &s_WindowPointer);
             static constexpr blackout::PointerInput s_Pointer{ input::readPointer, input::keyboardActive };
             s_Services.publishHost(blackout::PointerInputService, &s_Pointer);
             s_Services.publishHost(blackout::RelativePointerService, &input::relativePointer());

@@ -45,7 +45,6 @@ namespace input
     bool cursor(float& x, float& y, bool& down);
     int takeWheel();         // wheel notches in the menus since the last call, up positive
     bool leftButton();       // the left mouse button held in the game window
-    void tapConfirm();       // a short press of A on the pad itself
     void onChar(unsigned c); // window thread, WM_CHAR
     const blackout::TextInput& textInput();
 

@@ -247,6 +247,10 @@ The host calls `suspend()` on loss of input focus. The provider suppresses held 
 
 ### Camera input for runtime providers
 
+Runtime translates the desktop pointer into retail menu commands after the guest samples its controller. It uses the movie's focus links, choice lists, stage transforms and clip bounds for hovering, clicking, wheel navigation and slider dragging. A fullscreen Runtime page takes ownership of the pointer for its lifetime. The retail controller input for a tick takes precedence over pointer navigation.
+
+A replacement runtime can publish `blackout::MovieInputPass` under `menu.movie.input.1` to receive this instruction boundary. Its frame and member tables are borrowed for one call. The host supplies `blackout::WindowPointer` under `input.pointer.window.1` for cursor mode, viewport coordinates and accumulated wheel notches, and `blackout::SceneSnapshot` under `graphics.scene.snapshot.1` to hold and release the scene behind the pause menu.
+
 The host exposes unscaled relative mouse counts through `blackout::RelativePointer` under `input.pointer.relative.1`. Poll once per gameplay look update. A poll consumes the accumulated counts. Use `blocked()` to check whether a capture provider has taken gameplay input. The bundled Runtime drains both mouse and gyro motion during capture so closing an overlay cannot replay that movement.
 
 The retail look update provides two instruction probes. At `StickLook`, ESI identifies the controller, XMM3 and XMM0 carry yaw and pitch speed, and XMM2 carries the zoom scale. At `MouseLook`, EDI identifies the world timer and the game is about to add the stick turn and clamp pitch. At `HoldAim`, EBX identifies the controller after the retail toggle. Returning false from `AimAssist` skips the assistance branch at either of its two call sites. Runtime Input owns these probes. Mods that need to capture controls can use the input capture service above.

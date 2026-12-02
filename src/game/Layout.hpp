@@ -38,7 +38,6 @@ namespace layout
     constexpr uint32_t s_UI = 0x2D199C;
     constexpr uint32_t s_CallWaits = 0x374; // a call to the game waits, the page script's FEFunctionTrigger
     constexpr uint32_t s_MenuInput = 0x44C; // the menu input of this tick
-    constexpr uint32_t s_WaitsForStart = 0x450;
     constexpr uint32_t s_InputOn = 0x454;
     constexpr uint32_t s_InputHeldOff = 0x455;
     constexpr uint32_t s_StageScaleX = 0x3710; // Flash stage to screen
@@ -63,17 +62,6 @@ namespace layout
     constexpr uint32_t s_GlyphAdvance = 0x18;
     constexpr uint32_t s_GlyphCode = 0x1C;
     constexpr uint32_t s_GlyphSpaced = 0x20;
-
-    enum MenuInput : uint32_t
-    {
-        kNoInput,
-        kInputUp,
-        kInputDown,
-        kInputLeft,
-        kInputRight,
-        kInputConfirm,
-        kInputBack
-    };
 
     // the page takes the menu input of this tick
     inline bool inputTaken(uint32_t ui)

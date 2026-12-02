@@ -510,7 +510,7 @@ namespace input
 
     bool cursor(float& x, float& y, bool& down)
     {
-        return active() && cursorShown() && readPointer(x, y, down);
+        return active() && cursorShown() && !capturingKey() && readPointer(x, y, down);
     }
 
     bool readPointer(float& x, float& y, bool& down)
@@ -543,12 +543,6 @@ namespace input
             return false;
         const auto pad = keyboardPad();
         return !pad || pad->ready();
-    }
-
-    void tapConfirm()
-    {
-        if (auto pad = keyboardPad())
-            pad->tapConfirm();
     }
 
     void onChar(unsigned c)
