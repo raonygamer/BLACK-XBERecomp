@@ -5,7 +5,6 @@
 #include "common/MouseKeyboard.hpp"
 #include "common/input/PortReader.hpp"
 #include "game/MenuIcons.hpp"
-#include "game/flash/FontMetrics.hpp"
 #include "kernel/memory.h"
 #include "mods/lifecycle/ModManager.hpp"
 #include "mods/memory/GuestCall.hpp"
@@ -33,7 +32,6 @@
 #include "app/app.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
-#include "game/flash/Stage.hpp"
 #include <blackout/PointerInput.hpp>
 #include <cstdio>
 namespace dispatch
@@ -112,7 +110,6 @@ namespace mods
             s_Services.publishHost(blackout::DiscReaderService, &GameDisc::reader());
             s_Services.publishHost(blackout::DiscFilesService, &GameDisc::service());
             static constexpr blackout::PointerInput s_Pointer{ input::readPointer, input::keyboardActive };
-            s_Services.publishHost(blackout::NativeStageService, &game::Stage::api());
             s_Services.publishHost(blackout::PointerInputService, &s_Pointer);
             s_Services.publishHost(blackout::KeyboardHardwareService, &input::hardware());
             s_Services.publishHost(blackout::TextInputService, &input::textInput());
@@ -122,7 +119,6 @@ namespace mods
             s_Services.publishHost(blackout::InputPollingService, &controller::PortReader::service());
             s_Services.publishHost(blackout::GamepadHardwareService, &controller::hardware());
             s_Services.publishHost(blackout::GamepadOutputService, &controller::output());
-            s_Services.publishHost(blackout::MenuFontService, &game::FontMetrics::service());
             static constexpr blackout::PreferenceFile s_Preferences{ app::Save };
             s_Services.publishHost(blackout::PreferenceFileService, &s_Preferences);
             s_Services.publishHost(blackout::PreferenceTablesService, &settings::PreferenceStore::tables());

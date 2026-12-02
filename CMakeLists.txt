@@ -90,6 +90,7 @@ add_custom_command(OUTPUT "${mod_symbols}"
 target_sources(Black PRIVATE "${mod_symbols}")
 
 configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
+install(FILES licenses/KenneyInputPrompts.txt licenses/PromptFont.txt DESTINATION licenses COMPONENT BlackoutPackages)
 install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)
 add_custom_target(blackout-release
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/release.py"

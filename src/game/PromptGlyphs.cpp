@@ -19,6 +19,13 @@ namespace
         return glyph;
     }
 
+    struct InkBox
+    {
+        int Left{ 64 }, Top{ 64 }, Right{}, Bottom{};
+    };
+
+    std::array<InkBox, std::size(prompts::Icons)> s_Ink;
+
     uint32_t atlas()
     {
         // 16 columns of 64-pixel cells in a 1024x1024 BGRA texture, Xbox Morton order.
@@ -40,8 +47,18 @@ namespace
                 prompts::readAlpha(prompts::Icons[i], 1, alpha, 64);
                 for (int y = 0; y < 64; ++y)
                     for (int x = 0; x < 64; ++x)
+                    {
+                        if (alpha[y * 64 + x])
+                        {
+                            auto& ink = s_Ink[i];
+                            ink.Left = std::min(ink.Left, x);
+                            ink.Top = std::min(ink.Top, y);
+                            ink.Right = std::max(ink.Right, x + 1);
+                            ink.Bottom = std::max(ink.Bottom, y + 1);
+                        }
                         dst[interleave[(i % 16) * 64 + x] | (interleave[(i / 16) * 64 + y] << 1)] =
                             (uint32_t(alpha[y * 64 + x]) << 24) | 0xffffff;
+                    }
             }
             W32(header, 0x40001);
             W32(header + 4, mem::PhysicalFromVirtual(pixels));
@@ -120,16 +137,19 @@ bool DrawHudGlyphs(X86Context& ctx)
         auto saved = uv;
         draw(cursor, i - cursor);
         bind(atlas());
-        float u = float(index % 16) / 16, v = float(index / 16) / 16;
-        constexpr float side = 1.0f / 16;
-        uv = { u, v, u + side, v + side };
-        // The missing-character slot is tall and narrow. Centre the square art
-        // on its baseline box, allowing for the padding built into PromptFont.
+        const auto& ink = s_Ink[index];
+        const float width = float(ink.Right - ink.Left), height = float(ink.Bottom - ink.Top);
+        const float u = float(index % 16 * 64), v = float(index / 16 * 64);
+        uv = { (u + ink.Left) / 1024, (v + ink.Top) / 1024, (u + ink.Right) / 1024, (v + ink.Bottom) / 1024 };
+
         auto& xy = G<std::array<float, 4>>(points + i * 16);
-        auto original = xy;
-        float half = (xy[3] - xy[1]) * 0.625f;
-        float x = (xy[0] + xy[2]) * 0.5f, y = (xy[1] + xy[3]) * 0.5f;
-        xy = { x - half, y - half, x + half, y + half };
+        const auto original = xy;
+        // Size the visible artwork against the native line, with the same centre
+        // and pen advance for colour and shadow. Wide bindings keep their aspect.
+        const float scale = (xy[3] - xy[1]) * 1.35f / std::max({ 1.f, width, height });
+        const float halfWidth = width * scale * .5f, halfHeight = height * scale * .5f;
+        const float x = (xy[0] + xy[2]) * .5f, y = (xy[1] + xy[3]) * .5f;
+        xy = { x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight };
         draw(i, 1);
         xy = original;
         uv = saved;

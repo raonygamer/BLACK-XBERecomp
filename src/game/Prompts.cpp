@@ -126,6 +126,17 @@ namespace
                 if (_stricmp(flash::name(part), "Text") == 0)
                     text = part;
             }
+            // Retail navigation legends draw the arrows as a group of anonymous
+            // sprites beside the text. Confirm and Back use a named Button instead.
+            if (!icon && text && legend(child, text) == 8)
+            {
+                const auto* art = keyboard ? prompts::key("LURD") : prompts::find("xbox-dpad-ud");
+                if (game::placeMenuIcon(ctx, text, art, true))
+                    for (auto part = flash::firstChild(child); part; part = R32(part + flash::s_ClipNext))
+                        if (flash::depth(part) < flash::depth(text) && !*flash::name(part))
+                            W32(part + flash::s_ClipFlags, R32(part + flash::s_ClipFlags) & ~flash::s_ClipShown);
+                continue;
+            }
             if (!icon || !text)
             {
                 if (depth < 8)
@@ -152,7 +163,7 @@ namespace
                                                                                                                                    : "ENTER")
                                            : prompts::find(button == 8 ? "xbox-dpad-ud" : controller::physicalButton(button).Icon);
             auto flags = R32(icon + flash::s_ClipFlags);
-            if (game::placeMenuIcon(ctx, icon, art))
+            if (game::placeMenuIcon(ctx, keyboard ? text : icon, art, keyboard))
                 W32(icon + flash::s_ClipFlags, flags & ~flash::s_ClipShown);
         }
     }
