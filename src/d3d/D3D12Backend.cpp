@@ -2351,11 +2351,11 @@ float psmain(O i) : SV_Depth {
             if (m_VideoSurfaces)
             {
                 blackout::VideoSurface surface{};
-                if (!m_VideoSurfaces->Acquire(data, &surface))
+                if (!m_VideoSurfaces->acquire(data, surface))
                     return nullptr;
                 lease = { surface.Lease, [provider = m_VideoSurfaces](void* value)
                 {
-                    provider->Release(value);
+                    provider->release(value);
                 } };
                 frame = surface.Frame;
                 if (surface.RGBA)
@@ -4242,7 +4242,7 @@ float psmain(O i) : SV_Depth {
             {
                 m_VideoSerial = 0;
                 if (surfaces)
-                    surfaces->SetDevice(m_Dev.Get());
+                    surfaces->setDevice(m_Dev.Get());
                 m_VideoSurfaces = std::move(surfaces);
             }
             auto video = mods::service<blackout::VideoTexture>(blackout::VideoTextureService);

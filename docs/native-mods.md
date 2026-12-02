@@ -248,6 +248,14 @@ Runtime owns monitor selection, pending changes and saved preferences. To apply 
 
 Placement runs on the window thread. A new request replaces any request still in the queue. To obtain the applied aspect ratio and scaled render height, use `blackout::RasterLayers::dimensions()`. The values track the window when the user moves it between monitors.
 
+## Decoding video into a mod-owned buffer
+
+Acquire `blackout::BufferedVideoDecoderService` from `<blackout/VideoDecoder.hpp>`. Keep the service lease alive until you have closed the stream and released its output storage. Call `openOnDevice` with the renderer’s D3D12 device, or use `Streams.open` for BGRA pixels. A successful open reads the stream metadata. The first `Frame` result confirms that hardware decoding produced a usable frame.
+
+Zero-initialize a `VideoFrameTarget`. For CPU output, supply `Context` and a `Reserve` callback that returns a writable buffer of at least the requested size. For GPU output, supply the device and the addresses of your persistent `GPUStorage`, `DestroyStorage`, `RGBA`, `Ready`, and `FenceValue` variables. Start the storage handle at null. Providing both forms allows Runtime to deliver pixels when surface presentation is unavailable.
+
+Call `nextInto` on a worker thread. On `Frame`, consume the returned BGRA pixels or wait on the supplied D3D12 fence before sampling the RGBA texture. Keep each destination out of reuse until its consumer has finished, including outstanding GPU reads. A `Skipped` result means the decoded timestamp predates your requested minimum. `End` marks EOF and `Error` reports failure. Only `Frame` publishes frame data. After the last use, call the returned `DestroyStorage` on each allocated GPU storage handle and close the stream through `Streams.close`.
+
 ## Input capture
 
 Publish a `blackout::InputCapture` from `<blackout/InputCapture.hpp>` under `input.capture.<mod-id>` to handle an overlay or alternate control mode. Runtime offers key presses and relative mouse movement to active providers in service-name order until one consumes the event. Keyboard rebinding has priority. Use the repeat flag to distinguish a new key press from a held key.
