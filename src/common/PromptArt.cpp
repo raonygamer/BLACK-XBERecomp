@@ -12,6 +12,8 @@ namespace prompts
         ImFont* s_HUDFont = nullptr;
         using Rects = std::array<int, 3>;
         std::array<Rects, std::size(Icons)> s_Rectangles{};
+        std::array<std::array<ImVec2, 3>, std::size(Icons)> s_ArtworkOffset{};
+
         const uint8_t* resource()
         {
             static const auto* s_Bytes = []
@@ -83,17 +85,34 @@ namespace prompts
             for (int level = 0; level < 3; ++level)
             {
                 auto* rect = atlas->GetCustomRectByIndex(s_Rectangles[i][level]);
-                readAlpha(Icons[i], level, alpha + rect->Y * width + rect->X, width);
+                auto mask = alpha + rect->Y * width + rect->X;
+                readAlpha(Icons[i], level, mask, width);
+                const int side = 32 << level;
+                int left = side, right = -1, top = side, bottom = -1;
+                for (int y = 0; y < side; ++y)
+                    for (int x = 0; x < side; ++x)
+                        if (mask[y * width + x] >= 128)
+                        {
+                            left = std::min(left, x);
+                            right = std::max(right, x);
+                            top = std::min(top, y);
+                            bottom = std::max(bottom, y);
+                        }
+                if (right >= left)
+                    s_ArtworkOffset[i][level] = { .5f * (side - left - right - 1) / side, .5f * (side - top - bottom - 1) / side };
             }
     }
     void drawUIIcon(const Icon& icon, ImDrawList* list, ImVec2 at, float size, float opacity)
     {
         auto* atlas = ImGui::GetIO().Fonts;
-        int level = size <= 42 ? 0 : size <= 85 ? 1
+        int level = size <= 32 ? 0 : size <= 64 ? 1
                                                 : 2;
         auto rect = atlas->GetCustomRectByIndex(s_Rectangles[&icon - Icons][level]);
         ImVec2 lo, hi;
         atlas->CalcCustomRectUV(rect, &lo, &hi);
+        const auto offset = s_ArtworkOffset[&icon - Icons][level];
+        at.x += size * offset.x;
+        at.y += size * offset.y;
         list->AddImage(atlas->TexID, at, { at.x + size, at.y + size }, lo, hi, IM_COL32(255, 255, 255, int(opacity * 255.f)));
     }
 }

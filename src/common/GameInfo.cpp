@@ -82,6 +82,9 @@ namespace game
             case WM_CHAR:
                 input::onChar(unsigned(wp));
                 break;
+            case WM_INPUT_DEVICE_CHANGE:
+                input::pointerDeviceChanged(reinterpret_cast<void*>(lp));
+                break;
             case WM_INPUT:
                 input::onRawInput(reinterpret_cast<void*>(lp));
                 break;

@@ -6,7 +6,7 @@ Blackout is an unofficial PC recompilation of the original Xbox version of **BLA
 
 1. Put the USA or European Xbox game files in `assets/` beside `BLACK.exe`. The launcher accepts a disc image or extracted data. Supply your own copy of the game.
 2. Keep the distribution’s `mods/bundled/` folder beside the executable. Launch `BLACK.exe`. Distributions with the compiler can prepare the game DLL on first launch.
-3. Open **Options → General** to select a language. **Input**, **Audio**, and **Display** open their respective settings. Optional modules contribute their own settings.
+3. Open **Options → General** for language and profile settings. **Display** contains Monitor, Camera and, when installed, Graphics. **Interface** contains menu animations, Text and Subtitles. Controller settings are under **Input**.
 4. Use **Options → Mods → Import** to install a versioned `.bmod` or a `.bpack`. The Mods page identifies the selected package and shows when a restart is required.
 
 ## Source and packages
@@ -15,7 +15,7 @@ The host translates and executes the Xbox game and provides its Direct3D rendere
 
 Graphics, Gameplay, Development and Enhanced FMVs are independently installable. Blackout Mods can build each one separately or combine them into a versioned pack. Building the host requires only the baseline Runtime and your retail game input. [Blackout Mods](https://github.com/raonygamer/blackout-mods)
 
-Runtime reconstructs the two scalable menu fonts from the bitmap atlases on the player’s US game disc. Options → Text → Scalable Fonts switches back to the original bitmaps. Mods can register additional TTF or OTF faces through the public font service.
+Runtime reconstructs the two scalable menu fonts from the bitmap atlases on the player’s US game disc. Options → Interface → Text → Scalable Fonts switches back to the original bitmaps. Mods can register additional TTF or OTF faces through the public font service.
 
 ## System Requirements
 ### Minimum

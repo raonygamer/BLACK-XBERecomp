@@ -2,6 +2,7 @@
 #include "game/Flash.hpp"
 #include "game/Layout.hpp"
 #include <algorithm>
+#include <blackout/Padding.hpp>
 #include <cmath>
 
 using namespace kernel;
@@ -13,7 +14,7 @@ namespace game
     {
         struct IconAnchor
         {
-            uint32_t Clip, Data, Parent;
+            uint32_t Clip, Data, Parent, Field;
             const prompts::Icon* Art;
         };
 
@@ -21,6 +22,49 @@ namespace game
         // Recording and presentation each own their frame on their respective threads.
         thread_local std::vector<MenuIcon> s_Visible;
         float s_Opacity = 1.f;
+
+        struct LegendLine
+        {
+            float Left, Top, Width, Height;
+        };
+
+        struct LegendLayout
+        {
+            blackout::Padding<0x10> Header;
+            uint32_t Line;
+        };
+
+        struct LegendField
+        {
+            blackout::Padding<0x20> Header;
+            uint32_t Layout;
+        };
+
+        bool captionCenter(uint32_t field, float& x, float& y)
+        {
+            if (!field || flash::type(field) != flash::s_TextField)
+                return false;
+            const auto data = R32(field + flash::s_ClipData);
+            if (!data)
+                return false;
+            const auto layout = R32(data + offsetof(LegendField, Layout));
+            const auto address = layout ? R32(layout + offsetof(LegendLayout, Line)) : 0;
+            if (!address)
+                return false;
+            const auto& line = *reinterpret_cast<const LegendLine*>(HostPtr(address));
+            if (!(line.Height > 0 && line.Height < 256 && std::isfinite(line.Left) && std::isfinite(line.Top)))
+                return false;
+            x = line.Left;
+            y = line.Top + line.Height * .5f;
+            for (auto clip = field; clip; clip = R32(clip + flash::s_ClipParent))
+            {
+                const auto* m = reinterpret_cast<const float*>(HostPtr(clip + flash::s_ClipMatrix));
+                const float oldX = x;
+                x = m[0] * oldX + m[2] * y + m[4];
+                y = m[1] * oldX + m[3] * y + m[5];
+            }
+            return std::isfinite(x) && std::isfinite(y);
+        }
 
         bool resolveIcon(X86Context& ctx, const IconAnchor& anchor, MenuIcon& result)
         {
@@ -35,6 +79,12 @@ namespace game
                 return false;
             float x = box[0] - size - 2;
             float y = (box[1] + box[3] - size) * 0.5f;
+            float left{}, middle{};
+            if (captionCenter(anchor.Field, left, middle))
+            {
+                x = left - size - 4.f;
+                y = middle - size * .5f;
+            }
             float sx = G<float>(ui + s_StageScaleX) / float(R32(display + s_DisplayWidth));
             float sy = G<float>(ui + s_StageScaleY) / float(R32(display + s_DisplayHeight));
             float inset = G<uint8_t>(display + s_DisplayWidescreen) ? G<float>(s_StageX) : 0;
@@ -75,7 +125,7 @@ namespace game
             const auto* art = name.starts_with("K:") ? prompts::key(std::string(name.substr(2))) : prompts::find(name);
             if (!art)
                 return false;
-            s_Anchors.push_back({ clip, R32(clip + flash::s_ClipData), R32(clip + flash::s_ClipParent), art });
+            s_Anchors.push_back({ clip, R32(clip + flash::s_ClipData), R32(clip + flash::s_ClipParent), flash::findField(clip, nullptr), art });
             return true;
         } };
         return s_Glyphs;

@@ -24,8 +24,25 @@ namespace controller
         bool SDLCALL deviceInput(void*, SDL_Event* event)
         {
             ControllerSensors::receive(*event);
-            if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
-                s_ActiveID = event->gbutton.which;
+            switch (event->type)
+            {
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+                s_ActiveID = event->gtouchpad.which;
+                input::touchpad(event->gtouchpad.which, event->gtouchpad.finger, event->type != SDL_EVENT_GAMEPAD_TOUCHPAD_UP);
+                break;
+            case SDL_EVENT_GAMEPAD_REMOVED:
+                input::touchpadRemoved(event->gdevice.which);
+                break;
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            case SDL_EVENT_GAMEPAD_BUTTON_UP:
+                if (event->gbutton.button == SDL_GAMEPAD_BUTTON_TOUCHPAD)
+                    input::touchpad(event->gbutton.which, -1, event->gbutton.down);
+                if (event->gbutton.down)
+                    s_ActiveID = event->gbutton.which;
+                break;
+            }
             if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event->gaxis.value)) > 16384)
                 s_ActiveID = event->gaxis.which;
             return true;
@@ -147,6 +164,21 @@ namespace controller
     {
         auto artwork = mods::service<blackout::GamepadPrompts>(blackout::GamepadPromptsService);
         return artwork ? artwork->physical(i) : Prompt{ "", "" };
+    }
+
+    bool touchpadDevice(unsigned vendor, unsigned product)
+    {
+        bool found = false;
+        int count{};
+        auto ids = SDL_GetGamepads(&count);
+        for (int i = 0; ids && i < count; ++i)
+        {
+            const auto type = SDL_GetGamepadTypeForID(ids[i]);
+            if ((type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5) && vendor == SDL_GetGamepadVendorForID(ids[i]) && product == SDL_GetGamepadProductForID(ids[i]))
+                found = true;
+        }
+        SDL_free(ids);
+        return found;
     }
 
     blackout::GamepadDevice activeDevice()

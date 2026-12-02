@@ -8,7 +8,9 @@
 #include <blackout/KeyboardPad.hpp>
 #include <cctype>
 #include <chrono>
+#include <cwctype>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <string_view>
 #include <utility>
@@ -40,6 +42,58 @@ namespace input
         std::atomic<uint64_t> s_LastCaptureMS{ 0 }; // PressedKey
         std::atomic<bool> s_Menu{ false };
         std::atomic<bool> s_Keyboard{ true };
+        std::mutex s_ContactLock;
+        std::map<unsigned, std::uint64_t> s_Contacts;
+        std::atomic<bool> s_PadContact{};
+        std::atomic<unsigned> s_PadMouseButtons{};
+        enum class PointerSource
+        {
+            Mouse,
+            Controller,
+            Unidentified
+        };
+        std::map<HANDLE, PointerSource> s_PointerSources;
+
+        PointerSource pointerSource(HANDLE device)
+        {
+            if (!device)
+                return PointerSource::Unidentified;
+            if (auto it = s_PointerSources.find(device); it != s_PointerSources.end())
+                return it->second;
+            UINT length{};
+            PointerSource result = PointerSource::Unidentified;
+            if (GetRawInputDeviceInfoW(device, RIDI_DEVICENAME, nullptr, &length) == 0 && length && length < 32768)
+            {
+                std::wstring path(length, L'\0');
+                if (GetRawInputDeviceInfoW(device, RIDI_DEVICENAME, path.data(), &length) != UINT(-1))
+                {
+                    std::ranges::transform(path, path.begin(), [](wchar_t ch)
+                    {
+                        return static_cast<wchar_t>(std::towupper(ch));
+                    });
+                    const auto identifier = [&](std::wstring_view usb, std::wstring_view bluetooth)
+                    {
+                        auto pos = path.find(usb);
+                        if (pos != path.npos)
+                            pos += usb.size();
+                        else if ((pos = path.find(bluetooth)) != path.npos)
+                            pos += bluetooth.size();
+                        else
+                            return 0u;
+                        const auto end = path.find_first_not_of(L"0123456789ABCDEF", pos);
+                        if (end == path.npos || end - pos < 4)
+                            return 0u;
+                        // Bluetooth HID includes the vendor ID source before the four vendor digits.
+                        return static_cast<unsigned>(std::wcstoul(path.c_str() + end - 4, nullptr, 16));
+                    };
+                    const auto vendor = identifier(L"VID_", L"VID&"), product = identifier(L"PID_", L"PID&");
+                    if (vendor && product)
+                        result = controller::touchpadDevice(vendor, product) ? PointerSource::Controller : PointerSource::Mouse;
+                }
+            }
+            return s_PointerSources.emplace(device, result).first->second;
+        }
+
         std::atomic<bool> s_Text{ false };
         std::mutex s_CharsLock;
         std::array<char16_t, 64> s_Chars{};
@@ -315,6 +369,8 @@ namespace input
         {
             if (wheel(vk))
                 return nowMs() - s_WheelMs[vk == s_WheelDown] < s_TapMs;
+            if (vk >= VK_LBUTTON && vk <= VK_XBUTTON2 && (s_PadMouseButtons.load(std::memory_order_relaxed) & (1u << vk)))
+                return false;
             return GetAsyncKeyState(liveVk(vk)) < 0;
         }
 
@@ -369,10 +425,40 @@ namespace input
 
     } // namespace
 
+    void touchpad(unsigned device, int finger, bool down)
+    {
+        if (finger < -1 || finger > 62)
+            return;
+        {
+            std::lock_guard lock(s_ContactLock);
+            const auto bit = std::uint64_t{ 1 } << (finger + 1);
+            if (down)
+                s_Contacts[device] |= bit;
+            else if (auto it = s_Contacts.find(device); it != s_Contacts.end() && !(it->second &= ~bit))
+                s_Contacts.erase(it);
+            s_PadContact.store(!s_Contacts.empty());
+        }
+        setKeyboard(false);
+    }
+
+    void touchpadRemoved(unsigned device)
+    {
+        std::lock_guard lock(s_ContactLock);
+        s_Contacts.erase(device);
+        s_PadContact.store(!s_Contacts.empty());
+        if (s_Contacts.empty())
+            s_PadMouseButtons.store(0);
+    }
+
+    void pointerDeviceChanged(void* device)
+    {
+        s_PointerSources.erase(device);
+    }
+
     void startMouse(void* hwnd)
     {
         s_Hwnd = static_cast<HWND>(hwnd);
-        RAWINPUTDEVICE mouse{ 1, 2, 0, s_Hwnd }; // generic desktop page, mouse usage
+        RAWINPUTDEVICE mouse{ 1, 2, RIDEV_DEVNOTIFY, s_Hwnd }; // generic desktop page, mouse usage
         RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
     }
 
@@ -386,6 +472,30 @@ namespace input
         if (ri.header.dwType != RIM_TYPEMOUSE)
             return;
         const RAWMOUSE& m = ri.data.mouse;
+        if (!m.lLastX && !m.lLastY && !m.usButtonFlags)
+            return;
+        const auto source = pointerSource(ri.header.hDevice);
+        const bool pad = source == PointerSource::Controller || (source == PointerSource::Unidentified && s_PadContact.load());
+        unsigned remainingFlags = m.usButtonFlags;
+        constexpr unsigned buttons[]{ VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
+        for (unsigned i = 0; i < std::size(buttons); ++i)
+        {
+            const auto mask = 1u << buttons[i];
+            const auto down = 1u << (2 * i), up = down << 1;
+            if (source == PointerSource::Unidentified && (s_PadMouseButtons.load() & mask))
+                remainingFlags &= ~up;
+            if (pad && (m.usButtonFlags & down))
+                s_PadMouseButtons.fetch_or(mask);
+            else if (m.usButtonFlags & (3u << (2 * i)))
+                s_PadMouseButtons.fetch_and(~mask);
+        }
+        if (pad)
+        {
+            setKeyboard(false);
+            return;
+        }
+        if (!remainingFlags && !m.lLastX && !m.lLastY)
+            return;
         int notch = 0;
         if (m.usButtonFlags & RI_MOUSE_WHEEL)
             notch = SHORT(m.usButtonData) > 0 ? 1 : -1;

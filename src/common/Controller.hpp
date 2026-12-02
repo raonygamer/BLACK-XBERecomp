@@ -13,6 +13,7 @@ namespace controller
     void processButtons(int port, input::Pad& physical, bool gameplay);
     blackout::AimPressure readAimTrigger();
     const blackout::GamepadOutput& output();
+    bool touchpadDevice(unsigned vendor, unsigned product);
     blackout::GamepadDevice activeDevice();
     blackout::GamepadLayout layout();
     const blackout::GamepadHardware& hardware();

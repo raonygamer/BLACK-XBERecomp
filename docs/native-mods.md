@@ -19,6 +19,12 @@ Set `"always_active": true` to keep a mod enabled in every game context. This ov
 
 Building a package target writes `<mod-id>@<version>.bmod` in the CMake build directory. Declare extra runtime files with `ASSETS` in `blackout_add_package`, using paths relative to the package’s `assets/` directory. Each archive contains `mod.json` and `mod.dll` at its root alongside the declared files. Blackout Mods bundles the package archives into `blackout-mods@<version>.bpack`.
 
+## Mod data and preferences
+
+Acquire `blackout::ModDataService` from `<blackout/ModData.hpp>` and call `visit(*api, context, callback)` to obtain your module’s writable directory. Runtime creates `data/mods/<mod-id>/` under the game directory and uses the module UUID when a short ID is absent or ambiguous. Copy the UTF-8 path inside the callback if you need it later. Use this directory for generated assets and caches. Package immutable assets under the module’s `assets/` directory.
+
+For settings, acquire `blackout::JSONPreferencesService` from `<blackout/JSONPreferences.hpp>`. The service stores `preferences.json` in the same directory. Pass your `ModAPI` to each call. Use `read` with a JSON Pointer to visit a value, or `merge` with a JSON Merge Patch object to update selected keys while preserving other fields. Runtime recognizes preference files from the previous UUID-based location.
+
 ## Package identity
 
 ```json

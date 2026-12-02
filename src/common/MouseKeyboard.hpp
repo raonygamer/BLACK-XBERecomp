@@ -11,7 +11,10 @@
 namespace input
 {
 
-    void startMouse(void* hwnd);   // window thread, the game window is up
+    void startMouse(void* hwnd); // window thread, the game window is up
+    void touchpad(unsigned device, int finger, bool down);
+    void touchpadRemoved(unsigned device);
+    void pointerDeviceChanged(void* device);
     void onRawInput(void* handle); // window thread, WM_INPUT
     void releaseCursor();          // the game lost the input: the clip goes, held keys wait for release
     void keyboard(Pad& pad);       // held keys onto port 0's pad
