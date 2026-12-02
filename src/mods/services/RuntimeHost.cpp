@@ -37,15 +37,18 @@
 #include "cpu/x86_context.h"
 #include <blackout/PointerInput.hpp>
 #include <cstdio>
+
 namespace dispatch
 {
     uint32_t HostThunk(X86Func* function);
 }
+
 namespace mods
 {
     namespace
     {
         ServiceRegistry s_Services;
+
         bool accessible(uint32_t address, size_t size)
         {
             if (!size || size > (1ull << 32) - address)
@@ -79,15 +82,18 @@ namespace mods
                 auto override = GetProcAddress(executable, name);
                 visit(context, name, item->guest, override ? reinterpret_cast<blackout::GuestFunction>(override) : reinterpret_cast<blackout::GuestFunction>(item->host));
             }
+
             static constexpr struct
             {
                 const char* Name;
                 uint32_t Address;
             } s_Aliases[] = {
+
 #include "mod_symbols.inc"
             };
             for (const auto& alias : s_Aliases) visit(context, alias.Name, alias.Address, nullptr);
         }
+
         void publishHostServices()
         {
             static constexpr blackout::ServiceDirectory s_Directory{ serviceRevision, [](const char* prefix, void* context, blackout::ServiceDirectory::Visitor visit)
@@ -123,7 +129,7 @@ namespace mods
             s_Services.publishHost(blackout::TextInputService, &input::textInput());
             s_Services.publishHost(blackout::PreferenceStringTableService, &settings::PreferenceStore::stringTable());
             s_Services.publishHost(blackout::PreferenceStringsService, &settings::PreferenceStore::strings());
-            s_Services.publishHost(blackout::MenuGlyphsService, &game::glyphs());
+            s_Services.publishHost(blackout::SpriteAtlasService, &game::spriteAtlas());
             s_Services.publishHost(blackout::InputPollingService, &controller::PortReader::service());
             static constexpr blackout::ActiveGamepad s_ActivePad{ controller::activeDevice };
             s_Services.publishHost(blackout::ActiveGamepadService, &s_ActivePad);
@@ -135,14 +141,17 @@ namespace mods
             s_Services.publishHost(blackout::PreferencesService, &settings::PreferenceStore::service());
         }
     }
+
     std::vector<std::shared_ptr<const void>> services(std::string_view prefix)
     {
         return s_Services.matching(prefix);
     }
+
     std::uint64_t serviceRevision()
     {
         return s_Services.revision();
     }
+
     std::shared_ptr<const void> service(const char* name)
     {
         return s_Services.acquire(name);

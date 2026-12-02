@@ -4,11 +4,13 @@
 #include "game/ModuleScene.hpp"
 #include "mods/lifecycle/ModManager.hpp"
 #include <blackout/MenuDraw.hpp>
+
 namespace
 {
     struct DrawScope
     {
         std::shared_ptr<const blackout::MenuDrawProvider> Provider;
+
         ~DrawScope()
         {
             if (Provider)
@@ -21,7 +23,9 @@ namespace
         static constexpr uint32_t LastTick = 0x2EC9C8, Interval = 0x24, Remainder = 0x30;
     };
 }
+
 X86_EXTERN_FUNC(__imp__sub_0010B400);
+
 X86_FUNC(sub_0010B400)
 {
     using namespace kernel;
@@ -31,6 +35,7 @@ X86_FUNC(sub_0010B400)
     const auto page = flash::level(flash::s_MenuLevel);
     game::finalizeMenuLayout(ctx, page);
     const DrawScope scope{ mods::service<blackout::MenuDrawProvider>(blackout::MenuDrawService) };
+    auto sprites = mods::service<blackout::MovieSprites>(blackout::MovieSpritesService);
     if (scope.Provider)
     {
         const auto movies = R32(ctx.ecx), head = movies ? R32(movies) : 0;
@@ -42,10 +47,13 @@ X86_FUNC(sub_0010B400)
         // Loading_screen is a separate movie and can draw while there is no active menu page.
         const auto loading = !menu ? flash::level(flash::s_LoadingLevel) : 0;
         const auto root = loading ? loading : (page ? page : (menu ? first : 0));
-        scope.Provider->begin({ root, menu ? first : 0, R32(DisplayClock::LastTick), character ? R32(character + DisplayClock::Interval) : 0, data && data != flash::s_NoData ? R32(data + DisplayClock::Remainder) : 0, game::isMenuIconAnchor });
+        scope.Provider->begin({ root, menu ? first : 0, R32(DisplayClock::LastTick), character ? R32(character + DisplayClock::Interval) : 0, data && data != flash::s_NoData ? R32(data + DisplayClock::Remainder) : 0, sprites ? sprites->IsAnchor : +[](std::uint32_t)
+        {
+            return false;
+        } });
     }
     X86Context lookup = ctx;
-    game::resolveMenuIcons(lookup, page);
+    game::collectSprites(lookup, page, sprites.get());
     game::sampleMenuOverlay(page);
     __imp__sub_0010B400(ctx, base);
 }

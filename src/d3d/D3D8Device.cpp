@@ -113,6 +113,7 @@ namespace d3d
         std::unique_ptr<gpu::Backend> s_Backend;
         std::recursive_mutex s_Lock;
         std::vector<std::uint32_t> s_RetiredResources;
+
         bool releaseSystemResource(std::uint32_t address)
         {
             const auto references = kernel::R32(address);
@@ -142,6 +143,7 @@ namespace d3d
         {
             return R32(s_Device + off);
         }
+
         void setDev(uint32_t off, uint32_t v)
         {
             W32(s_Device + off, v);
@@ -167,6 +169,7 @@ namespace d3d
             W32(res, R32(res) + s_InternalRef);
 #endif
         }
+
         void release(X86Context& ctx, uint32_t res)
         {
             if (!res)
@@ -311,6 +314,7 @@ namespace d3d
     {
         return s_State;
     }
+
     std::recursive_mutex& Lock()
     {
         return s_Lock;
@@ -352,6 +356,7 @@ namespace d3d
         if (s_Backend)
             s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearPauseScene, enabled ? 1 : 0, 0, 0);
     }
+
     void flashOverlay(bool enabled)
     {
         std::lock_guard<std::recursive_mutex> lock(s_Lock);
@@ -519,6 +524,7 @@ HLE_STDCALL(D3D_BlockOnResource, 1)
     gpu::MarkDirty(res);
     return 0;
 }
+
 // lock(resource, face, level, locked, rect, flags): D3DLOCK_NOOVERWRITE skips the block above, yet a
 // title may read what the GPU drew
 HLE_WRAP(Lock2DSurface, 6)
@@ -530,6 +536,7 @@ HLE_WRAP(Lock2DSurface, 6)
         s_Backend->SyncLate(mem::VirtualFromPhysical(R32(res + s_ResData)));
     }
 }
+
 HLE_STDCALL(D3DResource_BlockUntilNotBusy, 1)
 {
     if (a[0] && s_Backend)
@@ -540,15 +547,18 @@ HLE_STDCALL(D3DResource_BlockUntilNotBusy, 1)
     gpu::MarkDirty(a[0]);
     return 0;
 }
+
 HLE_STDCALL(D3DResource_IsBusy, 1)
 {
     std::lock_guard<std::recursive_mutex> lock(s_Lock);
     return a[0] && s_Backend && s_Backend->Busy(a[0]) ? 1 : 0;
 }
+
 HLE_STDCALL(D3D_BlockOnTime, 2)
 {
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_BlockOnFence, 1)
 {
     std::lock_guard<std::recursive_mutex> lock(s_Lock);
@@ -556,21 +566,25 @@ HLE_STDCALL(D3DDevice_BlockOnFence, 1)
         s_Backend->WaitFence(a[0]);
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_InsertFence, 0)
 {
     std::lock_guard<std::recursive_mutex> lock(s_Lock);
     return s_Backend ? s_Backend->Fence() : 0;
 }
+
 HLE_STDCALL(D3DDevice_IsFencePending, 1)
 {
     std::lock_guard<std::recursive_mutex> lock(s_Lock);
     return s_Backend && s_Backend->FencePending(a[0]) ? 1 : 0;
 }
+
 HLE_STDCALL(D3D_SetFence, 1)
 {
     std::lock_guard<std::recursive_mutex> lock(s_Lock);
     return s_Backend ? s_Backend->Fence() : 0;
 }
+
 HLE_STDCALL(D3D_KickOffAndWaitForIdle, 0)
 {
     std::lock_guard<std::recursive_mutex> lock(s_Lock);
@@ -578,6 +592,7 @@ HLE_STDCALL(D3D_KickOffAndWaitForIdle, 0)
         s_Backend->Flush();
     return 0;
 }
+
 HLE_FASTCALL(CDevice_KickOff, 0)
 {
     return 0;
@@ -589,6 +604,7 @@ HLE_STDCALL(D3DDevice_MakeSpace, 0)
     std::lock_guard<std::recursive_mutex> lock(s_Lock);
     return scratchPush();
 }
+
 HLE_STDCALL(D3D_MakeRequestedSpace, 2)
 {
     LOG_FIRST(16, "d3d: MakeRequestedSpace from %08X", R32(ctx.esp));
@@ -601,18 +617,22 @@ HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0)
     std::this_thread::sleep_for(std::chrono::milliseconds(16));
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_SetFlickerFilter, 1)
 {
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_SetSoftDisplayFilter, 1)
 {
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_EnableOverlay, 1)
 {
     return 0;
 }
+
 // the front buffer, read back at the guest size, is kept for the next instance after a quick reboot, which may
 // fade from it at its first frames
 HLE_STDCALL(D3DDevice_PersistDisplay, 0)
@@ -631,6 +651,7 @@ HLE_STDCALL(D3DDevice_PersistDisplay, 0)
     LOGI("d3d: PersistDisplay, %u bytes", bytes);
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_FlushVertexCache, 0)
 {
     return 0;
@@ -762,7 +783,7 @@ HLE_STDCALL(D3DDevice_Swap, 1)
     if (s_Backend)
     {
         if (!input::inMenu())
-            game::clearMenuIcons();
+            game::clearSprites();
         s_Backend->Present(surfaceOf(s_Buffers[1]));
         if (!s_RetiredResources.empty())
             std::erase_if(s_RetiredResources, releaseSystemResource);
@@ -891,22 +912,26 @@ HLE_STDCALL(D3DDevice_SetTextureState_TexCoordIndex, 2)
     W32(s_TextureState + ((a[0] & 3) * s_StageStates + gpu::kTssTexCoordIndex) * 4, a[1]);
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_SetTextureState_BumpEnv, 3)
 {
     if (a[1] >= gpu::kTssBumpEnvMat00 && a[1] <= gpu::kTssBumpEnvLOffset)
         s_State.tss[a[0] & 3][a[1]] = a[2];
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_SetTextureState_BorderColor, 2)
 {
     s_State.tss[a[0] & 3][gpu::kTssBorderColor] = a[1];
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_SetTextureState_ColorKeyColor, 2)
 {
     s_State.tss[a[0] & 3][gpu::kTssColorKeyColor] = a[1];
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_SetTextureStageStateNotInline, 3)
 {
     uint32_t stage = a[0] & 3;
@@ -963,6 +988,7 @@ HLE_WRAP(D3DDevice_SetLight, 2)
         std::memcpy(s_State.lights[i].data(), HostPtr(l), 26 * 4);
     }
 }
+
 HLE_WRAP(D3DDevice_LightEnable, 2)
 {
     uint32_t i = a[0];
@@ -1186,11 +1212,13 @@ HLE_STDCALL(D3DDevice_LoadVertexShader, 2)
     LOG_FIRST(4, "d3d: LoadVertexShader %08X at %u is not supported", a[0], a[1]);
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_SelectVertexShader, 2)
 {
     LOG_FIRST(4, "d3d: SelectVertexShader %08X at %u is not supported", a[0], a[1]);
     return 0;
 }
+
 HLE_STDCALL(D3DDevice_SetShaderConstantMode, 1)
 {
     return 0;
@@ -1402,6 +1430,7 @@ namespace d3d
                 std::shared_ptr<gpu::VertexShader> From;
                 std::shared_ptr<gpu::VertexShader> Vs;
             };
+
             // the render thread tells shaders apart by pointer: one object per program and slot set, the program kept alive
             static std::map<std::pair<gpu::VertexShader*, uint32_t>, Made> s_Made;
             static std::vector<float> s_Packed;
@@ -1619,6 +1648,7 @@ HLE_STDCALL(D3DDevice_Begin, 1)
     LOG_FIRST(4, "d3d: Begin/End immediate mode is not supported");
     return 0;
 }
+
 // the library's End pushes the end of the primitive, here it is drawn
 HLE_STDCALL(D3DDevice_End, 0)
 {

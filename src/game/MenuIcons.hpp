@@ -1,25 +1,13 @@
 #pragma once
-#include "common/PromptArt.hpp"
-#include "game/flash/ClipBounds.hpp"
-#include "xdk/hle.h"
-#include <blackout/MenuGlyphs.hpp>
+#include <blackout/MovieSprites.hpp>
 #include <vector>
 
 namespace game
 {
-    struct MenuIcon
-    {
-        const prompts::Icon* Art;
-        float X, Y, Width, Height;
-        float Opacity = 1.f;
-    };
-    const blackout::MenuGlyphs& glyphs();
-    void beginMenuIcons();
-    void resolveMenuIcons(X86Context& ctx, uint32_t root);
+    const blackout::SpriteAtlas& spriteAtlas();
+    void collectSprites(X86Context& cpu, std::uint32_t root, const blackout::MovieSprites* provider);
+    void clearSprites();
+    void swapSprites(std::vector<blackout::ViewSprite>& frame);
+    const std::vector<blackout::ViewSprite>& sprites();
     void sampleMenuOverlay(std::uint32_t root);
-    void endMenuIcons(float opacity);
-    bool isMenuIconAnchor(uint32_t clip);
-    const std::vector<MenuIcon>& menuIcons();
-    void clearMenuIcons();
-    void swapMenuIcons(std::vector<MenuIcon>& frame);
 }

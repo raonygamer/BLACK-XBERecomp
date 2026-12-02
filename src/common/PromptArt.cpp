@@ -102,17 +102,24 @@ namespace prompts
                     s_ArtworkOffset[i][level] = { .5f * (side - left - right - 1) / side, .5f * (side - top - bottom - 1) / side };
             }
     }
+
     void drawUIIcon(const Icon& icon, ImDrawList* list, ImVec2 at, float size, float opacity)
     {
+        drawUIIcon(icon, list, at, { size, size }, opacity);
+    }
+
+    void drawUIIcon(const Icon& icon, ImDrawList* list, ImVec2 at, ImVec2 extent, float opacity)
+    {
         auto* atlas = ImGui::GetIO().Fonts;
+        const float size = std::max(extent.x, extent.y);
         int level = size <= 32 ? 0 : size <= 64 ? 1
                                                 : 2;
         auto rect = atlas->GetCustomRectByIndex(s_Rectangles[&icon - Icons][level]);
         ImVec2 lo, hi;
         atlas->CalcCustomRectUV(rect, &lo, &hi);
         const auto offset = s_ArtworkOffset[&icon - Icons][level];
-        at.x += size * offset.x;
-        at.y += size * offset.y;
-        list->AddImage(atlas->TexID, at, { at.x + size, at.y + size }, lo, hi, IM_COL32(255, 255, 255, int(opacity * 255.f)));
+        at.x += extent.x * offset.x;
+        at.y += extent.y * offset.y;
+        list->AddImage(atlas->TexID, at, { at.x + extent.x, at.y + extent.y }, lo, hi, IM_COL32(255, 255, 255, int(opacity * 255.f)));
     }
 }

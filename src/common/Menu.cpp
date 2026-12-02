@@ -19,16 +19,14 @@ namespace app
         auto gauges = controller::update(playing && !keyboard);
         if (playing && !game::HideHUD && std::chrono::steady_clock::now() < game::PlayerHUDUntil.load())
             drawGameplayControls(gauges, keyboard);
-        if (!game::menuIcons().empty())
+        if (!game::sprites().empty())
         {
             ImVec2 screen = ImGui::GetIO().DisplaySize;
             const auto bounds = game::presentationBounds(screen.x, screen.y, game::aspect());
-            for (const auto& icon : game::menuIcons())
+            for (const auto& icon : game::sprites())
             {
-                float size = icon.Height * bounds.Height;
-                ImVec2 at{ bounds.Left + icon.X * bounds.Width + (icon.Width * bounds.Width - size) * 0.5f,
-                           bounds.Top + icon.Y * bounds.Height };
-                prompts::drawUIIcon(*icon.Art, ImGui::GetBackgroundDrawList(), at, size, icon.Opacity);
+                const ImVec2 at{ bounds.Left + icon.X * bounds.Width, bounds.Top + icon.Y * bounds.Height };
+                prompts::drawUIIcon(prompts::Icons[icon.Image - 1], ImGui::GetBackgroundDrawList(), at, { icon.Width * bounds.Width, icon.Height * bounds.Height }, icon.Opacity);
             }
         }
         game::FPS = float(fps);

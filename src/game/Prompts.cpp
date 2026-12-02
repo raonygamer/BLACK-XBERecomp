@@ -9,7 +9,7 @@
 #include "common/MouseKeyboard.hpp"
 #include "common/Translations.hpp"
 #include "game/Flash.hpp"
-#include "game/MenuIcons.hpp"
+#include "common/PromptArt.hpp"
 #include "game/flash/TextBindings.hpp"
 #include "mods/lifecycle/ModManager.hpp"
 #include "xdk/hle.h"
@@ -88,7 +88,6 @@ void MenuPrompts(X86Context& ctx, uint8_t*)
         }
         s_Was = device;
     }
-    game::beginMenuIcons();
     if (auto decorations = mods::service<blackout::MovieDecorations>(blackout::MovieDecorationsService))
     {
         auto scratch = ctx;

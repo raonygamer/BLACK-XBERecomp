@@ -91,7 +91,7 @@ namespace gpu
         {
             uint64_t ID = 0;
             std::vector<Cmd> Cmds;
-            std::vector<game::MenuIcon> MenuIcons;
+            std::vector<blackout::ViewSprite> Sprites;
             std::vector<uint8_t> Bytes;
             std::vector<std::shared_ptr<VertexShader>> Vs;
             std::vector<std::shared_ptr<PixelShader>> Ps;
@@ -105,15 +105,18 @@ namespace gpu
             size_t Off;
             size_t Len;
         };
+
         size_t at(const State& s, const void* p)
         {
             return size_t(static_cast<const uint8_t*>(p) - reinterpret_cast<const uint8_t*>(&s));
         }
+
         // bytes of the simple render states from method first to method last
         size_t simpleBytes(uint32_t first, uint32_t last)
         {
             return size_t(last - first) + sizeof(uint32_t);
         }
+
         std::vector<Range> stateRanges()
         {
             static const State s_S;
@@ -160,6 +163,7 @@ namespace gpu
         }
 
         using Clock = std::chrono::steady_clock;
+
         uint64_t ns(Clock::time_point t)
         {
             return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t).count());
@@ -179,6 +183,7 @@ namespace gpu
                     run();
                 }).detach();
             }
+
             ~Threaded() override
             {
                 {
@@ -275,7 +280,7 @@ namespace gpu
                 c.S1.header = header(front.header);
                 m_Cur->Cmds.push_back(c);
                 use(front.header);
-                m_Cur->MenuIcons = game::menuIcons();
+                m_Cur->Sprites = game::sprites();
                 uint64_t id = submit();
                 g_perf_capture_ns += ns(t);
                 // the title records one frame while the one before it draws
@@ -321,6 +326,7 @@ namespace gpu
             {
                 m_Cur->Cmds.push_back(Cmd{ Op::ClearReport });
             }
+
             void GetReport(uint32_t report) override
             {
                 Cmd c{ Op::GetReport };
@@ -332,19 +338,23 @@ namespace gpu
             {
                 return uint32_t(m_Cur->ID);
             }
+
             bool FencePending(uint32_t fence) override
             {
                 return fence > m_Done.load();
             }
+
             void WaitFence(uint32_t fence) override
             {
                 wait(fence, WaitFor::Fence, "fence");
             }
+
             bool Busy(uint32_t resource) override
             {
                 auto it = m_LastUse.find(resource);
                 return it != m_LastUse.end() && it->second > m_Done.load();
             }
+
             void WaitResource(uint32_t resource) override
             {
                 auto it = m_LastUse.find(resource);
@@ -510,6 +520,7 @@ namespace gpu
                     r = { header, &m_LastUse[header] };
                 *r.Value = m_Cur->ID;
             }
+
             void written(const Surface& s)
             {
                 if (s.header)
@@ -622,10 +633,10 @@ namespace gpu
                     m_Inner->Copy(c.S1, c.S2, c.A, c.B, c.C);
                     break;
                 case Op::Present:
-                    game::swapMenuIcons(b.MenuIcons);
+                    game::swapSprites(b.Sprites);
                     m_Inner->Present(c.S1);
-                    game::swapMenuIcons(b.MenuIcons);
-                    b.MenuIcons.clear();
+                    game::swapSprites(b.Sprites);
+                    b.Sprites.clear();
                     break;
                 case Op::Sync:
                     m_Inner->Sync(c.A, 0);
@@ -658,7 +669,9 @@ namespace gpu
                 uint64_t Made = 0; // ring_pos_ after it was written
                 uint8_t Bytes[s_HeaderBytes];
             };
+
             std::unordered_map<uint32_t, HeaderCopy> m_Headers;
+
             // the last few lookups, in front of the maps (their elements stay put)
             template <typename T>
             struct Recent
@@ -666,6 +679,7 @@ namespace gpu
                 uint32_t Key = 0;
                 T* Value = nullptr;
             };
+
             std::array<Recent<HeaderCopy>, 64> m_RecentHeaders{};
             std::array<Recent<uint64_t>, 64> m_RecentUses{};
             uint32_t m_Ring = 0;

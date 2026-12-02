@@ -66,6 +66,7 @@ namespace
         cpu.eax = binding;
         CallGuest(cpu, StringTable::SetBinding, {});
     }
+
     blackout::MenuScript pageScript(X86Context& cpu, uint32_t ui, uint32_t root)
     {
         const bool asked = R32(ui + s_PageAsked) == 1;
@@ -117,6 +118,7 @@ void game::placeMenuFrame(X86Context& cpu, std::uint32_t main)
     if (auto provider = mods::service<blackout::MenuTimelineProvider>(blackout::MenuTimelineService))
         provider->place(frame(cpu, main));
 }
+
 void game::layoutMenuFrame(X86Context& cpu, std::uint32_t main, const blackout::MenuRowLayout& rows)
 {
     if (auto provider = mods::service<blackout::MenuFrameProvider>(blackout::MenuFrameService))
@@ -183,7 +185,8 @@ void OptionsMenu(X86Context& cpu, std::uint8_t*)
 {
     auto saved = cpu;
     game::updateModuleScene(cpu);
-    auto surface = mods::service<blackout::MenuSurface>(blackout::MenuSurfaceService);
-    game::endMenuIcons(surface ? surface->opacity() : 1.f);
+    auto sprites = mods::service<blackout::MovieSprites>(blackout::MovieSpritesService);
+    if (!sprites || !sprites->visible())
+        game::clearSprites();
     cpu = saved;
 }
