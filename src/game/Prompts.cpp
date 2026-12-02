@@ -240,7 +240,7 @@ void MenuPrompts(X86Context& ctx, uint8_t*)
                                                                                                  : "";
         auto art = keyboard ? prompts::key(key) : prompts::find(controller::button(action).Icon);
         if (mods::service("input.prompts.1") && art && !key.empty())
-            key = prompts::glyph(*art);
+            key = " " + prompts::glyph(*art) + " ";
         std::snprintf(static_cast<char*>(HostPtr(s_Keys + i * s_KeySize)), s_KeySize, "%s", key.c_str());
         W32(s_PickupGlyphs + i * 4, key.empty() ? s_Glyphs[i] : s_Keys + i * s_KeySize);
     }

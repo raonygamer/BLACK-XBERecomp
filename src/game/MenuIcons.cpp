@@ -6,6 +6,7 @@
 
 using namespace kernel;
 using namespace layout;
+
 namespace game
 {
     namespace
@@ -14,8 +15,8 @@ namespace game
         {
             uint32_t Clip, Data, Parent;
             const prompts::Icon* Art;
-            const prompts::Icon* LeadingKey;
         };
+
         std::vector<IconAnchor> s_Anchors;
         // Recording and presentation each own their frame on their respective threads.
         thread_local std::vector<MenuIcon> s_Visible;
@@ -56,15 +57,7 @@ namespace game
                         continue;
                     MenuIcon icon{};
                     if (resolveIcon(ctx, anchor, icon))
-                    {
                         icons.push_back(icon);
-                        if (anchor.LeadingKey)
-                        {
-                            icon.Art = anchor.LeadingKey;
-                            icon.X -= icon.Width;
-                            icons.push_back(icon);
-                        }
-                    }
                 }
                 if (R32(child + flash::s_ClipFlags) & flash::s_ClipShown)
                     resolveTree(ctx, child, icons);
@@ -79,53 +72,49 @@ namespace game
             if (!clip || !icon)
                 return false;
             const std::string_view name(icon);
-            const prompts::Icon* leading = nullptr;
-            const prompts::Icon* art;
-            if (name.starts_with("K:"))
-            {
-                const auto keys = name.substr(2);
-                const auto separator = keys.find('+');
-                if (separator != keys.npos && separator != 0 && separator + 1 < keys.size())
-                    leading = prompts::key(std::string(keys.substr(0, separator)));
-                art = prompts::key(std::string(leading ? keys.substr(separator + 1) : keys));
-            }
-            else
-                art = prompts::find(name);
+            const auto* art = name.starts_with("K:") ? prompts::key(std::string(name.substr(2))) : prompts::find(name);
             if (!art)
                 return false;
-            s_Anchors.push_back({ clip, R32(clip + flash::s_ClipData), R32(clip + flash::s_ClipParent), art, leading });
+            s_Anchors.push_back({ clip, R32(clip + flash::s_ClipData), R32(clip + flash::s_ClipParent), art });
             return true;
         } };
         return s_Glyphs;
     }
+
     void beginMenuIcons()
     {
         s_Anchors.clear();
     }
+
     void endMenuIcons(float opacity)
     {
         s_Opacity = opacity;
         if (opacity <= 0 || s_Anchors.empty())
             clearMenuIcons();
     }
+
     void resolveMenuIcons(X86Context& ctx, uint32_t root)
     {
         s_Visible.clear();
         if (root && s_Opacity > 0 && !s_Anchors.empty())
             resolveTree(ctx, root, s_Visible);
     }
+
     bool isMenuIconAnchor(uint32_t clip)
     {
         return std::ranges::find(s_Anchors, clip, &IconAnchor::Clip) != s_Anchors.end();
     }
+
     void clearMenuIcons()
     {
         s_Visible.clear();
     }
+
     void swapMenuIcons(std::vector<MenuIcon>& frame)
     {
         s_Visible.swap(frame);
     }
+
     const std::vector<MenuIcon>& menuIcons()
     {
         return s_Visible;

@@ -4,12 +4,14 @@
 #include <array>
 
 using namespace kernel;
+
 namespace
 {
     const prompts::Icon* current(const X86Context& ctx)
     {
         return prompts::fromCode(G<uint16_t>(R32(ctx.ebp + 0x0c)));
     }
+
     // An ordinary font glyph supplies advance and baseline; only its texture region changes.
     uint32_t placeholder(uint32_t font)
     {
@@ -68,18 +70,21 @@ namespace
         return s_Atlas;
     }
 }
+
 void PromptGlyphMetrics(X86Context& ctx, uint8_t*)
 {
     if (current(ctx))
         if (auto glyph = placeholder(ctx.ebx))
             ctx.esi = glyph;
 }
+
 void PromptGlyphTexture(X86Context& ctx, uint8_t*)
 {
     if (current(ctx))
         if (auto texture = atlas())
             ctx.edi = texture;
 }
+
 void PromptGlyphUV(X86Context& ctx, uint8_t*)
 {
     auto icon = current(ctx);
@@ -144,9 +149,9 @@ bool DrawHudGlyphs(X86Context& ctx)
 
         auto& xy = G<std::array<float, 4>>(points + i * 16);
         const auto original = xy;
-        // Size the visible artwork against the native line, with the same centre
-        // and pen advance for colour and shadow. Wide bindings keep their aspect.
-        const float scale = (xy[3] - xy[1]) * 1.35f / std::max({ 1.f, width, height });
+        // Use the visible bounds so circular and rectangular glyphs share a size.
+        constexpr float scaleToText = 1.65f;
+        const float scale = (xy[3] - xy[1]) * scaleToText / std::max({ 1.f, width, height });
         const float halfWidth = width * scale * .5f, halfHeight = height * scale * .5f;
         const float x = (xy[0] + xy[2]) * .5f, y = (xy[1] + xy[3]) * .5f;
         xy = { x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight };
