@@ -63,11 +63,14 @@ Publish one of these to record Direct3D 12 commands each frame. Both run on the 
 | --- | --- | --- | --- |
 | `render.scene.1.` | `<blackout/ScenePass.hpp>` | Over the world, before the first-person weapon and the interface | The scene's colour and depth, with the camera it was drawn with |
 | `render.output.1.` | `<blackout/OutputPass.hpp>` | Over the finished frame | The BGRA8 output |
+| `render.output.2.` | `<blackout/OutputPass.hpp>` | Over the finished frame, before `render.output.1.` | The BGRA8 output, whose descriptor is `Target` |
 | `render.upscale.1` | `<blackout/Upscaling.hpp>` | Once the scene is finished, before the interface | The scene at render size with its depth and motion, and an output at window size |
 
 In play the game draws the weapon right after the opaque world, and a scene pass runs in between: the weapon is in neither image, and blended geometry and the few lists the game draws after the weapon follow the pass. When the game draws the weapon last, the pass runs after the whole world.
 
 A scene pass may find the images multisampled (`Samples`) and larger than the game's own resolution. The camera is the view and projection the world was drawn with, so a pass can turn a depth value back into a world position. Passes run in the order of their service names, at most once per presented frame, and not for views the game draws into smaller targets.
+
+An output pass that draws into images of its own publishes under `blackout::TargetOutputPassPrefix` and binds `OutputFrame::Target` again before it composes over the output. Other frames do not carry that field. This needs Runtime 2.28.0 and a host of the same date; an older host never runs these passes.
 
 Upload memory from `allocate` lasts for the frame. Give everything else the GPU may still be reading to `retain` before releasing it.
 

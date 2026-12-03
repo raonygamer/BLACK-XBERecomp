@@ -94,6 +94,17 @@ return page.publish(*api, "my-mod") && details.publish(*api, "my-mod.settings");
 
 While such a row is focused and enabled, the footer offers SETTINGS on the X button of a controller or F on a keyboard (the menu's apply binding; on that row it takes the place of a screen's apply action). Back returns to the row. The page appears nowhere else, so it needs no `OptionBranch`. It works for rows of shared categories and mod settings tabs, not for a custom `OptionScreen`.
 
+## The GRAPHICS preview
+
+From Runtime 2.28.0, DISPLAY > GRAPHICS and the pages under it widen the opening beside the menu into a window with a rendered view of a level, darken the sheets around it, move the options right under a narrower selector, and offer NEXT VIEW in the footer. Option rows keep their size and their values their place, so a row has about two thirds of its usual width there: keep names and values short. Runtime draws the view itself from the disc's level data, with the multisampling and texture filtering of the game; it does not show soldiers, particles or post effects, nor what other mods draw into the world. A page that is better without the window publishes `blackout::OptionPreview` from `<blackout/OptionPreview.hpp>`:
+
+```cpp
+static constexpr blackout::OptionPreview preview{ false };
+return preview.publish(*api, "menu.shared.my-mod.settings");
+```
+
+The window stays closed on that page and on the pages under it.
+
 ## Shared categories
 
 Several mods can fill one category. Treat it as get-or-add: declare it in every mod that adds to it, from its shared definition, without relying on another mod to have done so. Declarations with the same ID merge their rows.

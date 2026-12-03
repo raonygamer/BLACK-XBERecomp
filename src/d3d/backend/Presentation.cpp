@@ -506,14 +506,17 @@ namespace gpu::d3d12
         if (revision != m_OutputRevision)
         {
             m_OutputPasses.clear();
-            for (const auto& service : mods::services(blackout::OutputPassPrefix))
-                m_OutputPasses.emplace_back(std::static_pointer_cast<const blackout::OutputPass>(service));
+            for (const auto* prefix : { blackout::TargetOutputPassPrefix, blackout::OutputPassPrefix })
+            {
+                for (const auto& service : mods::services(prefix))
+                    m_OutputPasses.emplace_back(std::static_pointer_cast<const blackout::OutputPass>(service));
+            }
             m_OutputRevision = revision;
         }
         if (m_OutputPasses.empty())
             return;
         const auto vp = presentationViewport();
-        const blackout::OutputFrame frame{ m_Dev.Get(), m_Cl.Get(), m_BbW, m_BbH, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, this, allocatePass, retainPass };
+        const blackout::OutputFrame frame{ m_Dev.Get(), m_Cl.Get(), m_BbW, m_BbH, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, this, allocatePass, retainPass, destination.ptr };
         for (const auto& entry : m_OutputPasses)
         {
             if (auto pass = entry.lock())
