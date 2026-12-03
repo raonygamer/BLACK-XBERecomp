@@ -1,6 +1,6 @@
 # A flat, empty arena
 
-What a real empty chessboard map would need. Static reading of the US executable and the disc's files; nothing here has been run in the game. Blackout Development 1.10.0 builds an experimental flat arena from it.
+What a real empty chessboard map would need. Static reading of the US executable and the disc's files; nothing here has been run in the game. Blackout Development 1.10.1 builds an experimental flat arena from it.
 
 ## No spare level
 
@@ -18,9 +18,13 @@ The world object (`*0x2D45D4`) holds two level meshes at `+0x49D0`, stride `0x88
 | `+0x28` | Root type, used when the 16-bit value at `+0x2A` is 0. `0xFF` is a branch, anything else a leaf |
 | `+0x2C` | Non-zero selects compressed leaves (`0xD1D10`), zero float leaves (`0xD0C50`) |
 
-A float leaf record is: first polygon (`+0x00`), vertex array of x, y, z floats (`+0x04`), polygon stride (byte `+0x0C`), count (byte `+0x0D`). A polygon starts with three vertex index bytes and a fourth that is `0xFF` for a triangle.
+A compressed leaf record is: first polygon (`+0x00`), vertices (`+0x04`), cell as three signed bytes (`+0x0A`), polygon stride (byte `+0x0D`), count (byte `+0x0E`). A vertex is three 16-bit values; each coordinate is cell × 500 + value × 1000/65536 metres. A float leaf instead has x, y, z floats, stride at `+0x0C` and count at `+0x0D`.
 
-So a flat floor is a tree whose root is one float leaf holding a quad, once facing each way. A polygon `[a, b, c, d]` is the triangles `(a, b, c)` and `(c, b, d)`. The volume query (`0xD28C0`) walks the same tree and reads float leaves with `0xD0690`.
+A polygon is three vertex index bytes, a fourth that is `0xFF` for a triangle, then a 32-bit surface word that hits report. Bit `0x10000000` of it lets some shots pass. A polygon `[a, b, c, d]` is the triangles `(a, b, c)` and `(c, b, d)`.
+
+Three queries walk the tree: the line test (`0xD2BF0`), the volume query (`0xD28C0`) and a yes-or-no test (`0xD2570`). **`0xD2570` tests compressed leaves only**, so an authored floor must be compressed. It reads one leaf record for each leaf it reaches.
+
+So a flat floor is a compressed tree whose root is one leaf holding a quad, once facing each way, with a surface word borrowed from the level.
 
 Not covered: the separate parts tested by `0x1C78D0` (4 entries at mesh `+0x700`, stride `0x60`), objects in the broadphase, and whether anything else collides with the level.
 
