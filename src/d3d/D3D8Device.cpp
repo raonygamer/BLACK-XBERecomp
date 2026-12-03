@@ -336,11 +336,11 @@ namespace d3d
             s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearForeground, enabled ? 1 : 0, 0, 0);
     }
 
-    void pauseScene(bool enabled)
+    void holdScene(bool enabled)
     {
         std::lock_guard<std::recursive_mutex> lock(s_Lock);
         if (s_Backend)
-            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearPauseScene, enabled ? 1 : 0, 0, 0);
+            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearSceneHold, enabled ? 1 : 0, 0, 0);
     }
 
     void setOverlay(bool enabled)

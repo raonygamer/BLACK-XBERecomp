@@ -129,9 +129,9 @@ namespace mods
             s_Services.publishHost(blackout::RasterLayersService, &s_Layers);
             static constexpr blackout::RasterViews s_Views{ d3d::exchangeView };
             s_Services.publishHost(blackout::RasterViewsService, &s_Views);
-            static constexpr blackout::SceneSnapshot s_Snapshot{ d3d::pauseScene };
+            static constexpr blackout::SceneSnapshot s_Snapshot{ d3d::holdScene };
             s_Services.publishHost(blackout::SceneSnapshotService, &s_Snapshot);
-            static constexpr blackout::GamepadTransport s_Gamepads{ controller::PortReader::read, controller::readActive, controller::touchpadDevice };
+            static constexpr blackout::GamepadTransport s_Gamepads{ controller::PortReader::read, controller::readActive, controller::describeDevice };
             s_Services.publishHost(blackout::GamepadTransportService, &s_Gamepads);
             static constexpr blackout::ActiveGamepad s_ActivePad{ controller::activeDevice };
             s_Services.publishHost(blackout::ActiveGamepadService, &s_ActivePad);

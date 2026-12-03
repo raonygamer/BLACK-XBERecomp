@@ -53,6 +53,28 @@ namespace controller
             return true;
         }
 
+        Family family(SDL_GamepadType type)
+        {
+            switch (type)
+            {
+            case SDL_GAMEPAD_TYPE_PS5:
+                return DualSense;
+            case SDL_GAMEPAD_TYPE_PS3:
+            case SDL_GAMEPAD_TYPE_PS4:
+                return PlayStation;
+            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+                return Nintendo;
+            case SDL_GAMEPAD_TYPE_XBOX360:
+            case SDL_GAMEPAD_TYPE_XBOXONE:
+                return Xbox;
+            default:
+                return Generic;
+            }
+        }
+
         SDL_Gamepad* activeGamepad()
         {
             if (auto activity = input::deviceActivity())
@@ -122,20 +144,22 @@ namespace controller
         return s_Hardware;
     }
 
-    bool touchpadDevice(unsigned vendor, unsigned product)
+    bool describeDevice(unsigned vendor, unsigned product, blackout::GamepadModel& model)
     {
         SDL_LockJoysticks();
         bool found = false;
         int count{};
         auto ids = SDL_GetGamepads(&count);
-        for (int i = 0; ids && i < count && !found; ++i)
+        for (int i = 0; ids && i < count; ++i)
         {
             const auto id = ids[i];
             if (vendor != SDL_GetGamepadVendorForID(id) || product != SDL_GetGamepadProductForID(id))
                 continue;
             auto* pad = SDL_GetGamepadFromID(id);
-            const auto type = SDL_GetGamepadTypeForID(id);
-            found = (pad && SDL_GetNumGamepadTouchpads(pad) > 0) || type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5;
+            const auto touchpads = static_cast<std::uint32_t>(pad ? SDL_GetNumGamepadTouchpads(pad) : 0);
+            if (!found || touchpads > model.Touchpads)
+                model = { family(SDL_GetGamepadTypeForID(id)), touchpads };
+            found = true;
         }
         SDL_free(ids);
         SDL_UnlockJoysticks();
@@ -154,29 +178,7 @@ namespace controller
             ControllerSensors::update();
         SDL_LockJoysticks();
         auto* pad = activeGamepad();
-        Family type = Generic;
-        switch (pad ? SDL_GetGamepadType(pad) : SDL_GAMEPAD_TYPE_UNKNOWN)
-        {
-        case SDL_GAMEPAD_TYPE_PS5:
-            type = DualSense;
-            break;
-        case SDL_GAMEPAD_TYPE_PS3:
-        case SDL_GAMEPAD_TYPE_PS4:
-            type = PlayStation;
-            break;
-        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
-        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
-            type = Nintendo;
-            break;
-        case SDL_GAMEPAD_TYPE_XBOX360:
-        case SDL_GAMEPAD_TYPE_XBOXONE:
-            type = Xbox;
-            break;
-        default:
-            break;
-        }
+        const Family type = family(pad ? SDL_GetGamepadType(pad) : SDL_GAMEPAD_TYPE_UNKNOWN);
         const blackout::GamepadDevice device{ pad ? SDL_GetGamepadID(pad) : 0, type };
         s_ActiveDevice.store(device, std::memory_order_relaxed);
         const int port = pad ? SDL_GetGamepadPlayerIndex(pad) : -1;

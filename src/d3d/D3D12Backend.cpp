@@ -1,6 +1,8 @@
+#include <blackout/HDRGrading.hpp>
 #include <blackout/OutputPass.hpp>
 #include <blackout/RasterSampling.hpp>
 #include <blackout/RenderTrace.hpp>
+#include <blackout/TargetResampling.hpp>
 #include <blackout/VideoTexture.hpp>
 #include <span>
 // The title's Direct3D 8 calls drawn with Direct3D 12
@@ -168,8 +170,9 @@ float4 psmain(O i) : SV_Target {
 }
 )";
 
-        // HDR10 output: the frame with the panel over it, its highlights stretched towards the display's peak
-        const char* s_HDRHLSL = R"(
+        // HDR10 output: the graded frame with the panel over it. The source is this prologue, a gradeScene and the
+        // composition
+        const char* s_HDRPrologueHLSL = R"(
 cbuffer P : register(b1) { float4 p0; float4 p1; };
 Texture2D frame : register(t0);
 Texture2D ui : register(t1);
@@ -181,24 +184,28 @@ O vs(uint id : SV_VertexID) {
     o.uv = t;
     return o;
 }
-static const float3 kLum = float3(0.2126, 0.7152, 0.0722);
 static const float3x3 k709To2020 = {0.6274, 0.3293, 0.0433, 0.0691, 0.9195, 0.0114, 0.0164, 0.0880, 0.8956};
 // gamma 2.2 as SDR monitors show it; sRGB's linear toe lifts the darks
 float3 to_linear(float3 c) {
     return pow(c, 2.2);
 }
-// inverse Reinhard on luminance so hues keep: the brighter, the more it gains, white reaches most
-float3 expand(float3 c, float most) {
-    return c / (1 - dot(c, kLum) * (1 - 1 / most));
-}
 float3 pq(float3 nits) {
     float3 y = pow(saturate(nits / 10000), 0.1593017578125);
     return pow((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375);
 }
+)";
+
+        const char* s_PlainGradingHLSL = R"(
+float3 gradeScene(float3 colour, float headroom) {
+    return colour;
+}
+)";
+
+        const char* s_HDRComposeHLSL = R"(
 // p0: SDR white nits, peak nits
 float4 hdr10(O i) : SV_Target {
     int3 px = int3(i.p.xy, 0);
-    float3 f = min(expand(to_linear(frame.Load(px).rgb), max(p0.y / p0.x, 1)) * p0.x, p0.y);
+    float3 f = min(gradeScene(to_linear(frame.Load(px).rgb), max(p0.y / p0.x, 1)) * p0.x, p0.y);
     float4 u = ui.Load(px);
     float3 panel = to_linear(u.a > 0 ? u.rgb / u.a : 0) * p0.x;
     return float4(pq(mul(k709To2020, lerp(f, panel, u.a))), 1);
@@ -614,8 +621,8 @@ float psmain(O i) : SV_Depth {
             D3D12_SHADER_RESOURCE_VIEW_DESC Sv[4];
             ID3D12Resource* Res[4];
             bool Rt[4] = {};    // stage samples a render target
-            float Wide[4] = {}; // host texels per console texel of a target read into a smaller one, 0 otherwise
-            bool Blur[4] = {};  // wide for a blur between small targets
+            float Wide[4] = {}; // host texels per console texel of a target read with a resample kernel, 0 otherwise
+            blackout::ResampleKernel Kernel[4] = {};
         };
 
         // a draw's shaders: what they are made from, their cache keys, the hashes compile returned and the compiled blobs
@@ -820,6 +827,9 @@ float psmain(O i) : SV_Depth {
             void blitFrame(Target& t, ID3D12Resource* r, DXGI_FORMAT rtv);
             void recordOutputPasses(D3D12_CPU_DESCRIPTOR_HANDLE destination);
             std::uint64_t m_OutputRevision{ UINT64_MAX };
+            std::shared_ptr<const blackout::HDRGrading> m_HDRGrading;
+            std::shared_ptr<const blackout::TargetResampling> m_TargetResampling;
+            std::string m_HDRSource;
             std::vector<std::weak_ptr<const blackout::OutputPass>> m_OutputPasses;
 
             D3D12_CPU_DESCRIPTOR_HANDLE outView(int i)
@@ -911,13 +921,13 @@ float psmain(O i) : SV_Depth {
             Tex m_VideoTexture;
             uint64_t m_VideoSerial{}, m_LastVideoPresent{};
             std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> m_BlitPsos;
-            bool m_PauseRequested = false, m_PauseFlash = false, m_PauseActive = false;
-            uint64_t m_PauseCanvasFrame = UINT64_MAX;
-            ComPtr<ID3D12Resource> m_PauseBackground;
-            D3D12_RESOURCE_STATES m_PauseBackgroundState = D3D12_RESOURCE_STATE_COPY_DEST;
-            Target m_PauseOutput;
-            void releasePausedScene();
-            void pauseOverlay(const State& s, bool enabled);
+            bool m_HoldRequested = false, m_HoldOverlay = false, m_Holding = false;
+            uint64_t m_HoldCanvasFrame = UINT64_MAX;
+            ComPtr<ID3D12Resource> m_HeldScene;
+            D3D12_RESOURCE_STATES m_HeldSceneState = D3D12_RESOURCE_STATE_COPY_DEST;
+            Target m_HoldCanvas;
+            void releaseHeldScene();
+            void drawOverHeldScene(const State& s, bool enabled);
             void selectSurfaceDensity(Target& target, bool foreground, bool discard);
             bool exchangeSurface(Target& target, PresentationSurface& storage, bool discard);
             void releaseAlternate(PresentationSurface& storage);
@@ -925,6 +935,8 @@ float psmain(O i) : SV_Depth {
             std::uint32_t m_ForegroundTarget{};
             bool configureCanvas(Target& canvas, std::uint32_t width, std::uint32_t height, std::uint32_t samples);
             void readLayerSampling();
+            void readOutputPolicy();
+            void composeHDRSource(const char* grading);
             ID3D12Resource* sceneBackground(Target& target, D3D12_RESOURCE_STATES*& state);
             bool m_IncludeForeground = true;
             bool m_SceneEffect = false;
@@ -1190,8 +1202,24 @@ float psmain(O i) : SV_Depth {
             m_ScenePending = false;
         }
 
+        void D3D12Backend::composeHDRSource(const char* grading)
+        {
+            m_HDRSource = std::string(s_HDRPrologueHLSL) + grading + s_HDRComposeHLSL;
+        }
+
+        void D3D12Backend::readOutputPolicy()
+        {
+            m_TargetResampling = mods::service<blackout::TargetResampling>(blackout::TargetResamplingService);
+            auto grading = mods::service<blackout::HDRGrading>(blackout::HDRGradingService);
+            if (grading == m_HDRGrading && !m_HDRSource.empty())
+                return;
+            m_HDRGrading = std::move(grading);
+            composeHDRSource(m_HDRGrading ? m_HDRGrading->HLSL : s_PlainGradingHLSL);
+        }
+
         void D3D12Backend::loadSettings()
         {
+            readOutputPolicy();
             m_Scale = app::RenderScale(m_GuestH);
             readLayerSampling();
             m_RasterSampling = mods::service<blackout::RasterSampling>(blackout::RasterSamplingService);
@@ -1464,12 +1492,12 @@ float psmain(O i) : SV_Depth {
 
         bool D3D12Backend::bindTargets(const State& s)
         {
-            if (m_PauseActive && m_PauseFlash)
+            if (m_Holding && m_HoldOverlay)
             {
-                transition(m_PauseOutput.res.Get(), m_PauseOutput.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                auto handle = cpu(m_RTVHeap.Get(), m_PauseOutput.view, m_RTVInc);
+                transition(m_HoldCanvas.res.Get(), m_HoldCanvas.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                auto handle = cpu(m_RTVHeap.Get(), m_HoldCanvas.view, m_RTVInc);
                 m_Cl->OMSetRenderTargets(1, &handle, FALSE, nullptr);
-                m_BoundRt = &m_PauseOutput;
+                m_BoundRt = &m_HoldCanvas;
                 m_BoundDs = nullptr;
                 return true;
             }
@@ -2040,8 +2068,6 @@ float psmain(O i) : SV_Depth {
             return kTex2D;
         }
 
-        constexpr float s_UpscaledMin = 1.01f; // host texels per console texel past rounding: the target is upscaled
-
         ID3D12Resource* D3D12Backend::bindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, DrawTextures& stages)
         {
             TexInfo& info = stages.Info[stage];
@@ -2058,16 +2084,15 @@ float psmain(O i) : SV_Depth {
                 uploadTarget(t, su);
             }
             info.kind = kTex2D;
-            // a pass shrinking it averages each tap over a console texel, else upscaled taps skip texels and ghost
             Target* rt = findTarget(s.rt, false);
-            float k = float(t.w) / t.gw;
-            // a blur between the small targets reads texel for texel, whatever their sizes
-            bool blur = rt && t.gw < m_GuestW && rt->gw < m_GuestW;
-            if (!t.depth && k > s_UpscaledMin && rt && rt != &t &&
-                (blur || t.gw > rt->gw || t.gh > rt->gh))
+            blackout::ResampleKernel kernel;
+            const float k = float(t.w) / t.gw;
+            if (!t.depth && rt && rt != &t && m_TargetResampling &&
+                m_TargetResampling->select({ t.gw, t.gh, rt->gw, rt->gh, m_GuestW, m_GuestH, k }, kernel) &&
+                kernel.Footprint > 0 && kernel.Density > 0)
             {
                 stages.Wide[stage] = k;
-                stages.Blur[stage] = blur;
+                stages.Kernel[stage] = kernel;
                 info.flags |= kTexWide;
             }
             sv.Format = t.depth ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : t.fmt;
@@ -2670,25 +2695,19 @@ float psmain(O i) : SV_Depth {
             color(s.rs[kRsTextureFactor], c.tfactor);
         }
 
-        constexpr float s_GlowBoxTexels = 3.0f;     // console texels across the box each wide tap averages
-        constexpr float s_BlurTapTexels = 7.0f / 6; // console texels between a blur's taps
-
         void D3D12Backend::fillTexelConstants(int i, const TextureDesc& d, const DrawTextures& stages, DrawConstants& c)
         {
             c.texsize[i][0] = float(d.width);
             c.texsize[i][1] = float(d.height);
             if (!stages.Rt[i])
                 return;
-            // a 3 console texel box per tap keeps the console chain's glow width and brightness; a blur's taps
-            // are 7/6 texel apart, so each covers that much, a sample per host texel
             if (stages.Wide[i] > 0)
             {
-                bool blur = stages.Blur[i];
-                float fw = blur ? s_BlurTapTexels : s_GlowBoxTexels;
-                float per_texel = blur ? 1.0f : 0.5f;
-                float n = std::ceil(fw * stages.Wide[i] * per_texel);
-                c.spread[i][0] = fw / (n * float(d.width));
-                c.spread[i][1] = fw / (n * float(d.height));
+                constexpr float mostSamples = 32;
+                const auto& kernel = stages.Kernel[i];
+                const float n = std::clamp(std::ceil(kernel.Footprint * stages.Wide[i] * kernel.Density), 1.0f, mostSamples);
+                c.spread[i][0] = kernel.Footprint / (n * float(d.width));
+                c.spread[i][1] = kernel.Footprint / (n * float(d.height));
                 c.spread[i][2] = n;
             }
         }
@@ -3021,9 +3040,9 @@ float psmain(O i) : SV_Depth {
 
         void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices)
         {
-            if (m_PauseActive)
+            if (m_Holding)
             {
-                if (m_PauseFlash)
+                if (m_HoldOverlay)
                     drawInternal(s, prim, start, count, indices);
                 return;
             }
@@ -3111,21 +3130,21 @@ float psmain(O i) : SV_Depth {
                      std::clamp<LONG>(LONG(x1 * sx), 0, t.w), std::clamp<LONG>(LONG(y1 * sy), 0, t.h) };
         }
 
-        void D3D12Backend::releasePausedScene()
+        void D3D12Backend::releaseHeldScene()
         {
-            if (m_PauseBackground)
-                currentFrame().Garbage.push_back(m_PauseBackground);
-            if (m_PauseOutput.res)
+            if (m_HeldScene)
+                currentFrame().Garbage.push_back(m_HeldScene);
+            if (m_HoldCanvas.res)
             {
-                currentFrame().Garbage.push_back(m_PauseOutput.res);
-                m_FreeRTV.push_back(m_PauseOutput.view);
+                currentFrame().Garbage.push_back(m_HoldCanvas.res);
+                m_FreeRTV.push_back(m_HoldCanvas.view);
             }
-            if (m_PauseOutput.fb)
-                deferRelease(std::move(m_PauseOutput.fb));
-            m_PauseBackground.Reset();
-            m_PauseOutput = {};
-            m_PauseActive = m_PauseFlash = false;
-            m_PauseCanvasFrame = UINT64_MAX;
+            if (m_HoldCanvas.fb)
+                deferRelease(std::move(m_HoldCanvas.fb));
+            m_HeldScene.Reset();
+            m_HoldCanvas = {};
+            m_Holding = m_HoldOverlay = false;
+            m_HoldCanvasFrame = UINT64_MAX;
             m_BoundRt = m_BoundDs = nullptr;
         }
 
@@ -3238,12 +3257,12 @@ float psmain(O i) : SV_Depth {
                 storage.RetryFrame = m_Presents + 60;
         }
 
-        void D3D12Backend::pauseOverlay(const State& s, bool enabled)
+        void D3D12Backend::drawOverHeldScene(const State& s, bool enabled)
         {
-            m_PauseFlash = enabled;
-            if (!enabled || !m_PauseRequested)
+            m_HoldOverlay = enabled;
+            if (!enabled || !m_HoldRequested)
                 return;
-            if (!m_PauseBackground)
+            if (!m_HeldScene)
             {
                 Target* scene = findTarget(s.rt, false);
                 if (!scene || !scene->res)
@@ -3255,30 +3274,30 @@ float psmain(O i) : SV_Depth {
                 D3D12_HEAP_PROPERTIES heap{ D3D12_HEAP_TYPE_DEFAULT };
                 auto desc = source->GetDesc();
                 desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-                if (FAILED(m_Dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_PauseBackground))))
+                if (FAILED(m_Dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_HeldScene))))
                     return;
                 transition(source, *state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                m_Cl->CopyResource(m_PauseBackground.Get(), source);
-                m_PauseBackgroundState = D3D12_RESOURCE_STATE_COPY_DEST;
-                m_PauseOutput.fmt = scene->fmt;
-                m_PauseOutput.gw = scene->gw;
-                m_PauseOutput.gh = scene->gh;
+                m_Cl->CopyResource(m_HeldScene.Get(), source);
+                m_HeldSceneState = D3D12_RESOURCE_STATE_COPY_DEST;
+                m_HoldCanvas.fmt = scene->fmt;
+                m_HoldCanvas.gw = scene->gw;
+                m_HoldCanvas.gh = scene->gh;
             }
             const auto viewport = presentationViewport();
             const auto width = std::uint32_t(std::max(1.f, viewport.Width)), height = std::uint32_t(std::max(1.f, viewport.Height));
             const auto samples = m_IncludeForeground ? m_MSAA : 1u;
-            if (m_PauseOutput.w != width || m_PauseOutput.h != height || (m_PauseOutput.res && ms(m_PauseOutput) != samples))
-                m_PauseCanvasFrame = UINT64_MAX;
-            if (!configureCanvas(m_PauseOutput, width, height, samples) && !m_PauseOutput.res)
+            if (m_HoldCanvas.w != width || m_HoldCanvas.h != height || (m_HoldCanvas.res && ms(m_HoldCanvas) != samples))
+                m_HoldCanvasFrame = UINT64_MAX;
+            if (!configureCanvas(m_HoldCanvas, width, height, samples) && !m_HoldCanvas.res)
             {
-                releasePausedScene();
+                releaseHeldScene();
                 return;
             }
-            m_PauseActive = true;
-            if (m_PauseCanvasFrame == m_Presents)
+            m_Holding = true;
+            if (m_HoldCanvasFrame == m_Presents)
                 return;
-            m_PauseCanvasFrame = m_Presents;
-            copyToCanvas(m_PauseBackground.Get(), m_PauseBackgroundState, m_PauseOutput);
+            m_HoldCanvasFrame = m_Presents;
+            copyToCanvas(m_HeldScene.Get(), m_HeldSceneState, m_HoldCanvas);
         }
 
         void D3D12Backend::copyToCanvas(ID3D12Resource* source, D3D12_RESOURCE_STATES& state, Target& canvas)
@@ -3340,16 +3359,16 @@ float psmain(O i) : SV_Depth {
 
         void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z, uint32_t stencil)
         {
-            if (flags & s_ClearPauseScene)
+            if (flags & s_ClearSceneHold)
             {
-                m_PauseRequested = color != 0;
-                if (!m_PauseRequested && m_PauseActive)
-                    releasePausedScene();
+                m_HoldRequested = color != 0;
+                if (!m_HoldRequested && m_Holding)
+                    releaseHeldScene();
                 return;
             }
             if (flags & s_ClearOverlay)
             {
-                pauseOverlay(s, color != 0);
+                drawOverHeldScene(s, color != 0);
                 return;
             }
             if (flags & s_ClearForeground)
@@ -3359,7 +3378,7 @@ float psmain(O i) : SV_Depth {
                     m_Trace->event({ color ? blackout::TraceEventKind::ForegroundBegin : blackout::TraceEventKind::ForegroundEnd, s.rt.data, s.zs.data });
                 return;
             }
-            if (m_PauseActive)
+            if (m_Holding)
                 return;
             if (flags & s_ClearDrawList)
             {
@@ -3558,7 +3577,7 @@ float psmain(O i) : SV_Depth {
 
         void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects, uint32_t dst_points)
         {
-            if (m_PauseActive && !m_PauseFlash)
+            if (m_Holding && !m_HoldOverlay)
                 return;
             PerfScope perf_copy{ s_Perf.Copy };
             Target* src_t = findTarget(src, false);
@@ -3911,7 +3930,12 @@ float psmain(O i) : SV_Depth {
             ID3D12Resource* const src[3] = { m_Out[s_OutFrame].Get(), m_Out[s_OutPanel].Get(), nullptr };
             const DXGI_FORMAT fmt[3] = { s_OutFrameFormat, s_BGRA, s_BGRA };
             float p[8] = { m_PaperNits, m_PeakNits, 0, 0 };
-            pass(s_HDRHLSL, "vs", "hdr10", s_HDR10Format, bb, m_BbW, m_BbH, src, fmt, p, -1);
+            if (!pass(m_HDRSource.c_str(), "vs", "hdr10", s_HDR10Format, bb, m_BbW, m_BbH, src, fmt, p, -1) && m_HDRGrading)
+            {
+                LOGE("d3d12: the HDR grading did not compile, using plain HDR output");
+                composeHDRSource(s_PlainGradingHLSL);
+                pass(m_HDRSource.c_str(), "vs", "hdr10", s_HDR10Format, bb, m_BbW, m_BbH, src, fmt, p, -1);
+            }
         }
 
         // the frame letterboxed to the game's aspect into the bound target
@@ -3974,7 +3998,7 @@ float psmain(O i) : SV_Depth {
         {
             if (m_Trace)
             {
-                auto* target = m_PauseActive ? &m_PauseOutput : findTarget(front, false);
+                auto* target = m_Holding ? &m_HoldCanvas : findTarget(front, false);
                 m_Trace->end(traceReadback(), traceTarget(target));
                 m_Trace.reset();
             }
@@ -4108,8 +4132,8 @@ float psmain(O i) : SV_Depth {
             transition(m_Lut.Get(), m_LutState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
             uint32_t bi = m_Swap->GetCurrentBackBufferIndex();
-            if (m_PauseActive)
-                t = &m_PauseOutput;
+            if (m_Holding)
+                t = &m_HoldCanvas;
             drawFrame(t, bi);
             submit(false);
             m_PresentFence[m_Presents % (s_Frames + 1)].store(m_FenceValue);
@@ -4148,6 +4172,7 @@ float psmain(O i) : SV_Depth {
             m_VideoProvider = std::move(video);
             float want = app::RenderScale(m_GuestH);
             readLayerSampling();
+            readOutputPolicy();
             m_RasterSampling = mods::service<blackout::RasterSampling>(blackout::RasterSamplingService);
             uint32_t msaa = m_RasterSampling ? m_RasterSampling->sceneSamples() : 0;
             if (std::fabs(want - m_Scale) > 1e-4f || msaa != m_MSAASet)
