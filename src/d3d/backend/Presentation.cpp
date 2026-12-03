@@ -591,6 +591,7 @@ namespace gpu::d3d12
             if (it->second.Frame + kIdleFrames < m_Presents)
             {
                 currentFrame().Garbage.push_back(it->second.Res);
+                dropSubstitute(it->second.Substitute);
                 it = m_Textures.erase(it);
             }
             else
@@ -679,6 +680,9 @@ namespace gpu::d3d12
                 surfaces->setDevice(m_Dev.Get());
             m_VideoSurfaces = std::move(surfaces);
         }
+        m_Replacements = mods::service<blackout::TextureReplacements>(blackout::TextureReplacementService);
+        m_ReplacementRevision = m_Replacements ? m_Replacements->revision() : 0;
+        m_SubstituteBytes = 0;
         auto video = mods::service<blackout::VideoTexture>(blackout::VideoTextureService);
         if (m_VideoTexture.Res && (video != m_VideoProvider || m_Presents - m_LastVideoPresent > 3))
         {

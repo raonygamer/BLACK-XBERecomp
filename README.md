@@ -6,7 +6,7 @@ Blackout is an unofficial PC recompilation of the original Xbox version of **BLA
 
 1. Put the USA or European Xbox game files in `assets/` beside `BLACK.exe`. The launcher accepts a disc image or extracted data. Supply your own copy of the game.
 2. Keep the distribution’s `mods/bundled/` folder beside the executable. Launch `BLACK.exe`. Distributions with the compiler can prepare the game DLL on first launch.
-3. Open **Options → General** for language and profile settings. **Display** contains Monitor, Camera and, when installed, Graphics. **Interface** contains menu animations, Text and, with the Subtitles mod installed, subtitles. Controller settings are under **Input**.
+3. Open **Options → General** for language and profile settings. **Display** contains Monitor, Camera and, when installed, Graphics. **Interface** contains menu animations, Text and, with the Subtitles mod installed, subtitles. Controller settings are under **Input**. **MOD SETTINGS** holds a tab for each installed mod that keeps its settings there.
 
 4. Use **Options → Mods → Import** to install a versioned `.bmod` or a `.bpack`. The Mods page identifies the selected package and shows when a restart is required.
 

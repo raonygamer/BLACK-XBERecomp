@@ -43,6 +43,7 @@
 #include "d3d/PresentationSurface.hpp"
 #include "d3d/RenderMarkers.hpp"
 #include "d3d/ShaderCompat.hpp"
+#include "d3d/backend/TextureSubstitute.hpp"
 #include "gpu/backend.h"
 #include "gpu/ext.h"
 #include "gpu/shaders.h"
@@ -135,6 +136,9 @@ namespace gpu::d3d12
 
     D3D12_RESOURCE_DESC bufferDesc(uint64_t bytes);
 
+    // the host format a decoded guest texture is uploaded as
+    DXGI_FORMAT hostFormat(Host h);
+
     // one level, one sample: callers set Flags where they differ
     D3D12_RESOURCE_DESC texture2DDesc(DXGI_FORMAT fmt, uint64_t w, uint32_t h);
 
@@ -162,6 +166,7 @@ namespace gpu::d3d12
         uint64_t Sig = 0;
         uint64_t Frame = 0;
         uint64_t Palette = 0; // hash of the colours a P8 texture was decoded with
+        TextureSubstitute Substitute;
     };
 
     struct PSOKey

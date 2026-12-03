@@ -4,28 +4,30 @@
 namespace gpu::d3d12
 {
 
+    DXGI_FORMAT hostFormat(Host h)
+    {
+        switch (h)
+        {
+        case Host::BC1:
+            return DXGI_FORMAT_BC1_UNORM;
+        case Host::BC2:
+            return DXGI_FORMAT_BC2_UNORM;
+        case Host::BC3:
+            return DXGI_FORMAT_BC3_UNORM;
+        case Host::R32F:
+            return DXGI_FORMAT_R32_FLOAT;
+        default:
+            return DXGI_FORMAT_B8G8R8A8_UNORM;
+        }
+    }
+
     namespace
     {
 
-        DXGI_FORMAT hostFormat(Host h)
-        {
-            switch (h)
-            {
-            case Host::BC1:
-                return DXGI_FORMAT_BC1_UNORM;
-            case Host::BC2:
-                return DXGI_FORMAT_BC2_UNORM;
-            case Host::BC3:
-                return DXGI_FORMAT_BC3_UNORM;
-            case Host::R32F:
-                return DXGI_FORMAT_R32_FLOAT;
-            default:
-                return DXGI_FORMAT_B8G8R8A8_UNORM;
-            }
-        }
-
         constexpr uint32_t s_FmtD16 = 0x2C;    // D3DFMT_D16
         constexpr uint32_t s_FmtLinD16 = 0x30; // D3DFMT_LIN_D16
+        // a one channel replacement reads as grey and opaque
+        constexpr UINT s_Grey = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 0, 0, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1);
 
         // TexInfo::shadow of a depth texture
         uint8_t shadowDepthKind(uint32_t format)
@@ -162,6 +164,7 @@ namespace gpu::d3d12
         FramePerf.Newtex++;
         if (tx.Res)
             currentFrame().Garbage.push_back(tx.Res);
+        dropSubstitute(tx.Substitute);
         tx = Tex{};
         tx.D = d;
         tx.Fmt = hostFormat(fi.host);
@@ -194,17 +197,21 @@ namespace gpu::d3d12
 
     void D3D12Backend::uploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, std::span<const uint8_t> px, uint32_t pitch)
     {
-        D3D12_RESOURCE_DESC rd = tx.Res->GetDesc();
+        uploadSubresource(tx.Res.Get(), f * tx.Levels + l, px, pitch);
+    }
+
+    void D3D12Backend::uploadSubresource(ID3D12Resource* resource, uint32_t sub, std::span<const uint8_t> px, uint32_t pitch)
+    {
+        D3D12_RESOURCE_DESC rd = resource->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
         UINT rows;
         UINT64 row_size;
         UINT64 bytes;
-        uint32_t sub = f * tx.Levels + l;
         m_Dev->GetCopyableFootprints(&rd, sub, 1, 0, &fp, &rows, &row_size, &bytes);
         Alloc a = upload(bytes, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
         copyLevelRows(a.CPU, fp, rows, row_size, px, pitch);
         fp.Offset = a.Off;
-        D3D12_TEXTURE_COPY_LOCATION dl{ tx.Res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
+        D3D12_TEXTURE_COPY_LOCATION dl{ resource, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
         dl.SubresourceIndex = sub;
         D3D12_TEXTURE_COPY_LOCATION sl{ a.Res, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT };
         sl.PlacedFootprint = fp;
@@ -258,12 +265,28 @@ namespace gpu::d3d12
                 FramePerf.TexupBytes += total;
                 tx.Sig = sig;
                 uploadTexture(tx, d, fi, p, colours, same);
+                if (same)
+                {
+                    dropSubstitute(tx.Substitute);
+                    tx.Substitute.Changes++;
+                }
             }
         }
         stages.Materials.bind(stage, d.data);
         fillTextureView(tx, d, stages.Sv[stage]);
         if (fi.depth)
             info.shadow = shadowDepthKind(d.format);
+        // a texture with a material program holds that program's data, such as glyph outlines: never a picture to replace
+        if (stages.Materials.stage(stage))
+            return tx.Res.Get();
+        if (ID3D12Resource* replaced = substituteFor(tx.Substitute, d, fi, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), colours))
+        {
+            stages.Sv[stage].Format = tx.Substitute.Format;
+            stages.Sv[stage].Texture2D.MipLevels = tx.Substitute.Levels;
+            if (stages.Sv[stage].Format == DXGI_FORMAT_BC4_UNORM || stages.Sv[stage].Format == DXGI_FORMAT_BC4_SNORM)
+                stages.Sv[stage].Shader4ComponentMapping = s_Grey;
+            return replaced;
+        }
         return tx.Res.Get();
     }
 

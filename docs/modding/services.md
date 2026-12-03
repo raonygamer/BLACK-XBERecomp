@@ -57,4 +57,4 @@ Headers live in `mod-sdk/include/blackout/`. Each declares its service name besi
 
 ---
 
-[Contents](README.md) · Previous: [HUD and input](hud-and-input.md) · Next: [Working with game memory](game-memory.md)
+[Contents](README.md) · Previous: [Textures](textures.md) · Next: [Working with game memory](game-memory.md)

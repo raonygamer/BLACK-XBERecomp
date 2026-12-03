@@ -48,7 +48,7 @@ The result is `my-mod/build/my-mod@1.0.0.bmod`.
 
 1. Start the game and open **Options → Mods → Import**.
 2. Choose the `.bmod` file.
-3. Open **Options**. The new mod has its own page with a switch and a slider.
+3. Open **Options → MOD SETTINGS**. The new mod has its own page with a switch and a slider.
 4. Start a level, then look in `logs/black.log` for `Hello from my-mod`.
 
 While developing, you can copy `my-mod/build/mods/my-mod/` straight into the game's `mods/` folder instead of importing. Close the game before replacing a DLL.
@@ -61,7 +61,7 @@ While developing, you can copy `my-mod/build/mods/my-mod/` straight into the gam
 
 namespace
 {
-    // the rows of this mod's page under Options, saved between sessions
+    // the rows of this mod's page under Options > MOD SETTINGS, saved between sessions
     constexpr blackout::ModSetting s_Settings[]{
         blackout::ModSetting::toggle("greeting", "GREETING", true),
         blackout::ModSetting::range("strength", "STRENGTH", 100, 50, 150, 10, "%"),

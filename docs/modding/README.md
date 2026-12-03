@@ -1,6 +1,6 @@
 # Making Blackout mods
 
-Blackout mods are native C++23 libraries that run inside the game. The SDK gives them saved option pages, HUD drawing, input, translations, movie replacement, services shared between mods, and access to the running Xbox code.
+Blackout mods are native C++23 libraries that run inside the game. The SDK gives them saved option pages, HUD drawing, input, translations, movie and texture replacement, services shared between mods, and access to the running Xbox code.
 
 **New here?** Follow [Getting started](getting-started.md). It ends with your mod in the game.
 
@@ -14,6 +14,7 @@ Blackout mods are native C++23 libraries that run inside the game. The SDK gives
 | [Settings and mod data](settings-and-data.md) | option pages and files your mod writes |
 | [Translations, movies and fonts](translations-and-assets.md) | translated text, replacement movies and fonts |
 | [HUD and input](hud-and-input.md) | drawing on screen and reacting to keys |
+| [Textures](textures.md) | replacing textures, dumping them and making them in code |
 | [Services](services.md) | using Runtime and sharing features between mods |
 | [Working with game memory](game-memory.md) | guest pointers, allocation, functions and structures |
 | [Hooks, probes and callbacks](hooks.md) | changing how the running game behaves |
@@ -23,7 +24,7 @@ Blackout mods are native C++23 libraries that run inside the game. The SDK gives
 
 ## Examples
 
-[Seven small mods](examples/README.md), from a settings page to a pair that shares a service.
+[Eight small mods](examples/README.md), from a settings page to a pair that shares a service.
 
 ## Working with an AI assistant
 

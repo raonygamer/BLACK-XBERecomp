@@ -53,4 +53,4 @@ The [level timer example](examples/level-timer/src/Mod.cpp) puts both together w
 
 ---
 
-[Contents](README.md) · Previous: [Translations, movies and fonts](translations-and-assets.md) · Next: [Services](services.md)
+[Contents](README.md) · Previous: [Translations, movies and fonts](translations-and-assets.md) · Next: [Textures](textures.md)

@@ -44,7 +44,7 @@ The module is the CMake target `my-mod-module`, so `target_include_directories(m
   "default_enabled": false,
   "requires_restart": false,
   "dependencies": [
-    {"id": "blackout-runtime", "version": "^2.18.0"}
+    {"id": "blackout-runtime", "version": "^2.19.0"}
   ]
 }
 ```

@@ -13,6 +13,6 @@ if(NOT BLACKOUT_SDK)
 endif()
 include("${BLACKOUT_SDK}/cmake/BlackoutSDK.cmake")
 
-foreach(example hello-settings level-timer movie-pack no-reload-blur guest-callback session-clock session-report)
+foreach(example hello-settings level-timer movie-pack texture-swap no-reload-blur guest-callback session-clock session-report)
     add_subdirectory(${example})
 endforeach()

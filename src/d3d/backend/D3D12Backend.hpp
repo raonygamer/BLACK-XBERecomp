@@ -135,6 +135,10 @@ namespace gpu::d3d12
         void uploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p, const uint32_t* colours, bool same);
         ID3D12Resource* bindVideoTexture(const TextureDesc& descriptor);
         void uploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, std::span<const uint8_t> px, uint32_t pitch);
+        void uploadSubresource(ID3D12Resource* resource, uint32_t sub, std::span<const uint8_t> px, uint32_t pitch);
+        ID3D12Resource* substituteFor(TextureSubstitute& substitute, const TextureDesc& d, const FormatInfo& fi, const uint8_t* guest, const uint32_t* colours);
+        bool uploadSubstitute(TextureSubstitute& substitute, const blackout::TextureImage& image);
+        void dropSubstitute(TextureSubstitute& substitute);
         void ensurePixelShader(const PixelKey& pk, DrawShaders& sh, const d3d::MaterialPrograms& materials);
         void buildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PSOKey& k);
         void keyDepthStencil(const State& s, const Assembled& a, PSOKey& k);
@@ -280,6 +284,9 @@ namespace gpu::d3d12
         std::shared_ptr<const blackout::VideoTexture> m_VideoProvider;
         std::shared_ptr<const blackout::VideoSurfaceProvider> m_VideoSurfaces;
         Tex m_VideoTexture;
+        std::shared_ptr<const blackout::TextureReplacements> m_Replacements;
+        uint64_t m_ReplacementRevision{};
+        uint64_t m_SubstituteBytes{}; // copied this frame
         uint64_t m_VideoSerial{}, m_LastVideoPresent{};
         std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> m_BlitPsos;
         bool m_HoldRequested = false, m_HoldOverlay = false, m_Holding = false;

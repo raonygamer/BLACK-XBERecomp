@@ -2,7 +2,7 @@
 
 ## A saved options page
 
-`<blackout/ModSettings.hpp>` turns a list into a page under **Options**:
+`<blackout/ModSettings.hpp>` turns a list into a page of its own under **Options → MOD SETTINGS**:
 
 ```cpp
 constexpr const char* s_Colours[]{ "AMBER", "GREEN" };
@@ -26,6 +26,8 @@ if (!Settings::publish(*api, "MY MOD", changed))
 | `Settings::restore()` | returns every row to its default |
 
 The optional third argument of `publish` is a `void (*)(std::size_t row)` called on the menu thread after a change. The array needs static storage: declare it at namespace scope. Keys are lowercase `snake_case`. Keep them stable, since players' choices are saved under them.
+
+`ModSettingsPage` needs Runtime 2.19.0. To add a tab without it, for rows backed by your own values or no rows yet, acquire `blackout::ModSettingsMenuService` from `<blackout/ModSettingsMenu.hpp>` and call `addTab` with a `blackout::SharedOptions` whose rows use the tab's title as their group. Choosing an empty tab, or MOD SETTINGS with no tabs, plays the game's error sound.
 
 ## Mod data
 
