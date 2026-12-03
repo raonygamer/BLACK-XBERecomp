@@ -9,6 +9,7 @@ Everything here is static analysis unless a page says it was seen in the running
 | [ballistics-and-damage.md](ballistics-and-damage.md) | Round speeds, weapon table, damage to enemies and to the player, explosions |
 | [collision-and-accuracy.md](collision-and-accuracy.md) | How shots are traced, collision geometry, player and enemy spread |
 | [enemy-ai.md](enemy-ai.md) | AI brains, perception, targeting, firing behaviours, grenades, fixed pools |
+| [character-limits.md](character-limits.md) | What limits the number of live characters, and the code that depends on it |
 | [insane-difficulty.md](insane-difficulty.md) | Design notes for a coordinated-enemy difficulty |
 | [materials-and-textures.md](materials-and-textures.md) | Material classes, texture slots, where materials are stored, lightmaps |
 | [flat-arena.md](flat-arena.md) | What an empty chessboard map would need: level collision format, drawing, navigation |

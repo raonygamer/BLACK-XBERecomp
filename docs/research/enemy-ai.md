@@ -135,17 +135,7 @@ Brain `+0x1FD0` set to 1 removes the character. The new entity keeps a pointer t
 | Squadmates told when the player is hurt | up to 4 | Loop |
 | State stack depth | about 8 | Inferred from layout |
 
-References found by scanning the code for brain-pool constants (hits were not reviewed one by one, and mid-function entry points inflate the counts):
-
-| Pattern | Functions |
-| --- | --- |
-| Stride `0x1FE0` | 35 |
-| Base `+0x2B00` | 21 |
-| Following object `+0x22900` | 10 |
-| Masks `+0x1F08`/`+0x1F0A` | 4 |
-| Brain index `+0x1F04` | 36 |
-
-The brain array cannot grow in place. Masks outside the brain are best found by following reads of the brain index.
+The brain array cannot grow in place, and it is not the first limit reached: 16 live characters include the player. See [character-limits.md](character-limits.md) for the other pools and the code that depends on them.
 
 ## Not decoded
 
