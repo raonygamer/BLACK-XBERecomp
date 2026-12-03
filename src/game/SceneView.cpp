@@ -1,4 +1,4 @@
-// What scene passes need from the game: its camera and the end of its world drawing
+// What scene passes need from the game: its camera and the moment its world is ready for them
 #include "d3d/RenderMarkers.hpp"
 #include "xdk/hle.h"
 #include <cstddef>
@@ -7,7 +7,10 @@ namespace
 {
     struct DrawList
     {
-        static constexpr uint32_t World = 2; // alpha geometry, the last of the world
+        static constexpr uint32_t AlphaWorld = 2; // blended geometry, the last of the world
+        // The first-person weapon. Normally drawn straight after the opaque world, for its depth;
+        // in the other game state drawn after everything.
+        static constexpr uint32_t Viewmodel = 5;
         uint8_t Data[0x18];
     };
 
@@ -35,9 +38,16 @@ X86_EXTERN_FUNC(GUEST_ORIG(RenderList_DrawSorted));
 
 X86_FUNC(GUEST(RenderList_DrawSorted))
 {
+    // passes need the world without the weapon in its depth: before the weapon, or once the world is complete
     const uint32_t display = kernel::R32(SceneDisplay::Current);
-    const bool world = display && ctx.esi == display + offsetof(SceneDisplay, Lists) + DrawList::World * sizeof(DrawList);
+    const auto isList = [&, list = ctx.esi](uint32_t index)
+    {
+        return display && list == display + offsetof(SceneDisplay, Lists) + index * sizeof(DrawList);
+    };
+    const bool viewmodel = isList(DrawList::Viewmodel), complete = isList(DrawList::AlphaWorld);
+    if (viewmodel)
+        d3d::recordScenePasses();
     GUEST_ORIG(RenderList_DrawSorted)(ctx, base);
-    if (world)
-        d3d::endWorld();
+    if (complete)
+        d3d::recordScenePasses();
 }

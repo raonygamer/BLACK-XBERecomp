@@ -20,6 +20,6 @@ namespace d3d
     void requestTrace();
     // the game's camera has just set the view and projection transforms
     void captureCamera();
-    // the world and its alpha geometry are drawn
-    void endWorld();
+    // the world is drawn and nothing is over it yet; passes run on the first call of a frame
+    void recordScenePasses();
 } // namespace d3d

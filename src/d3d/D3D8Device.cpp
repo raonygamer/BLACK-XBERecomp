@@ -343,7 +343,7 @@ namespace d3d
             s_Camera.reset();
     }
 
-    void endWorld()
+    void recordScenePasses()
     {
         std::lock_guard lock(s_Lock);
         if (!s_Backend || !s_Camera)

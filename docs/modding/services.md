@@ -61,8 +61,10 @@ Publish one of these to record Direct3D 12 commands each frame. Both run on the 
 
 | Prefix | Header | When | Over |
 | --- | --- | --- | --- |
-| `render.scene.1.` | `<blackout/ScenePass.hpp>` | After the world and its alpha geometry, before weapons and the interface | The scene's colour and depth, with the camera it was drawn with |
+| `render.scene.1.` | `<blackout/ScenePass.hpp>` | Over the world, before the first-person weapon and the interface | The scene's colour and depth, with the camera it was drawn with |
 | `render.output.1.` | `<blackout/OutputPass.hpp>` | Over the finished frame | The BGRA8 output |
+
+In play the game draws the weapon right after the opaque world, and a scene pass runs in between: the weapon is in neither image, and blended geometry and the few lists the game draws after the weapon follow the pass. When the game draws the weapon last, the pass runs after the whole world.
 
 A scene pass may find the images multisampled (`Samples`) and larger than the game's own resolution. The camera is the view and projection the world was drawn with, so a pass can turn a depth value back into a world position. Passes run in the order of their service names, at most once per presented frame, and not for views the game draws into smaller targets.
 

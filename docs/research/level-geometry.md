@@ -50,4 +50,18 @@ The world (`*0x2D45D4`) has two streaming slots of `0x880` bytes at `+0x49D0` an
 
 `0x1EB7F0` runs the state machine, `0x1EB1F0` unloads and `0x1D6200` receives a finished read. Loading turns the offsets above into addresses (`0x1D3290`, `0x16130`, `0x1605D0`); a vertex buffer's data field becomes a physical address.
 
-The Ray Tracing mod reads the slots and this layout. Its parser gives the same 1,565,482 solid triangles for the 42 units, blended and cut out batches left out, when the fix-up is replayed on the disc files. The traced scene has not yet been compared with the running game.
+The Ray Tracing mod reads the slots and this layout. Its parser gives the same 1,565,482 solid triangles for the 42 units, blended and cut out batches left out, when the fix-up is replayed on the disc files. In level 03 the traced scene matched the game's depth across the visible world.
+
+## Draw order of a frame
+
+The display (`*0x2D67F4`) holds sorted draw lists of `0x18` bytes from `+0xCA6C`, drawn by `0x176F60`. The frame function calls it in this order (`0x1EE930`…`0x1EEB30`):
+
+| List | Content seen in a level 03 frame |
+| --- | --- |
+| 0 | Opaque world and characters |
+| 5 | First-person weapon and arms |
+| 1 | A few opaque draws sharing one texture |
+| 2 | Blended geometry without depth writes |
+| 6 | Drawn after particle calls |
+
+List 5 is drawn in that place unless the word at `+0x830D4` of `*0x2D1990` is 1; then it comes last. It uses the same viewport and depth range as the world, so its pixels cannot be told apart in the depth buffer afterwards. Scene passes therefore run just before list 5, or after list 2 when the weapon comes last.
