@@ -19,7 +19,18 @@ A direction stored in another form, such as a pair of angles, would not have bee
 
 `0x1709C0` draws the dome around the camera. A vertex at azimuth `a` is at `x = cos(a)`, `z = sin(a)` and has `u = a / 2π`, so a column of the 1024×256 `clouds` texture is a compass direction. The horizon is at `v = 0.766` and the top of the dome at `v = 0.016` (`0x170C80`).
 
-Levels 03, 05 and 08 share one cloud texture, with a broad bright area at roughly azimuth 180–280. Their lightmaps do not agree on one direction (see below), so the painted sky is not a reliable source.
+The bright side of the clouds above the horizon, by azimuth:
+
+| Level | Bright side | Light from the other sources |
+| --- | --- | --- |
+| 00 | 190 | about 30 |
+| 01 | 334 | 132–173 |
+| 03, 05, 08 (one shared texture) | 289 | 172–255, 122–179, 72 |
+| 04 | 113 | about 262 |
+| 06 | 174, weak | 120 |
+| 07 | 212 | 300 |
+
+It is not aligned with the light, so the painted sky is not used as a source.
 
 ## Moons
 
@@ -34,6 +45,25 @@ Treneska (level 01) and Dockyard (level 06) have moon meshes in their units. See
 
 Treneska moves its moon between units, so the direction is chosen per unit, not per level.
 
+## Light shafts and distant glows
+
+Material class `0x0A` is additive geometry. Two kinds point at the light:
+
+- **Shafts:** the long edges of a shaft mesh run along its beam. Edges longer than 2 m and within 6 degrees of each other were grouped; a group holding most of the length gives a direction.
+- **Distant glows:** flat sheets hundreds of metres out, with a range value of 500 or more in the material (`-0x10`). Their azimuth is seen from the unit.
+
+| Level, unit | Shafts (azimuth/elevation) | Distant glow (azimuth) |
+| --- | --- | --- |
+| 01 `Unit_01`, `03`, `04`, `05` | 132/31, 153/43, 165/51, 169–178/34–40 | moons, above |
+| 03 `Unit_01`, `03`, `05` | 173/38, 243/28, about 240–260 | 192–196, 265–272, 253–265 |
+| 05 `Unit_01`, `02`, `03` | 164/14, 166/33, 161/13 | 144–157 (`Unit_03`) |
+| 05 `Unit_05`, `07` | 114–119/18–42, 180/47 | 117–132, 119–150 |
+| 06 `Unit_01`, `04` | 127–129/18–45, 111/26 | moon |
+| 07 `Unit_01`–`03` | 260–330/22–30 | 301–307 |
+| 08 `Unit_01`, `03` | 70–77/8–17, 150/39 | 74–77, elevation 14–16 (`Unit_01`) |
+
+Small shafts indoors (levels 00 and 04, lamps elsewhere) point in unrelated directions.
+
 ## Fitting the lightmaps
 
 The alpha of a lightmap holds baked light (see [materials-and-textures.md](materials-and-textures.md)). Method:
@@ -45,27 +75,56 @@ The alpha of a lightmap holds baked light (see [materials-and-textures.md](mater
 
 Pairs close together share ambient light and lamps, so shadow edges dominate. Blended and cut out geometry, instanced and scattered scenery are not traced. The lightmap coordinates are the second pair of a vertex with stride 28 or more.
 
-## Results
+## Lightmap results
 
-"Agrees" is the share of pairs split by the direction where the lit point is the brighter one, at the 0.12 threshold. "Firm" means both thresholds give nearly the same direction.
+"Agrees" is the share of pairs split by the direction where the lit point is the brighter one, at the 0.12 threshold.
 
-| Level | Unit | Azimuth | Elevation | Agrees | Confidence |
-| --- | --- | --- | --- | --- | --- |
-| 08 | `Unit_01` | 72 | 48 | 97% | Firm; 99% at the 0.3 threshold |
-| 05 | `Unit_01` | 164 | 26 | 87% | Firm |
-| 05 | `Unit_03` | 164 | 20 | 80% | Firm |
-| 05 | `Unit_05` | 124 | 48 | 94% | Firm |
-| 05 | `Unit_07` | 178 | 52 | 91% | Firm |
-| 03 | `Unit_03` | 254 | 28 | 88% | Firm |
-| 03 | `Unit_02` | 230 | 23 | 96% | Firm, from few pairs |
-| 03 | `Unit_01` | 158–172 | 36–40 | 89% | Fair |
-| 01 | `Unit_02`–`04` | 137 | 32–42 | 79–98% | Fair; near the `Unit_01` moon |
-| 01 | `Unit_05` | 170–186 | 36–38 | 91% | Fair; near the `Unit_05` moon in azimuth |
-| 00 | `Unit_01` | 28–34 | 10–50 | 83% | Azimuth only |
-| 07 | `Unit_01`, `02` | 301 | 4–20 | 88–95% | Weak: overcast, few pairs |
-| 06 | all | 96–136 | unclear | 81–98% | Night with many lamps; use the moon |
-| 04 | all | unclear | unclear | | Mostly interiors |
+| Level | Unit | Azimuth | Elevation | Agrees |
+| --- | --- | --- | --- | --- |
+| 00 | `Unit_01` | 28–34 | 10–50 | 83% |
+| 01 | `Unit_02`–`04` | 136–138 | 32–42 | 79–98% |
+| 01 | `Unit_05` | 170–186 | 36–38 | 91% |
+| 03 | `Unit_01` | 158–172 | 36–40 | 89% |
+| 03 | `Unit_02` | 228–234 | 22–24 | 96% |
+| 03 | `Unit_03` | 254 | 28 | 88% |
+| 04 | `Unit_01` | 254–262 | 26–40 | 79% |
+| 05 | `Unit_01`, `03` | 164 | 20–26 | 80–87% |
+| 05 | `Unit_02` | 152 | 30 | 82% |
+| 05 | `Unit_05` | 124 | 48 | 94% |
+| 05 | `Unit_07` | 178 | 52 | 91% |
+| 06 | `Unit_01`, `03` | 118–130 | 42–48 | 93–94% |
+| 07 | `Unit_01`, `02` | 300–304 | 4–20 | 88–95% |
+| 08 | `Unit_01` | 72 | 48 | 97% (99% at 0.3) |
 
 Units not listed gave too few shadow edges or no consistent answer.
+
+## Combined directions
+
+The lightmaps are what the game's shadows were baked with; shafts, glows and moons are independent checks. "Firm" means at least two kinds of source agree in azimuth within about 15 degrees, or one is overwhelming.
+
+| Level | Unit | Azimuth | Elevation | Confidence |
+| --- | --- | --- | --- | --- |
+| 00 | `Unit_01` | 30 | 35 | Weak: lightmaps only, elevation open |
+| 01 | `Unit_01` | 132 | 33 | Firm (moon, shafts) |
+| 01 | `Unit_02` | 138 | 32 | Fair (lightmaps) |
+| 01 | `Unit_03` | 145 | 40 | Firm |
+| 01 | `Unit_04` | 150 | 45 | Fair: shafts and lightmaps 29 degrees apart |
+| 01 | `Unit_05` | 173 | 36 | Firm |
+| 03 | `Unit_01` | 172 | 37 | Firm |
+| 03 | `Unit_02` | 230 | 23 | Fair (lightmaps) |
+| 03 | `Unit_03` | 252 | 28 | Firm |
+| 03 | `Unit_05` | 252 | 20 | Fair (glow, shafts) |
+| 04 | `Unit_01` | 262 | 30 | Weak: interior |
+| 05 | `Unit_01` | 164 | 20 | Firm |
+| 05 | `Unit_02` | 158 | 31 | Firm |
+| 05 | `Unit_03` | 163 | 18 | Firm |
+| 05 | `Unit_05` | 122 | 45 | Firm |
+| 05 | `Unit_07` | 179 | 50 | Firm |
+| 06 | all outdoor | 120 | 35 | Firm in azimuth (moon, shafts, lightmaps) |
+| 07 | `Unit_01`–`03` | 301 | 22 | Firm |
+| 08 | `Unit_01` | 72 | 48 | Firm in azimuth. The glow and shafts are much lower (about 14) than the baked shadows |
+| 08 | `Unit_03` | 152 | 35 | Fair |
+
+Units not listed have no direction yet.
 
 Elevation is less certain than azimuth. Nothing here was compared with shadows in the running game.
