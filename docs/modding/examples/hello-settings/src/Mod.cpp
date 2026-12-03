@@ -10,6 +10,7 @@ namespace
     // Labels are localization keys from assets/translations/menu.json. Plain text works too.
     constexpr blackout::ModSetting s_Settings[]{
         blackout::ModSetting::toggle("greeting", "hello-settings/greeting", true),
+        blackout::ModSetting::tab("sound", "hello-settings/sound"),
         blackout::ModSetting::range("volume", "hello-settings/volume", 80, 0, 100, 10, "%"),
         blackout::ModSetting::choice("voice", "hello-settings/voice", s_Voices),
     };
@@ -18,6 +19,7 @@ namespace
     enum Row : std::size_t
     {
         Greeting,
+        Sound,
         Volume,
         Voice
     };

@@ -4,14 +4,14 @@
   "id": "hello-settings",
   "uuid": "d1c1e085-bc84-5848-a41f-5ef09107fbb8",
   "name": "Hello Settings",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Blackout",
   "description": "A saved options page with translated labels.",
   "default_enabled": false,
   "dependencies": [
     {
       "id": "blackout-runtime",
-      "version": "^2.19.0"
+      "version": "^2.23.0"
     }
   ]
 }

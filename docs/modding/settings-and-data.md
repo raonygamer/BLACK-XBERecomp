@@ -57,6 +57,24 @@ Any hook may be null. The structure needs static storage. Hooks run on the menu 
 
 A screen with its own provider gets the same rows by publishing `blackout::SettingActions` and `blackout::SettingProgress` beside its `SettingValues`.
 
+## Tabs
+
+A long page can be split into tabs. These need Runtime 2.23.0:
+
+```cpp
+constexpr blackout::ModSetting s_Settings[]{
+    blackout::ModSetting::toggle("glow", "GLOW", true),    // on the mod's page
+    blackout::ModSetting::tab("look", "LOOK"),             // a row there that opens LOOK
+    blackout::ModSetting::range("strength", "STRENGTH", 100, 50, 150, 10, "%"),
+    blackout::ModSetting::tab("sound", "SOUND"),
+    blackout::ModSetting::range("volume", "VOLUME", 80, 0, 100, 10, "%"),
+};
+```
+
+Each tab takes the rows after it, up to the next tab. Rows before the first tab stay on the mod's page, above the rows that open the tabs. A tab marker has a row index like any other, and its key names the page without being saved. Preferences stay one flat object, so moving a row to a tab keeps the player's choice. A tab with no rows is not shown.
+
+A tab added with `ModSettingsMenuService` can hold pages of its own too: publish them as `blackout::SharedOptions` and link each with a `blackout::OptionBranch` from `<blackout/OptionBranch.hpp>`, using `ModSettingsMenu::page(modID, tabID)` as the parent and `menu.shared.<fragment ID>` as the child.
+
 ## Mod data
 
 Acquire `blackout::ModDataService` from `<blackout/ModData.hpp>` and call `visit(*api, context, callback)` to obtain your module’s writable directory. Runtime creates `data/mods/<mod-id>/` under the game directory and uses the module UUID when a short ID is absent or ambiguous. Copy the UTF-8 path inside the callback if you need it later. Use this directory for generated assets and caches. Package immutable assets under the module’s `assets/` directory.

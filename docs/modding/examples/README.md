@@ -4,7 +4,7 @@ Every example is a complete mod. They start disabled: enable the one you want on
 
 | Example | Shows | Try it |
 | --- | --- | --- |
-| [hello-settings](hello-settings/src/Mod.cpp) | an options page with a switch, a slider, a choice and translated labels | open Options → MOD SETTINGS, change a value and read `logs/black.log` |
+| [hello-settings](hello-settings/src/Mod.cpp) | an options page with a switch, a tab holding a slider and a choice, and translated labels | open Options → MOD SETTINGS, change a value and read `logs/black.log` |
 | [level-timer](level-timer/src/Mod.cpp) | HUD drawing, a key binding and settings across threads | start a level. F8 hides the timer |
 | [movie-pack](movie-pack/src/Mod.cpp) | replacing movies without writing playback code | add MP4 files to `assets/videos/` and build again |
 | [texture-swap](texture-swap/src/Mod.cpp) | texture packs, dumping and textures made in code | open Options → MOD SETTINGS → TEXTURE SWAP |

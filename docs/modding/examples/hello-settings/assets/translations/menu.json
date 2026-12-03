@@ -1,16 +1,19 @@
 {
   "keys": {
     "hello-settings/greeting": "GREETING",
+    "hello-settings/sound": "SOUND",
     "hello-settings/volume": "VOLUME",
     "hello-settings/voice": "VOICE"
   },
   "translations": {
     "fr": {
       "hello-settings/greeting": "MESSAGE",
+      "hello-settings/sound": "SON",
       "hello-settings/voice": "VOIX"
     },
     "de": {
       "hello-settings/greeting": "BEGRÜSSUNG",
+      "hello-settings/sound": "TON",
       "hello-settings/voice": "STIMME"
     }
   }
