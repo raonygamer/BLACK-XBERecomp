@@ -75,6 +75,25 @@ Each tab takes the rows after it, up to the next tab. Rows before the first tab 
 
 A tab added with `ModSettingsMenuService` can hold pages of its own too: publish them as `blackout::SharedOptions` and link each with a `blackout::OptionBranch` from `<blackout/OptionBranch.hpp>`, using `ModSettingsMenu::page(modID, tabID)` as the parent and `menu.shared.<fragment ID>` as the child.
 
+## Rows with a page of their own
+
+A row can keep its value and also open a page of settings, such as an effect that is switched on in place and tuned behind a button. This needs Runtime 2.26.0. Publish `blackout::SettingDetails` from `<blackout/SettingDetails.hpp>` beside the row's `SettingValues`, and declare the page as its own `SharedOptions`:
+
+```cpp
+static constexpr blackout::MenuItem pageRows[]{
+    { 0, 0, 0, "GLOW", "my-mod/strength", blackout::ControlKind::Value, 1, "my-mod.settings" }
+};
+static constexpr blackout::SharedOptions page{ "my-mod.glow", "GLOW", 0, pageRows, std::size(pageRows) };
+
+static constexpr blackout::SettingDetails details{ [](int control) -> const char*
+{
+    return control == 0 ? "menu.shared.my-mod.glow" : nullptr;
+} };
+return page.publish(*api, "my-mod") && details.publish(*api, "my-mod.settings");
+```
+
+While such a row is focused and enabled, the footer offers SETTINGS on the X button of a controller or F on a keyboard (the menu's apply binding; on that row it takes the place of a screen's apply action). Back returns to the row. The page appears nowhere else, so it needs no `OptionBranch`. It works for rows of shared categories and mod settings tabs, not for a custom `OptionScreen`.
+
 ## Shared categories
 
 Several mods can fill one category. Treat it as get-or-add: declare it in every mod that adds to it, from its shared definition, without relying on another mod to have done so. Declarations with the same ID merge their rows.
