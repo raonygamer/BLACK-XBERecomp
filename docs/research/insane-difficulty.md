@@ -56,7 +56,7 @@ Scored rather than fixed, so another member fills a missing role.
 
 ## Order of work
 
-1. Development tools: an arena, spawning, target control, free camera and live brain state.
+1. Development tools: an arena, spawning, target control, free camera and live brain state. Written in Blackout Development 1.9.0; not yet checked in the game.
 2. Decode movement, zones and cover.
 3. A first commander with firing turns and staggered reloads; one shield bearer and one follower.
 4. Flanking, crossfire, rushing and searching.

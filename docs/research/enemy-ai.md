@@ -111,6 +111,20 @@ The code throws only at the player (`0x1AB780`, state 4), if spawn data enables 
 
 The level spawn command (`0x1B2640`, wrapped by `0x1B2750`…`0x1B2970`) creates the character (`0x1AF880`) and applies group, orders and grenade settings. `0x1A6830` moves a character to a point of a tactical zone and marks it claimed with a 16-bit mask.
 
+## Control points
+
+Used by the Development mod's tools.
+
+| Address | Use | Convention |
+| --- | --- | --- |
+| `0x1E5F70` | A brain's update; skipping it freezes the character | Brain in ECX |
+| `0x193CF0` | Scores one target record; editing record `+0x0C` afterwards steers the choice | Record in EDI, target list on the stack |
+| `0x1A7930` | Adds a target. Rejects live members of the same group (entity `+0x39C`) | (target list, target ID, 1) on the stack |
+| `0x1CCCA0` | Places a character | Entity in ESI, aligned x, y, z, heading in EBX |
+| `0x1B2640` | The spawn command; replaying a captured call spawns another | Record in ESI, 11 stack arguments |
+
+Brain `+0x1FD0` set to 1 removes the character. The new entity keeps a pointer to its spawn record (`+0x31C`), so a replay needs a record that outlives it.
+
 ## Fixed pools
 
 | Pool | Limit | Basis |
