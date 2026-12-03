@@ -99,7 +99,28 @@ for (std::uint32_t i = 0; i < catalog->count(); ++i)
 
 Each entry is one distinct texture with every path it has on the disc, so work done once covers all its copies. `catalog->read(i, receiver, receive)` delivers its largest level as BGRA8. The first call reads the whole disc: call from a thread of your own. The [Texture Upscaler](https://github.com/raonygamer/blackout-mods/tree/main/packages/blackout-texture-upscaler) mod uses the catalog and `TextureFiles` together.
 
-Lightmaps, pages the game builds while running and fonts are not in the catalog. Menu and HUD art is stored on the disc as `TexturePage` atlases, and that is what you replace.
+Pages the game builds while running are not on the disc, so they are not in the catalog. Menu and HUD art is stored on the disc as `TexturePage` atlases, and that is what you replace.
+
+## What a texture is used for
+
+The disc holds more than pictures: baked lightmaps and reflection images are textures too, and processing them like pictures damages the lighting. Ask before rewriting textures in bulk:
+
+```cpp
+blackout::ServiceRef<blackout::TextureUsages> usages(*api, blackout::TextureUsageService);
+blackout::TextureUsage usage;
+if (usages && usages->get(i, usage) && usage.Roles & blackout::TextureRole::Colour &&
+    !(usage.Roles & (blackout::TextureRole::Lightmap | blackout::TextureRole::Reflection)))
+    ; // safe to treat as a picture
+```
+
+| Role | Meaning |
+| --- | --- |
+| `Colour` | A surface's picture |
+| `Lightmap` | Baked light laid out for particular geometry. It is data, whatever it looks like |
+| `Reflection` | An image shiny surfaces reflect |
+| `ReflectionMask` | The alpha gates a reflection, so keep its values |
+
+Roles come from every material of the levels, models and weapons on the disc, before anything is drawn. A texture shared by several materials has all their roles. `Roles` is 0 when no such material uses the texture, as with the interface and particle effects: leave those alone unless you know what they hold. `Levels` is the number of mips the game stores. A replacement with `Levels + log2(scale)` mips keeps the game's smallest level, so it filters the way the original does. Needs Runtime 2.22.0.
 
 ## What to expect
 
