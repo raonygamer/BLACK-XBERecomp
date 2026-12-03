@@ -1,5 +1,52 @@
 # Blackout native mods
 
+## Your first mod
+
+You need Python 3, CMake 3.25 or newer and a C++23 compiler. On Windows that is Visual Studio's C++ workload. On Linux it is LLVM with an [xwin](https://github.com/Jake-Shadle/xwin) SDK, `XWIN_ROOT` set to it.
+
+From the `mod-sdk` folder beside `BLACK.exe`:
+
+```sh
+python tools/new_mod.py my-mod --name "My Mod" --author "Your name" --out ../my-mod
+cmake -S ../my-mod -B ../my-mod/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build ../my-mod/build
+```
+
+On Linux add `-DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/xwin.cmake"` to the first `cmake` line. Import `my-mod/build/my-mod@1.0.0.bmod` from **Options → Mods → Import**. The new mod has its own page under Options with a switch and a slider, both saved between sessions, and writes a line to `logs/black.log` when a level starts. `src/Mod.cpp` is the whole program.
+
+### Settings
+
+`<blackout/ModSettings.hpp>` turns a list into a saved options page:
+
+```cpp
+constexpr const char* s_Colours[]{ "AMBER", "GREEN" };
+constexpr blackout::ModSetting s_Settings[]{
+    blackout::ModSetting::toggle("glow", "GLOW", true),
+    blackout::ModSetting::range("strength", "STRENGTH", 100, 50, 150, 10, "%"),
+    blackout::ModSetting::choice("colour", "COLOUR", s_Colours),
+};
+using Settings = blackout::ModSettingsPage<s_Settings>;
+
+// in BlackoutLoad
+Settings::publish(*api, "MY MOD");
+// anywhere, from any thread
+if (Settings::enabled(0))
+    draw(Settings::value(1));
+```
+
+Keys are members of the mod's `preferences.json`. Labels are menu text or localization keys. Pass a function as the third argument of `publish` to hear about changes.
+
+### Common tasks
+
+| Task | Start with |
+| --- | --- |
+| Check the host in `BlackoutLoad` | `blackout::compatible(api)` |
+| Use a Runtime or mod service | `blackout::ServiceRef<T>`, local for a call or a member for the mod's lifetime |
+| Replace movies | Put MP4 files named after the retail movies in `assets/videos/` and return `blackout::MovieFolder::publish(*api, directory)` from `BlackoutLoad` |
+| Translate menu text | `blackout::LocalizationAssets::publish(*api, "assets/translations/menu.json")` |
+| Add assets to the package | `blackout_add_package(my-mod src/Mod.cpp ASSETS videos/intro.mp4)` |
+| Change the running game | Hooks, probes and guest pointers, described below |
+
 Install a package in its own folder under `mods/` beside `BLACK.exe`. Each folder contains `mod.json`, a Windows x64 `mod.dll`, and any assets the mod opens relative to the directory passed to its entry point. Enable packages in the native MODS menu. Choices persist by UUID. Enabling a mod also enables its required dependencies recursively. Optional dependencies keep their own selection. Disable dependents before disabling their provider. A live service lease held by another mod also keeps its provider in use.
 
 Distributions can include modules under `mods/bundled/` beside the executable. To update a bundled module, place its newer package under `mods/` or import its `.bmod` and restart. The loader compares semantic versions for matching UUIDs and IDs, uses one package directory for both code and assets, and keeps the saved enable choice. The bundled copy wins a version tie. Removing the user copy restores the bundled version at the next launch. Required dependency ranges still apply to the selected versions. Equal versions are skipped. Importing a different version opens a native review, with one confirmation for the whole pack. The review shows upgrades, downgrades and enabled dependents that would be disabled at restart. An incompatible change to an always-active mod is refused. An approved downgrade selects that version at the next launch, including when a newer bundled copy is present. Subsequent updates install alongside the previous user version so an in-use DLL can finish its session.
