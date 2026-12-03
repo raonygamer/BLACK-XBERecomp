@@ -12,6 +12,7 @@ Everything here is static analysis unless a page says it was seen in the running
 | [character-limits.md](character-limits.md) | What limits the number of live characters, and the code that depends on it |
 | [insane-difficulty.md](insane-difficulty.md) | Design notes for a coordinated-enemy difficulty |
 | [materials-and-textures.md](materials-and-textures.md) | Material classes, texture slots, where materials are stored, lightmaps |
+| [level-geometry.md](level-geometry.md) | How a unit stores its static geometry, checked across every level |
 | [flat-arena.md](flat-arena.md) | What an empty chessboard map would need: level collision format, drawing, navigation |
 
 Lighting notes are in [../map-lighting.md](../map-lighting.md).
