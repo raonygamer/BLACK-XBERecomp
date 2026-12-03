@@ -9,6 +9,7 @@ namespace gpu
     constexpr uint32_t s_ClearSceneHold = 0x1000;
     constexpr uint32_t s_ClearOverlay = 0x2000;
     constexpr uint32_t s_ClearScenePass = 0x4000; // the rectangles carry a blackout::SceneCamera
+    constexpr uint32_t s_ClearViewmodelDrawn = 0x8000;
 } // namespace gpu
 
 namespace d3d
@@ -22,4 +23,6 @@ namespace d3d
     void captureCamera();
     // the world is drawn and nothing is over it yet; passes run on the first call of a frame
     void recordScenePasses();
+    // the first-person weapon is drawn
+    void finishViewmodel();
 } // namespace d3d

@@ -109,6 +109,8 @@ if (!category.publish(*api, "my-mod"))
     return false;
 ```
 
+`blackout::MonitorCategory` is Options > DISPLAY > MONITOR and is used the same way; it needs Runtime 2.27.0.
+
 A mod that only adds a page below the category still declares it, with `GraphicsCategory.options()`, and links the page with a `blackout::OptionBranch` whose parent is `GraphicsCategory.Screen`. A branch alone does not create its parent. `SharedCategory` needs Runtime 2.25.0.
 
 ## Mod data

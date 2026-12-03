@@ -126,13 +126,13 @@ namespace gpu::d3d12
         return { bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0, 1 };
     }
 
-    bool D3D12Backend::configureCanvas(Target& canvas, std::uint32_t w, std::uint32_t h, std::uint32_t samples)
+    bool D3D12Backend::configureCanvas(Target& canvas, std::uint32_t w, std::uint32_t h, std::uint32_t samples, D3D12_RESOURCE_FLAGS flags)
     {
         if (canvas.res && canvas.w == w && canvas.h == h && sampleCount(canvas) == samples)
             return true;
         auto desc = texture2DDesc(canvas.fmt, w, h);
         desc.SampleDesc.Count = samples;
-        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | flags;
         D3D12_HEAP_PROPERTIES heap{ D3D12_HEAP_TYPE_DEFAULT };
         ComPtr<ID3D12Resource> output;
         if (FAILED(m_Dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr, IID_PPV_ARGS(&output))))
@@ -200,6 +200,9 @@ namespace gpu::d3d12
 
     void D3D12Backend::selectSurfaceDensity(Target& target, bool foreground, bool discard)
     {
+        // the interface is about to be drawn: the scene under it is finished
+        if (foreground)
+            upscale(target);
         const auto existing = m_PresentationSurfaces.find(&target);
         if (!foreground)
         {
@@ -239,6 +242,7 @@ namespace gpu::d3d12
             Target* scene = findTarget(s.rt, false);
             if (!scene || !scene->res)
                 return;
+            upscale(*scene);
             D3D12_RESOURCE_STATES* state;
             auto* source = sceneBackground(*scene, state);
             if (!source)
@@ -275,7 +279,7 @@ namespace gpu::d3d12
     void D3D12Backend::copyToCanvas(ID3D12Resource* source, D3D12_RESOURCE_STATES& state, Target& canvas)
     {
         const auto desc = source->GetDesc();
-        if (desc.Width == canvas.w && desc.Height == canvas.h && sampleCount(canvas) == 1)
+        if (desc.Width == canvas.w && desc.Height == canvas.h && desc.Format == canvas.fmt && sampleCount(canvas) == 1)
         {
             transition(source, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
             transition(canvas.res.Get(), canvas.state, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -352,6 +356,11 @@ namespace gpu::d3d12
         }
         if (m_Holding)
             return;
+        if (flags & s_ClearViewmodelDrawn)
+        {
+            traceMotion(true);
+            return;
+        }
         if (flags & s_ClearDrawList)
         {
             if (m_Trace)

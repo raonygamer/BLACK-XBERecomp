@@ -352,6 +352,13 @@ namespace d3d
         s_Backend->Clear(s_State, sizeof(blackout::SceneCamera) / 16, reinterpret_cast<const uint8_t*>(&*s_Camera), gpu::s_ClearScenePass, 0, 0, 0);
     }
 
+    void finishViewmodel()
+    {
+        std::lock_guard lock(s_Lock);
+        if (s_Backend)
+            s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearViewmodelDrawn, 0, 0, 0);
+    }
+
     void requestTrace()
     {
         gpu::g_capture.store(true, std::memory_order_relaxed);

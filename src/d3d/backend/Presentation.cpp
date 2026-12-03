@@ -252,6 +252,8 @@ namespace gpu::d3d12
     {
         if (!t)
             return nullptr;
+        // a frame without an interface is still unfinished
+        upscale(*t);
         D3D12_RESOURCE_STATES* st;
         ID3D12Resource* r = m_SceneEffect ? sceneBackground(*t, st) : flat(*t, st);
         if (!r)
@@ -650,6 +652,7 @@ namespace gpu::d3d12
         if (diag::Perf())
             logPerf();
         applySettings();
+        beginUpscaling();
     }
 
     void D3D12Backend::applySettings()
@@ -674,6 +677,12 @@ namespace gpu::d3d12
         }
         m_VideoProvider = std::move(video);
         float want = app::RenderScale(m_GuestH);
+        // an upscaler with its own quality levels sets the render resolution
+        if (const auto upscaler = mods::service<blackout::Upscaler>(blackout::UpscalerService))
+        {
+            if (const float ratio = upscaler->renderRatio(); ratio > 0)
+                want = std::max(app::WindowOutput::dimensions().height * ratio / std::max(1u, m_GuestH), 0.1f);
+        }
         readLayerSampling();
         readOutputPolicy();
         m_RasterSampling = mods::service<blackout::RasterSampling>(blackout::RasterSamplingService);
@@ -693,6 +702,7 @@ namespace gpu::d3d12
                 m_MSAA = samples(m_MSAASet);
             }
             m_BoundRt = m_BoundDs = nullptr;
+            releaseUpscaling();
         }
     }
 

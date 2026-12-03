@@ -2,6 +2,7 @@
 #pragma once
 #include "d3d/backend/BackendTypes.hpp"
 #include "d3d/backend/DisplayQueue.hpp"
+#include "d3d/backend/TemporalView.hpp"
 
 namespace gpu::d3d12
 {
@@ -190,6 +191,34 @@ namespace gpu::d3d12
         void blitFrame(Target& t, ID3D12Resource* r, DXGI_FORMAT rtv);
         void recordOutputPasses(D3D12_CPU_DESCRIPTOR_HANDLE destination);
         void recordScenePasses(const State& s, const blackout::SceneCamera& camera);
+
+        // the world of the frame being drawn, once seen by an upscaler's frame
+        struct World
+        {
+            Target *Colour{}, *Depth{};
+            D3D12_VIEWPORT View{};
+            bool Traced{}; // its motion is drawn
+        };
+
+        struct MotionConstants;
+
+        // asks the upscaler what the frame about to be drawn needs
+        void beginUpscaling();
+        void releaseUpscaling();
+        bool configureImage(Target& image, DXGI_FORMAT format, std::uint32_t width, std::uint32_t height, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
+        bool motionPass(const char* entry, std::span<Target* const> images, const MotionConstants* constants);
+        void keepWorld(Target& colour, Target& depth, const D3D12_VIEWPORT& view);
+        void traceMotion(bool weapon);
+        // the finished scene in the target replaced by the upscaled one, at window resolution
+        void upscale(Target& target);
+        bool recordUpscaler(Target& colour, ID3D12Resource* source, D3D12_RESOURCE_STATES& state);
+        // whether the draw belongs to the world an upscaler is given, which is drawn jittered
+        bool jitters(const State& s) const;
+        TemporalView m_TemporalView;
+        World m_World;
+        Target m_WorldDepth, m_FinalDepth, m_Motion, m_Upscaled;
+        std::unordered_map<std::uint32_t, ComPtr<ID3D12PipelineState>> m_MotionPipelines;
+        bool m_Jittered{}; // the draw being recorded
         // what output and scene passes borrow, context the backend
         static bool allocatePass(void* context, std::uint64_t size, std::uint32_t alignment, blackout::FrameUpload& allocation);
         static void retainPass(void* context, IUnknown* object);
@@ -309,7 +338,7 @@ namespace gpu::d3d12
         void releaseAlternate(PresentationSurface& storage);
         std::unordered_map<Target*, PresentationSurface> m_PresentationSurfaces;
         std::uint32_t m_ForegroundTarget{};
-        bool configureCanvas(Target& canvas, std::uint32_t width, std::uint32_t height, std::uint32_t samples);
+        bool configureCanvas(Target& canvas, std::uint32_t width, std::uint32_t height, std::uint32_t samples, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
         void readLayerSampling();
         void readOutputPolicy();
         void composeHDRSource(const char* grading);

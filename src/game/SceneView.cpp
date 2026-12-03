@@ -48,6 +48,8 @@ X86_FUNC(GUEST(RenderList_DrawSorted))
     if (viewmodel)
         d3d::recordScenePasses();
     GUEST_ORIG(RenderList_DrawSorted)(ctx, base);
+    if (viewmodel)
+        d3d::finishViewmodel();
     if (complete)
         d3d::recordScenePasses();
 }

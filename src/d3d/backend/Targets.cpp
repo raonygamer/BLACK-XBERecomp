@@ -81,6 +81,8 @@ float psmain(O i) : SV_Depth {
         }
         if (m_BoundRt == &it->second || m_BoundDs == &it->second)
             m_BoundRt = m_BoundDs = nullptr;
+        if (m_World.Colour == &it->second || m_World.Depth == &it->second)
+            m_World = {};
         (it->second.depth ? m_FreeDSV : m_FreeRTV).push_back(it->second.view);
         currentFrame().Garbage.push_back(it->second.res);
         if (it->second.fb)

@@ -441,7 +441,13 @@ namespace gpu::d3d12
     uint32_t D3D12Backend::ensureStageSamplers(const State& s, const DrawTextures& stages)
     {
         D3D12_SAMPLER_DESC sd[4];
-        for (int i = 0; i < 4; i++) sd[i] = stageSampler(s, i, stages, m_RasterSampling.get());
+        for (int i = 0; i < 4; i++)
+        {
+            sd[i] = stageSampler(s, i, stages, m_RasterSampling.get());
+            // a world drawn smaller than it is shown keeps the texture detail of the larger picture
+            if (m_Jittered && !stages.Info[i].shadow && sd[i].MaxLOD > sd[i].MinLOD)
+                sd[i].MipLODBias = std::clamp(sd[i].MipLODBias + m_TemporalView.plan().MipBias, -16.f, 15.99f);
+        }
         uint64_t key = Hash(sd, sizeof(sd));
         auto it = m_Samplers.find(key);
         if (it != m_Samplers.end())

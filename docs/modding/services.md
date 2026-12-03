@@ -63,12 +63,19 @@ Publish one of these to record Direct3D 12 commands each frame. Both run on the 
 | --- | --- | --- | --- |
 | `render.scene.1.` | `<blackout/ScenePass.hpp>` | Over the world, before the first-person weapon and the interface | The scene's colour and depth, with the camera it was drawn with |
 | `render.output.1.` | `<blackout/OutputPass.hpp>` | Over the finished frame | The BGRA8 output |
+| `render.upscale.1` | `<blackout/Upscaling.hpp>` | Once the scene is finished, before the interface | The scene at render size with its depth and motion, and an output at window size |
 
 In play the game draws the weapon right after the opaque world, and a scene pass runs in between: the weapon is in neither image, and blended geometry and the few lists the game draws after the weapon follow the pass. When the game draws the weapon last, the pass runs after the whole world.
 
 A scene pass may find the images multisampled (`Samples`) and larger than the game's own resolution. The camera is the view and projection the world was drawn with, so a pass can turn a depth value back into a world position. Passes run in the order of their service names, at most once per presented frame, and not for views the game draws into smaller targets.
 
 Upload memory from `allocate` lasts for the frame. Give everything else the GPU may still be reading to `retain` before releasing it.
+
+### Upscalers
+
+One module publishes `render.upscale.1`. Its `RenderRatio` may set the render resolution in place of the player's RENDER SCALE. Before a frame that follows one with a world, the host asks its `Plan` for a camera jitter and a texture mip bias; it is not asked while the render resolution exceeds the window's. The world's depth tested draws are then offset by the jitter, scene passes receive a camera that matches, and `Record` runs once when the interface starts, or at presentation without one. The interface is drawn over the output at window resolution.
+
+Motion vectors cover camera movement. The first-person weapon is told apart by depth and reports none. Characters and other moving objects report the motion of a still surface. Needs Runtime 2.27.0 and a host of the same date.
 
 ---
 

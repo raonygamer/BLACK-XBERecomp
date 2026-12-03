@@ -579,6 +579,11 @@ namespace gpu::d3d12
         float W = float(m_BoundRt ? m_BoundRt->w : m_BoundDs->w);
         float H = float(m_BoundRt ? m_BoundRt->h : m_BoundDs->h);
         D3D12_VIEWPORT vp{ 0, 0, W, H, 0, 1 };
+        if (m_Jittered)
+        {
+            vp.TopLeftX = m_TemporalView.plan().JitterX;
+            vp.TopLeftY = m_TemporalView.plan().JitterY;
+        }
         m_Cl->RSSetViewports(1, &vp);
         const float sx = W / guest.W, sy = H / guest.H;
         LONG x0 = LONG(s.viewport.x * sx);
@@ -595,6 +600,14 @@ namespace gpu::d3d12
         D3D12_RECT rect{ std::clamp<LONG>(x0, 0, LONG(W)), std::clamp<LONG>(y0, 0, LONG(H)),
                          std::clamp<LONG>(x1, 0, LONG(W)), std::clamp<LONG>(y1, 0, LONG(H)) };
         m_Cl->RSSetScissorRects(1, &rect);
+    }
+
+    // depth tested draws at the console's frame size before the scene is finished; screen space passes do
+    // not test depth, and the interface is foreground
+    bool D3D12Backend::jitters(const State& s) const
+    {
+        return m_TemporalView.planned() && !m_Holding && s.rs[kRsZEnable] && m_BoundRt && m_BoundDs && m_BoundRt->gw == m_GuestW && m_BoundRt->gh == m_GuestH &&
+               !(m_ForegroundTarget && s.rt.data == m_ForegroundTarget);
     }
 
     void D3D12Backend::setBlendFactorStencilRef(const State& s)
@@ -723,6 +736,7 @@ namespace gpu::d3d12
         }
 
         // texture views and samplers, viewport and scissor, blend factor and stencil reference
+        m_Jittered = jitters(s);
         setTextureViewsAndSamplers(s, stages);
         setViewportScissor(s, size);
         setBlendFactorStencilRef(s);

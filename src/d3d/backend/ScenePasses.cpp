@@ -34,7 +34,7 @@ namespace gpu::d3d12
                 m_ScenePasses.emplace_back(std::static_pointer_cast<const blackout::ScenePass>(service));
             m_SceneRevision = revision;
         }
-        if (m_ScenePasses.empty() || m_ScenePresent == m_Presents)
+        if ((m_ScenePasses.empty() && !m_TemporalView.upscales()) || m_ScenePresent == m_Presents)
             return;
         // views into smaller targets, a reflection or a monitor, are not the scene
         Target* colour = findTarget(s.rt, false);
@@ -50,8 +50,11 @@ namespace gpu::d3d12
         transition(colour->res.Get(), colour->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
         transition(depth->res.Get(), depth->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         const auto view = targetView(*colour);
+        const D3D12_VIEWPORT area{ v.x * sx, v.y * sy, v.w * sx, v.h * sy, v.min_z, v.max_z };
+        // passes draw into the jittered picture and need the camera that matches it
+        const auto drawn = m_TemporalView.planned() ? m_TemporalView.jittered(camera, area.Width, area.Height) : camera;
         const blackout::SceneFrame frame{ m_Dev.Get(), m_Cl.Get(), colour->res.Get(), depth->res.Get(), view.ptr, std::uint32_t(colour->fmt), colour->w, colour->h,
-                                          sampleCount(*colour), v.x * sx, v.y * sy, v.w * sx, v.h * sy, v.min_z, v.max_z, m_Presents, camera, this, allocatePass, retainPass };
+                                          sampleCount(*colour), area.TopLeftX, area.TopLeftY, area.Width, area.Height, v.min_z, v.max_z, m_Presents, drawn, this, allocatePass, retainPass };
         for (const auto& entry : m_ScenePasses)
         {
             if (auto pass = entry.lock())
@@ -63,6 +66,11 @@ namespace gpu::d3d12
             }
         }
         colour->drawn = true;
+        if (m_TemporalView.upscales())
+        {
+            m_TemporalView.see(camera, v.min_z, v.max_z, m_Presents);
+            keepWorld(*colour, *depth, area);
+        }
     }
 
 } // namespace gpu::d3d12
