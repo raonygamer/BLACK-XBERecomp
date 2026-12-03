@@ -10,5 +10,6 @@ Everything here is static analysis unless a page says it was seen in the running
 | [collision-and-accuracy.md](collision-and-accuracy.md) | How shots are traced, collision geometry, player and enemy spread |
 | [enemy-ai.md](enemy-ai.md) | AI brains, perception, targeting, firing behaviours, grenades, fixed pools |
 | [insane-difficulty.md](insane-difficulty.md) | Design notes for a coordinated-enemy difficulty |
+| [flat-arena.md](flat-arena.md) | What an empty chessboard map would need: level collision format, drawing, navigation |
 
 Lighting notes are in [../map-lighting.md](../map-lighting.md).
