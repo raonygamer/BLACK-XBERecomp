@@ -14,7 +14,7 @@ Shared settings are saved to `data/mods/blackout-runtime/settings.json`. Startin
 
 ## Source and packages
 
-The host translates and executes the Xbox game and provides its Direct3D renderer. Its Win32 window handles startup, dispatches input to the active Runtime, and displays the compiler or missing-provider dialog when needed. The baseline distribution includes one module, Runtime, pinned at `packages/blackout-runtime/`. Runtime provides the native Mods page, input, audio, display configuration, simulation timing, localization, UI, fonts and cinematic playback. Mod authors use its C++23 SDK. [Blackout Runtime](https://github.com/raonygamer/blackout-runtime) · [Native mod guide](https://github.com/raonygamer/blackout/blob/main/docs/native-mods.md)
+The host translates and executes the Xbox game and provides its Direct3D renderer. Its Win32 window handles startup, dispatches input to the active Runtime, and displays the compiler or missing-provider dialog when needed. The baseline distribution includes one module, Runtime, pinned at `packages/blackout-runtime/`. Runtime provides the native Mods page, input, audio, display configuration, simulation timing, localization, UI, fonts and cinematic playback. Mod authors use its C++23 SDK. [Blackout Runtime](https://github.com/raonygamer/blackout-runtime) · [Modding guide](docs/modding/README.md)
 
 Graphics, Gameplay, Development, Subtitles and Enhanced FMVs are independently installable. Blackout Mods can build each one separately or combine them into a versioned pack. Building the host requires only the baseline Runtime and your retail game input. [Blackout Mods](https://github.com/raonygamer/blackout-mods)
 

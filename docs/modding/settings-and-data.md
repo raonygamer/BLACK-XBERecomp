@@ -1,0 +1,42 @@
+# Settings and mod data
+
+## A saved options page
+
+`<blackout/ModSettings.hpp>` turns a list into a page under **Options**:
+
+```cpp
+constexpr const char* s_Colours[]{ "AMBER", "GREEN" };
+constexpr blackout::ModSetting s_Settings[]{
+    blackout::ModSetting::toggle("glow", "GLOW", true),                    // key, label, default
+    blackout::ModSetting::range("strength", "STRENGTH", 100, 50, 150, 10, "%"), // default, minimum, maximum, step, suffix
+    blackout::ModSetting::choice("colour", "COLOUR", s_Colours),
+};
+using Settings = blackout::ModSettingsPage<s_Settings>;
+
+// in BlackoutLoad
+if (!Settings::publish(*api, "MY MOD", changed))
+    return false;
+```
+
+| Call | Result |
+| --- | --- |
+| `Settings::value(row)` | the number, or the index of the choice. Safe from any thread |
+| `Settings::enabled(row)` | `value(row) != 0` |
+| `Settings::set(row, value)` | saves and applies. `false` if the file cannot be written |
+| `Settings::restore()` | returns every row to its default |
+
+The optional third argument of `publish` is a `void (*)(std::size_t row)` called on the menu thread after a change. The array needs static storage: declare it at namespace scope. Keys are lowercase `snake_case`. Keep them stable, since players' choices are saved under them.
+
+## Mod data
+
+Acquire `blackout::ModDataService` from `<blackout/ModData.hpp>` and call `visit(*api, context, callback)` to obtain your module’s writable directory. Runtime creates `data/mods/<mod-id>/` under the game directory and uses the module UUID when a short ID is absent or ambiguous. Copy the UTF-8 path inside the callback if you need it later. Use this directory for generated assets and caches. Package immutable assets under the module’s `assets/` directory.
+
+For settings, acquire `blackout::JSONPreferencesService` from `<blackout/JSONPreferences.hpp>`. The service stores `preferences.json` in the same directory. Pass your `ModAPI` to each call. Use `read` with a JSON Pointer to visit a value, or `merge` with a JSON Merge Patch object to update selected keys while preserving other fields. Runtime recognizes preference files from the previous UUID-based location.
+
+For settings shared with existing consumers, the typed `Preferences`, `PreferenceStrings`, `PreferenceTables`, and `PreferenceStringTable` services stage changes in memory. Call `PreferenceFile::save()` to commit them together. Starting with bootstrap ABI 4, Runtime owns these services and stores their values in `data/mods/blackout-runtime/settings.json`. The first launch imports the previous `black.toml`, including nested tables. An existing JSON file takes precedence. Saving merges only changed keys and preserves settings belonging to absent mods. If Runtime cannot read the settings file, it logs the failure and keeps changes in memory for that session.
+
+A custom screen with its own rows and actions uses `blackout::OptionScreen` from `<blackout/OptionScreen.hpp>`. The Gameplay mod's [mission loadout screen](https://github.com/raonygamer/blackout-mods/tree/main/packages/blackout-gameplay) is a short example.
+
+---
+
+[Contents](README.md) · Previous: [Lifecycle and events](lifecycle.md) · Next: [Translations, movies and fonts](translations-and-assets.md)

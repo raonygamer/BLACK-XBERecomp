@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "api_version": 2,
+  "id": "level-timer",
+  "uuid": "59301f90-fae7-5101-8117-40fe6b177151",
+  "name": "Level Timer",
+  "version": "1.0.0",
+  "author": "Blackout",
+  "description": "Shows the time spent in a level. F8 hides it.",
+  "default_enabled": false,
+  "dependencies": [
+    {
+      "id": "blackout-runtime",
+      "version": "^2.18.0"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "api_version": 2,
+  "id": "session-report",
+  "uuid": "ff687081-8854-560c-b24e-314a0c05c55d",
+  "name": "Session Report",
+  "version": "1.0.0",
+  "author": "Blackout",
+  "description": "Reads Session Clock and logs it between levels.",
+  "default_enabled": false,
+  "dependencies": [
+    {
+      "id": "blackout-runtime",
+      "version": "^2.18.0"
+    },
+    {
+      "id": "session-clock",
+      "version": "^1.0.0"
+    }
+  ]
+}

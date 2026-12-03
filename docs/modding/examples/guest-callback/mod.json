@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "api_version": 2,
+  "id": "guest-callback",
+  "uuid": "c18d22a4-1e02-5f7d-ac31-1141d1fb0e4d",
+  "name": "Guest Callback",
+  "version": "1.0.0",
+  "author": "Blackout",
+  "description": "Calls a game routine that calls back into the mod.",
+  "default_enabled": false,
+  "dependencies": [
+    {
+      "id": "blackout-runtime",
+      "version": "^2.18.0"
+    }
+  ]
+}

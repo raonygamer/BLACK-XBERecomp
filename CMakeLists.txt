@@ -84,8 +84,8 @@ add_custom_command(OUTPUT "${mod_symbols}"
     DEPENDS generated/game/image_symbols.h cmake/ModSymbols.cmake VERBATIM)
 target_sources(Black PRIVATE "${mod_symbols}")
 
-configure_file(docs/native-mods.md "${mod_sdk}/README.md" COPYONLY)
-install(FILES "${mod_sdk}/README.md" DESTINATION mod-sdk COMPONENT BlackoutPackages)
+install(FILES docs/mod-sdk-readme.md DESTINATION mod-sdk RENAME README.md COMPONENT BlackoutPackages)
+install(DIRECTORY docs/modding/ DESTINATION mod-sdk/docs COMPONENT BlackoutPackages)
 install(FILES README.md LICENSE DESTINATION . COMPONENT BlackoutCompiler)
 install(FILES "${SDK}/LICENSE" DESTINATION licenses COMPONENT BlackoutCompiler RENAME XboxXBE-Recomp.txt)
 install(FILES "${SDK}/THIRD_PARTY.txt" DESTINATION licenses COMPONENT BlackoutCompiler)

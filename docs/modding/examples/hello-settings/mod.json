@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "api_version": 2,
+  "id": "hello-settings",
+  "uuid": "d1c1e085-bc84-5848-a41f-5ef09107fbb8",
+  "name": "Hello Settings",
+  "version": "1.0.0",
+  "author": "Blackout",
+  "description": "A saved options page with translated labels.",
+  "default_enabled": false,
+  "dependencies": [
+    {
+      "id": "blackout-runtime",
+      "version": "^2.18.0"
+    }
+  ]
+}
