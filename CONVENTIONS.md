@@ -37,6 +37,17 @@ Model game state with named types. Put verified guest globals on their owning ty
 
 Where original symbols are missing, use a descriptive name supported by observed behavior. Leave unknown regions as padding. Record the executable revision or evidence for inferred layouts, and check field offsets and structure sizes at compile time where known.
 
+## Guest functions
+
+Always refer to a game function by a named symbol. Give each function that code calls, hooks, overrides or looks up a descriptive name, define it once with the evidence for it, and use that name instead of a raw address or `sub_XXXXXXXX`.
+
+- Host code adds the name to `[symbols]` in `config/game.toml` and uses `SYM(name)`, `GUEST(name)` and `GUEST_ORIG(name)`.
+- Mods and the Runtime resolve names with `findSymbol`. Name a function that has no published symbol once, with `[symbols]` or `registerSymbol`, before using it.
+
+## Shared containers
+
+Treat a container that several modules fill, such as the GRAPHICS menu category, as get-or-add. Every contributor declares it from one shared SDK definition, such as `blackout::GraphicsCategory`, whether or not another module already has, and equal declarations merge. Never rely on another mod, a dependency or load order to have created it, and do not create it implicitly from an unrelated entry.
+
 ## Formatting
 
 Format project C and C++ sources with clang-format 23.1.5 and the repository’s `.clang-format`. Run `bash tools/format.sh --write` to format the working tree and `bash tools/format.sh --check` to run the same check as CI.

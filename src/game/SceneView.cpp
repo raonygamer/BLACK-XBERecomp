@@ -21,20 +21,23 @@ namespace
     static_assert(offsetof(SceneDisplay, Lists) == 0xCA6C && sizeof(DrawList) == 0x18);
 } // namespace
 
-// the camera's begin update, after it has set both transforms
-void CaptureCamera(X86Context&, uint8_t*)
+// sets both camera transforms of the view about to be drawn
+X86_EXTERN_FUNC(GUEST_ORIG(Camera_BeginUpdate));
+
+X86_FUNC(GUEST(Camera_BeginUpdate))
 {
+    GUEST_ORIG(Camera_BeginUpdate)(ctx, base);
     d3d::captureCamera();
 }
 
 // draws one sorted draw list, ESI the list
-X86_EXTERN_FUNC(__imp__sub_00176F60);
+X86_EXTERN_FUNC(GUEST_ORIG(RenderList_DrawSorted));
 
-X86_FUNC(sub_00176F60)
+X86_FUNC(GUEST(RenderList_DrawSorted))
 {
     const uint32_t display = kernel::R32(SceneDisplay::Current);
     const bool world = display && ctx.esi == display + offsetof(SceneDisplay, Lists) + DrawList::World * sizeof(DrawList);
-    __imp__sub_00176F60(ctx, base);
+    GUEST_ORIG(RenderList_DrawSorted)(ctx, base);
     if (world)
         d3d::endWorld();
 }

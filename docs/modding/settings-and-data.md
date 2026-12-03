@@ -75,6 +75,23 @@ Each tab takes the rows after it, up to the next tab. Rows before the first tab 
 
 A tab added with `ModSettingsMenuService` can hold pages of its own too: publish them as `blackout::SharedOptions` and link each with a `blackout::OptionBranch` from `<blackout/OptionBranch.hpp>`, using `ModSettingsMenu::page(modID, tabID)` as the parent and `menu.shared.<fragment ID>` as the child.
 
+## Shared categories
+
+Several mods can fill one category. Treat it as get-or-add: declare it in every mod that adds to it, from its shared definition, without relying on another mod to have done so. Declarations with the same ID merge their rows.
+
+`blackout::GraphicsCategory` in `<blackout/SharedOptions.hpp>` is Options > DISPLAY > GRAPHICS. Use its `Title` as the group of your rows:
+
+```cpp
+static constexpr blackout::MenuItem rows[]{
+    { 0, 0, 60, blackout::GraphicsCategory.Title, "my-mod/sharpening", blackout::ControlKind::Value, 0, "my-mod.settings" }
+};
+static constexpr auto category = blackout::GraphicsCategory.options(rows, std::size(rows));
+if (!category.publish(*api, "my-mod"))
+    return false;
+```
+
+A mod that only adds a page below the category still declares it, with `GraphicsCategory.options()`, and links the page with a `blackout::OptionBranch` whose parent is `GraphicsCategory.Screen`. A branch alone does not create its parent. `SharedCategory` needs Runtime 2.25.0.
+
 ## Mod data
 
 Acquire `blackout::ModDataService` from `<blackout/ModData.hpp>` and call `visit(*api, context, callback)` to obtain your module’s writable directory. Runtime creates `data/mods/<mod-id>/` under the game directory and uses the module UUID when a short ID is absent or ambiguous. Copy the UTF-8 path inside the callback if you need it later. Use this directory for generated assets and caches. Package immutable assets under the module’s `assets/` directory.

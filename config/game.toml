@@ -94,6 +94,7 @@ BinkDoFrame                                          = 0
 BinkGetSummary                                       = 0
 BinkNextFrame                                        = 0
 BinkWait                                             = 0
+Camera_BeginUpdate                                   = 0x02B830  # sets the view and projection transforms of a view
 CDevice_KickOff                                      = 0x26CF10
 CDirectSoundStream_AddRef                            = 0x218D5D
 CDirectSoundStream_Discontinuity                     = 0x218E59
@@ -282,6 +283,7 @@ listen                                               = 0
 Lock2DSurface                                        = 0x26D910
 recv                                                 = 0
 recvfrom                                             = 0
+RenderList_DrawSorted                                = 0x176F60  # sorts and draws one render list, ESI the list
 select                                               = 0
 send                                                 = 0
 sendto                                               = 0
@@ -357,11 +359,6 @@ call = "AfterCreateDevice"
 [[hook]]
 at = 0x16F7C6
 call = "StoreViewport"
-
-# src/game/SceneView.cpp
-[[hook]]
-at = 0x02B9CC
-call = "CaptureCamera"
 
 # src/d3d/D3D8Device.cpp
 [[hook]]
