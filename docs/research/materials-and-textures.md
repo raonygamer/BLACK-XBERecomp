@@ -42,4 +42,4 @@ Class 9 (`0x171210`) also binds `GunReflectMap` but appears nowhere on the disc.
 
 ## Lightmaps
 
-256×256 paletted atlases, usually with one mip. Alpha looks like the baked light; the colour channels' exact meaning is unknown.
+256×256 paletted atlases, usually with one mip. Alpha holds baked light: its shadow edges match a single direction traced through the level ([sun-direction.md](sun-direction.md)). The colour channels' exact meaning is unknown.
