@@ -158,15 +158,27 @@ float3 gradeScene(float3 colour, float headroom) {
         sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         sd.BufferCount = Frames;
         sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        sd.Flags = m_Tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+        m_SwapFlags = m_Tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
         ComPtr<IDXGISwapChain1> sc1;
-        if (FAILED(m_Factory->CreateSwapChainForHwnd(m_Queue.Get(), hwnd, &sd, nullptr, nullptr, &sc1)))
+        const auto create = [&](UINT flags)
+        {
+            sd.Flags = flags;
+            return SUCCEEDED(m_Factory->CreateSwapChainForHwnd(m_Queue.Get(), hwnd, &sd, nullptr, nullptr, &sc1));
+        };
+        const bool waitable = create(m_SwapFlags | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+        if (waitable)
+            m_SwapFlags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        else if (!create(m_SwapFlags))
         {
             LOGE("d3d12: no swap chain");
             return false;
         }
         m_Factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
-        sc1.As(&m_Swap);
+        if (FAILED(sc1.As(&m_Swap)))
+            return false;
+        // one frame behind the one on screen, as many as the buffers can queue
+        if (waitable)
+            m_Display.attach(*m_Swap.Get(), Frames - 1);
         return true;
     }
 

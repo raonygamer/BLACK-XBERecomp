@@ -215,8 +215,7 @@ namespace gpu::d3d12
     // false when the swap chain can't present in that colour space
     bool D3D12Backend::resizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space)
     {
-        UINT flags = m_Tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-        if (FAILED(m_Swap->ResizeBuffers(Frames, w, h, fmt, flags)))
+        if (FAILED(m_Swap->ResizeBuffers(Frames, w, h, fmt, m_SwapFlags)))
             return false;
         UINT support = 0;
         m_Swap->CheckColorSpaceSupport(space, &support);
@@ -654,7 +653,9 @@ namespace gpu::d3d12
         m_PresentFence[m_Presents % (Frames + 1)].store(m_FenceValue);
         bool vsync = app::verticalSync();
         auto perf_swap = PerfClock::now();
-        m_Swap->Present(vsync ? 1 : 0, !vsync && m_Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        // a frame the display has no room for is dropped, the title keeps its own time
+        if (m_Display.acquire())
+            m_Swap->Present(vsync ? 1 : 0, !vsync && m_Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         FramePerf.Swap += perfMs(perf_swap);
 
         m_Presents++;

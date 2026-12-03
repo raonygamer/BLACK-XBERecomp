@@ -1,6 +1,7 @@
 // The title's Direct3D 8 calls drawn with Direct3D 12
 #pragma once
 #include "d3d/backend/BackendTypes.hpp"
+#include "d3d/backend/DisplayQueue.hpp"
 
 namespace gpu::d3d12
 {
@@ -249,6 +250,8 @@ namespace gpu::d3d12
         ComPtr<ID3D12Device> m_Dev;
         ComPtr<ID3D12CommandQueue> m_Queue;
         ComPtr<IDXGISwapChain3> m_Swap;
+        UINT m_SwapFlags = 0;
+        DisplayQueue m_Display;
         ComPtr<ID3D12Resource> m_Bb[Frames];
         ComPtr<ID3D12Fence> m_Fence;
         HANDLE m_Event = nullptr;
