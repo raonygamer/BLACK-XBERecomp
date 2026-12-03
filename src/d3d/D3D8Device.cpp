@@ -12,6 +12,7 @@
 #include "app/app.h"
 #include "core/diag.h"
 #include "d3d/GPUFrame.hpp"
+#include "d3d/GuestLayouts.hpp"
 #include "d3d/GuestResources.hpp"
 #include "d3d/MaterialPrograms.hpp"
 #include "d3d/RenderMarkers.hpp"
@@ -804,8 +805,8 @@ HLE_STDCALL(D3DDevice_CopyRects, 5)
 HLE_STDCALL(D3DDevice_SetViewport, 1)
 {
     std::lock_guard<std::recursive_mutex> lock(s_Lock);
-    uint32_t v = a[0];
-    s_State.viewport = { R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20) };
+    const auto& v = G<d3d::GuestViewport>(a[0]);
+    s_State.viewport = { v.X, v.Y, v.Width, v.Height, v.MinZ, v.MaxZ };
     s_State.scissor_count = 0;
     updateViewportConstants();
     return 0;
@@ -1098,10 +1099,10 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4)
     }
     if (func)
     {
-        uint32_t hdr = R32(func);
-        vs->program_type = hdr & 0xFFFF;
-        uint32_t n = hdr >> 16;
-        for (uint32_t i = 0; i < n * 4; i++) vs->program.push_back(R32(func + 4 + i * 4));
+        const auto& header = G<d3d::ShaderFunctionHeader>(func);
+        vs->program_type = header.Type;
+        const uint32_t* words = &G<uint32_t>(func + sizeof header);
+        vs->program.insert(vs->program.end(), words, words + header.Instructions * 4);
     }
     gpu::ParseDeclaration(*vs);
     uint32_t rec = mem::AllocSystem(16, 16);

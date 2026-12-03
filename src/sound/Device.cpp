@@ -1,4 +1,5 @@
 // IDirectSound: listener, effects image, work pump
+#include "sound/Layouts.hpp"
 #include "sound/Sound.hpp"
 #include "xbe/xbe.h"
 #include "xdk/layout.h"
@@ -83,7 +84,7 @@ static void AuditExports()
             if (!dispatch::Find(va) || Handled(va))
                 continue;
             // a jmp to a host version is covered by it
-            if (G<uint8_t>(va) == s_JmpRel32 && Handled(va + 5 + R32(va + 1)))
+            if (const auto& jump = G<NearJump>(va); jump.Opcode == s_JmpRel32 && Handled(va + sizeof jump + jump.Displacement))
                 continue;
             char b[24];
             std::snprintf(b, sizeof b, " %05X at %08X", id, va);
@@ -268,21 +269,18 @@ static uint32_t EffectsDesc(const std::vector<uint8_t>& img, const char* name)
     size_t t = XDK_EffectsImage_Desc + size_t(u32(XDK_EffectsImage_Skip0) + u32(XDK_EffectsImage_Skip1)) * 4;
     uint32_t count = std::min<uint32_t>(u32(t), 64);
     LOGI("dsound: effects image %s, %u effects", name, count);
-    uint32_t desc = mem::AllocSystem(8 + std::max(count, 1u) * 32);
-    // count, effect list, then per effect 4 segments of (address, size)
-    W32(desc, count);
-    W32(desc + 4, u32(t + 4));
+    uint32_t desc = mem::AllocSystem(sizeof(EffectImageDesc) + std::max(count, 1u) * sizeof(EffectMap));
+    G<EffectImageDesc>(desc) = { count, u32(t + offsetof(EffectImageDesc, TotalScratchSize)) };
     for (uint32_t i = 0; i < count; i++)
     {
-        size_t m = t + 8 + i * 32;
-        uint32_t d = desc + 8 + i * 32;
-        for (int k = 0; k < 4; k++)
+        const size_t source = t + sizeof(EffectImageDesc) + i * sizeof(EffectMap);
+        auto& map = G<EffectMap>(desc + sizeof(EffectImageDesc) + i * sizeof(EffectMap));
+        for (size_t k = 0; k < std::size(map.Segments); k++)
         {
-            uint32_t size = u32(m + k * 8 + 4);
-            uint32_t seg = mem::AllocSystem(std::max(size, 0x40u));
-            std::memset(HostPtr(seg), 0, std::max(size, 0x40u));
-            W32(d + k * 8, seg);
-            W32(d + k * 8 + 4, size);
+            const uint32_t size = u32(source + k * sizeof(EffectSegment) + offsetof(EffectSegment, Size));
+            const uint32_t data = mem::AllocSystem(std::max(size, 0x40u));
+            std::memset(HostPtr(data), 0, std::max(size, 0x40u));
+            map.Segments[k] = { data, size };
         }
     }
     return desc;

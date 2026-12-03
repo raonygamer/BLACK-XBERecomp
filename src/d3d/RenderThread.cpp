@@ -96,7 +96,7 @@ namespace gpu
         };
 
         // the plain data in State, around its shader pointers and the resource headers (sent as copies); of the transforms only
-        // view, projection, texture and world are drawn with, of the simple render states only those src/d3d/D3D12Backend.cpp and
+        // view, projection, texture and world are drawn with, of the simple render states only those src/d3d/backend and
         // MakePixelKey read: alpha test to depth offset, the combiner constants and the final combiner constants
         struct Range
         {
@@ -185,11 +185,11 @@ namespace gpu
             ~Threaded() override
             {
                 {
-                    std::lock_guard lock(m_);
+                    std::lock_guard lock(m_Mutex);
                     m_Stop = true;
                 }
                 m_Cv.notify_all();
-                std::unique_lock lock(m_);
+                std::unique_lock lock(m_Mutex);
                 // at exit the worker may be gone mid-batch: then the inner backend is left, not freed under it
                 if (!m_DoneCv.wait_for(lock, std::chrono::milliseconds(500), [&]
                 {
@@ -364,7 +364,7 @@ namespace gpu
             {
                 Batch* b;
                 {
-                    std::lock_guard lock(m_);
+                    std::lock_guard lock(m_Mutex);
                     if (m_Free.empty())
                     {
                         b = new Batch;
@@ -528,7 +528,7 @@ namespace gpu
             {
                 uint64_t id = m_Cur->ID;
                 {
-                    std::lock_guard lock(m_);
+                    std::lock_guard lock(m_Mutex);
                     m_Queue.push_back(m_Cur);
                 }
                 m_Cv.notify_one();
@@ -544,7 +544,7 @@ namespace gpu
                     id = submit();
                 auto t = Clock::now();
                 {
-                    std::unique_lock lock(m_);
+                    std::unique_lock lock(m_Mutex);
                     m_DoneCv.wait(lock, [&]
                     {
                         return m_Done.load() >= id;
@@ -572,7 +572,7 @@ namespace gpu
                 {
                     Batch* b;
                     {
-                        std::unique_lock lock(m_);
+                        std::unique_lock lock(m_Mutex);
                         m_Cv.wait(lock, [&]
                         {
                             return m_Stop || !m_Queue.empty();
@@ -589,13 +589,13 @@ namespace gpu
                     b->Vs.clear();
                     b->Ps.clear();
                     {
-                        std::lock_guard lock(m_);
+                        std::lock_guard lock(m_Mutex);
                         m_Free.push_back(b);
                         m_Done.store(id);
                     }
                     m_DoneCv.notify_all();
                 }
-                std::lock_guard lock(m_);
+                std::lock_guard lock(m_Mutex);
                 m_Exited = true;
                 m_DoneCv.notify_all();
             }
@@ -689,7 +689,7 @@ namespace gpu
             // the render thread
             State m_State;
 
-            std::mutex m_;
+            std::mutex m_Mutex;
             std::condition_variable m_Cv;
             std::condition_variable m_DoneCv;
             std::deque<Batch*> m_Queue;

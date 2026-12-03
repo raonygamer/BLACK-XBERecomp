@@ -39,11 +39,11 @@ int main(int argc, char** argv)
         source += "float4 main(float4 v : TEXCOORD0) : ";
         source += profile[0] == 'v' ? "SV_Position" : "SV_Target";
         source += " { precise float4 r = ilu_rsq(v.x) + ilu_log(v.y); return r; }";
-        const std::string portable = gpu::portableShaderHlsl(source);
+        const std::string portable = gpu::portableShaderHLSL(source);
         if (portable.find("#INF") != std::string::npos ||
             portable.find("asfloat(0xff800000u)") == std::string::npos ||
             portable.find("asfloat(0x7f800000u)") == std::string::npos ||
-            gpu::portableShaderHlsl(portable) != portable)
+            gpu::portableShaderHLSL(portable) != portable)
             return 1;
         auto code = Compile(portable, profile);
         if (!code)

@@ -6,6 +6,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "common/Playback.hpp"
+#include "d3d/GuestLayouts.hpp"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
@@ -19,15 +20,10 @@ namespace
     constexpr uint32_t s_Device = SYM(D3D_Device);
     constexpr uint32_t s_InitDefaultState = 0x271710;
 
-    void writeFloat(uint32_t va, float f)
-    {
-        std::memcpy(HostPtr(va), &f, 4);
-    }
-
     // what the library's vertical blank interrupt does that the game sees: count, event, callback
     void verticalBlank(X86Context& ctx)
     {
-        uint32_t info = mem::AllocSystem(12);
+        const uint32_t info = mem::AllocSystem(sizeof(d3d::VBlankData));
         auto next = std::chrono::steady_clock::now();
         for (;;)
         {
@@ -45,9 +41,7 @@ namespace
             SetEvent(*event);
             if (uint32_t callback = R32(s_Device + XDK_CDevice_VBlankCallback))
             {
-                W32(info, count);
-                W32(info + 4, R32(s_Device + XDK_CDevice_SwapCount));
-                W32(info + 8, 0);
+                G<d3d::VBlankData>(info) = { count, R32(s_Device + XDK_CDevice_SwapCount), 0 };
                 CallGuest(ctx, callback, { info });
             }
             // the game clears the event itself before each wait, which the host object does not see
@@ -63,13 +57,7 @@ void StoreViewport(X86Context&, uint8_t*)
 {
     std::lock_guard<std::recursive_mutex> lock(d3d::Lock());
     const gpu::Viewport& v = d3d::State().viewport;
-    uint32_t p = s_Device + XDK_CDevice_Viewport;
-    W32(p, v.x);
-    W32(p + 4, v.y);
-    W32(p + 8, v.w);
-    W32(p + 12, v.h);
-    writeFloat(p + 16, v.min_z);
-    writeFloat(p + 20, v.max_z);
+    G<d3d::GuestViewport>(s_Device + XDK_CDevice_Viewport) = { v.x, v.y, v.w, v.h, v.min_z, v.max_z };
 }
 
 // D3DDevice_GetViewportOffsetAndScale
@@ -88,11 +76,9 @@ void AfterCreateDevice(X86Context& ctx, uint8_t* base)
         return;
     W32(s_Device + XDK_CDevice_VertexShader, SYM(D3D_FvfShader));
     W32(s_Device + XDK_CDevice_AutoDepth, R32(s_Device + XDK_CDevice_Depth));
-    writeFloat(s_Device + XDK_CDevice_BackBufferScale, 1.0f);
-    writeFloat(s_Device + XDK_CDevice_BackBufferScale + 4, 1.0f);
+    G<d3d::ScalePair>(s_Device + XDK_CDevice_BackBufferScale) = { 1.0f, 1.0f };
     W32(s_Device + XDK_CDevice_DisplayFlags, 0x400000 | (app::Widescreen() ? 0x10000 : 0)); // 60 Hz, widescreen
-    W32(s_Device + XDK_CDevice_VBlankEvent, 0x00040000);                                    // notification event
-    W32(s_Device + XDK_CDevice_VBlankEvent + 4, 1);
+    G<d3d::EventHeader>(s_Device + XDK_CDevice_VBlankEvent) = { 0x00040000, 1 };            // a signalled notification event
     StoreViewport(ctx, base);
     uint32_t ecx = ctx.ecx;
     uint32_t edx = ctx.edx;

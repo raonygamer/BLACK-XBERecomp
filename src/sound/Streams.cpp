@@ -1,4 +1,5 @@
 // CDirectSoundStream, the object carries the XDK's own vtable
+#include "sound/Layouts.hpp"
 #include "sound/Sound.hpp"
 #include "xdk/layout.h"
 
@@ -45,7 +46,7 @@ HLE_STDCALL(DirectSoundCreateStream, 2)
 }
 
 #define STREAM(name, nargs)                                   \
-    static uint32_t str_##name(Voice& v, const Args& a);      \
+    static uint32_t Stream##name(Voice& v, const Args& a);    \
     HLE_STDCALL(CDirectSoundStream_##name, nargs)             \
     {                                                         \
         uint32_t r;                                           \
@@ -53,13 +54,13 @@ HLE_STDCALL(DirectSoundCreateStream, 2)
         {                                                     \
             std::lock_guard<std::recursive_mutex> lock(Lock); \
             Voice* v = find(a[0]);                            \
-            r = v ? str_##name(*v, a) : s_ErrorFail;          \
+            r = v ? Stream##name(*v, a) : s_ErrorFail;        \
             flushed.swap(s_FlushedCallbacks);                 \
         }                                                     \
         run(ctx, flushed);                                    \
         return r;                                             \
     }                                                         \
-    static uint32_t str_##name([[maybe_unused]] Voice& v, [[maybe_unused]] const Args& a)
+    static uint32_t Stream##name([[maybe_unused]] Voice& v, [[maybe_unused]] const Args& a)
 
 // the stream's callbacks still queued and those of its flushed packets, in order, go to the calling thread
 static void FlushStream(Voice& v)
@@ -107,11 +108,8 @@ STREAM(Release, 1)
 
 STREAM(GetInfo, 2)
 {
-    uint32_t info = a[1];
-    W32(info, 0x3); // fixed sample size, fixed packet alignment
-    W32(info + 4, v.Tag == s_FormatXboxAdpcm ? s_AdpcmBlockBytes * v.Channels : v.Align);
-    W32(info + 8, 0);
-    W32(info + 12, 0);
+    const uint32_t size = v.Tag == s_FormatXboxAdpcm ? s_AdpcmBlockBytes * v.Channels : v.Align;
+    G<MediaInfo>(a[1]) = { 0x3, size, 0, 0 }; // fixed sample size, fixed packet alignment
     return 0;
 }
 
@@ -126,8 +124,8 @@ STREAM(Process, 3)
     uint32_t in = a[1];
     if (!in)
         return 0;
-    // XMEDIAPACKET: data, size, completed size, status, context
-    Packet pk{ R32(in), R32(in + 4), R32(in + 8), R32(in + 12), R32(in + 16) };
+    const auto& source = G<MediaPacket>(in);
+    Packet pk{ source.Data, source.Size, source.CompletedPtr, source.StatusPtr, source.Context };
     if (pk.CompletedPtr)
         W32(pk.CompletedPtr, 0);
     if (pk.StatusPtr)

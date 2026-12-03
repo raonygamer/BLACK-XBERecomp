@@ -7,7 +7,7 @@ namespace gpu
 
     // The SDK emits FXC's infinity literals. Wine's HLSL parser rejects that syntax;
     // asfloat preserves the exact IEEE values on both compilers, including the sign.
-    inline std::string portableShaderHlsl(std::string source)
+    inline std::string portableShaderHLSL(std::string source)
     {
         auto replace = [&](std::string_view from, std::string_view to)
         {

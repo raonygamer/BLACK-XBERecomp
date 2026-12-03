@@ -43,15 +43,15 @@ HLE_STDCALL(IDirectSound_CreateSoundBuffer, 4)
     return NewBuffer(a[1], a[2]);
 }
 
-#define BUFFER(name, nargs)                               \
-    static uint32_t buf_##name(Voice& v, const Args& a);  \
-    HLE_STDCALL(IDirectSoundBuffer_##name, nargs)         \
-    {                                                     \
-        std::lock_guard<std::recursive_mutex> lock(Lock); \
-        Voice* v = find(a[0]);                            \
-        return v ? buf_##name(*v, a) : s_ErrorFail;       \
-    }                                                     \
-    static uint32_t buf_##name([[maybe_unused]] Voice& v, [[maybe_unused]] const Args& a)
+#define BUFFER(name, nargs)                                \
+    static uint32_t Buffer##name(Voice& v, const Args& a); \
+    HLE_STDCALL(IDirectSoundBuffer_##name, nargs)          \
+    {                                                      \
+        std::lock_guard<std::recursive_mutex> lock(Lock);  \
+        Voice* v = find(a[0]);                             \
+        return v ? Buffer##name(*v, a) : s_ErrorFail;      \
+    }                                                      \
+    static uint32_t Buffer##name([[maybe_unused]] Voice& v, [[maybe_unused]] const Args& a)
 
 constexpr uint32_t s_InvalidCall = 0x88780032u; // DSERR_INVALIDCALL
 

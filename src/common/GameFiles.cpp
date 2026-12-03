@@ -22,7 +22,7 @@
 #include "kernel/crypto.h"
 #include "kernel/disc.h"
 
-extern const char kImageSha1[]; // the xbe recompiled into this executable, written by CMake
+extern const char RecompiledImageSHA1[]; // the xbe recompiled into this executable, written by CMake
 
 namespace app
 {
@@ -31,7 +31,7 @@ namespace app
     {
 
         namespace fs = std::filesystem;
-        blackout::GameImage s_SelectedImage{ {}, {}, kImageSha1 };
+        blackout::GameImage s_SelectedImage{ {}, {}, RecompiledImageSHA1 };
 
         // assets beside the exe or in any folder above it (the build output)
         fs::path findAssets()
@@ -84,12 +84,12 @@ namespace app
             return true;
         }
 
-        constexpr char s_EuropeSha1[] = "796ad8369354e48aa15644d4707dd70bd3bc3b4c";
+        constexpr char s_EuropeSHA1[] = "796ad8369354e48aa15644d4707dd70bd3bc3b4c";
         constexpr char s_USASHA1[] = "c5bfed25449c8212d7a976f15246e87ead57713f";
 
         blackout::GameImage describeImage(std::string_view source, std::string_view guest)
         {
-            blackout::GameImage image{ {}, {}, kImageSha1 };
+            blackout::GameImage image{ {}, {}, RecompiledImageSHA1 };
             std::copy(source.begin(), source.end(), image.SourceSHA1);
             std::copy(guest.begin(), guest.end(), image.GuestSHA1);
             return image;
@@ -251,10 +251,10 @@ namespace app
         auto consider = [&](const fs::path& name, std::vector<uint8_t> xbe, std::unique_ptr<kernel::Disc> disc)
         {
             std::string sha = Sha1(xbe);
-            const bool europe = sha == s_EuropeSha1;
-            const bool converted = europe && std::string_view(kImageSha1) == s_USASHA1 && convertEurope(xbe);
+            const bool europe = sha == s_EuropeSHA1;
+            const bool converted = europe && std::string_view(RecompiledImageSHA1) == s_USASHA1 && convertEurope(xbe);
             const char* image_sha = converted ? s_USASHA1 : sha.c_str();
-            bool match = std::string_view(image_sha) == kImageSha1;
+            bool match = std::string_view(image_sha) == RecompiledImageSHA1;
             const char* release = europe ? ", Europe release" : "";
             LOGR("Game: %s in %s, sha1 %s%s, guest sha1 %s%s", IMAGE_XBE, name.string().c_str(), sha.c_str(), release, image_sha, match ? "" : ", another release");
             if (match)
