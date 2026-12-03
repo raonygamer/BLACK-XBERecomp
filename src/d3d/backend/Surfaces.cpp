@@ -359,6 +359,16 @@ namespace gpu::d3d12
             m_DrawList = color;
             return;
         }
+        if (flags & s_ClearScenePass)
+        {
+            blackout::SceneCamera camera;
+            if (rects && count * 16 == sizeof(camera))
+            {
+                std::memcpy(&camera, rects, sizeof(camera));
+                recordScenePasses(s, camera);
+            }
+            return;
+        }
         PerfScope perf_clear{ FramePerf.Clear };
         if (m_Trace)
         {

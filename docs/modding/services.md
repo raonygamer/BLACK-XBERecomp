@@ -55,6 +55,19 @@ Version rules: the number at the end of the name stands for the table's layout. 
 
 Headers live in `mod-sdk/include/blackout/`. Each declares its service name beside its interface. `blackout::ServiceDirectory` lists the services published under a prefix.
 
+## Drawing with the renderer
+
+Publish one of these to record Direct3D 12 commands each frame. Both run on the render thread, so read game memory elsewhere and hand the results over.
+
+| Prefix | Header | When | Over |
+| --- | --- | --- | --- |
+| `render.scene.1.` | `<blackout/ScenePass.hpp>` | After the world and its alpha geometry, before weapons and the interface | The scene's colour and depth, with the camera it was drawn with |
+| `render.output.1.` | `<blackout/OutputPass.hpp>` | Over the finished frame | The BGRA8 output |
+
+A scene pass may find the images multisampled (`Samples`) and larger than the game's own resolution. The camera is the view and projection the world was drawn with, so a pass can turn a depth value back into a world position. Passes run in the order of their service names, at most once per presented frame, and not for views the game draws into smaller targets.
+
+Upload memory from `allocate` lasts for the frame. Give everything else the GPU may still be reading to `retain` before releasing it.
+
 ---
 
 [Contents](README.md) · Previous: [Textures](textures.md) · Next: [Working with game memory](game-memory.md)

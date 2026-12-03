@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -22,6 +23,7 @@
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
+#include <blackout/ScenePass.hpp>
 
 using namespace kernel;
 
@@ -256,6 +258,8 @@ namespace d3d
         }
 
         blackout::RasterView s_View{};
+        std::optional<blackout::SceneCamera> s_Camera;
+        constexpr uint32_t s_ViewTransform = 2, s_ProjectionTransform = 3;
 
         // c-38 and c-37 hold the viewport scale and offset, as D3D_GetViewportOffsetAndScale computes them.
         // The scale's unused w carries NearDepth's plane to the host shaders
@@ -323,6 +327,29 @@ namespace d3d
         if (s_Backend && view.Group != previous.Group)
             s_Backend->Clear(s_State, 0, nullptr, gpu::s_ClearDrawList, view.Group, 0, 0);
         return previous;
+    }
+
+    void captureCamera()
+    {
+        std::lock_guard lock(s_Lock);
+        blackout::SceneCamera camera;
+        static_assert(sizeof(camera.View) == sizeof(s_State.transforms[0]));
+        std::memcpy(camera.View, s_State.transforms[s_ViewTransform].data(), sizeof(camera.View));
+        std::memcpy(camera.Projection, s_State.transforms[s_ProjectionTransform].data(), sizeof(camera.Projection));
+        // orthographic cameras draw no world
+        if (camera.Projection[11] == 1.0f && camera.Projection[15] == 0.0f)
+            s_Camera = camera;
+        else
+            s_Camera.reset();
+    }
+
+    void endWorld()
+    {
+        std::lock_guard lock(s_Lock);
+        if (!s_Backend || !s_Camera)
+            return;
+        static_assert(sizeof(blackout::SceneCamera) % 16 == 0);
+        s_Backend->Clear(s_State, sizeof(blackout::SceneCamera) / 16, reinterpret_cast<const uint8_t*>(&*s_Camera), gpu::s_ClearScenePass, 0, 0, 0);
     }
 
     void requestTrace()

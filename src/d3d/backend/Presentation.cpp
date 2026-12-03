@@ -511,25 +511,7 @@ namespace gpu::d3d12
         if (m_OutputPasses.empty())
             return;
         const auto vp = presentationViewport();
-        const blackout::OutputFrame frame{ m_Dev.Get(), m_Cl.Get(), m_BbW, m_BbH, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, this,
-                                           [](void* context, std::uint64_t size, std::uint32_t alignment, blackout::FrameUpload& allocation)
-        {
-            auto& backend = *static_cast<D3D12Backend*>(context);
-            if (!size || size > UploadSize || !std::has_single_bit(alignment) || alignment > 65536)
-                return false;
-            const auto& current = backend.currentFrame();
-            const auto offset = (current.Used + alignment - 1) & ~std::uint64_t(alignment - 1);
-            if (offset > UploadSize - size || !current.Map)
-                return false;
-            const auto chunk = backend.upload(size, alignment);
-            allocation = { chunk.Res, chunk.CPU, chunk.Off, chunk.GPU };
-            return true;
-        },
-                                           [](void* context, IUnknown* object)
-        {
-            if (object)
-                static_cast<D3D12Backend*>(context)->currentFrame().OutputReferences.emplace_back(object);
-        } };
+        const blackout::OutputFrame frame{ m_Dev.Get(), m_Cl.Get(), m_BbW, m_BbH, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, this, allocatePass, retainPass };
         for (const auto& entry : m_OutputPasses)
         {
             if (auto pass = entry.lock())

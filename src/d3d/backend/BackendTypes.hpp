@@ -3,6 +3,7 @@
 #include <blackout/OutputPass.hpp>
 #include <blackout/RasterSampling.hpp>
 #include <blackout/RenderTrace.hpp>
+#include <blackout/ScenePass.hpp>
 #include <blackout/TargetResampling.hpp>
 #include <blackout/VideoTexture.hpp>
 #include <span>

@@ -358,6 +358,11 @@ call = "AfterCreateDevice"
 at = 0x16F7C6
 call = "StoreViewport"
 
+# src/game/SceneView.cpp
+[[hook]]
+at = 0x02B9CC
+call = "CaptureCamera"
+
 # src/d3d/D3D8Device.cpp
 [[hook]]
 at = 0x16D850

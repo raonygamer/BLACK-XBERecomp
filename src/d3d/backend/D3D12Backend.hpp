@@ -189,6 +189,13 @@ namespace gpu::d3d12
         void drawHDRFrame(Target* t, ID3D12Resource* r, D3D12_CPU_DESCRIPTOR_HANDLE bb);
         void blitFrame(Target& t, ID3D12Resource* r, DXGI_FORMAT rtv);
         void recordOutputPasses(D3D12_CPU_DESCRIPTOR_HANDLE destination);
+        void recordScenePasses(const State& s, const blackout::SceneCamera& camera);
+        // what output and scene passes borrow, context the backend
+        static bool allocatePass(void* context, std::uint64_t size, std::uint32_t alignment, blackout::FrameUpload& allocation);
+        static void retainPass(void* context, IUnknown* object);
+        std::uint64_t m_SceneRevision{ UINT64_MAX };
+        std::uint64_t m_ScenePresent{ UINT64_MAX }; // the present whose world has had its passes
+        std::vector<std::weak_ptr<const blackout::ScenePass>> m_ScenePasses;
         std::uint64_t m_OutputRevision{ UINT64_MAX };
         std::shared_ptr<const blackout::HDRGrading> m_HDRGrading;
         std::shared_ptr<const blackout::TargetResampling> m_TargetResampling;

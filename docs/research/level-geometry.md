@@ -36,4 +36,18 @@ All seven units of Naszran Town drawn together form the level: terrain, trenches
 - Scenery placed as instances of models, and meshes scattered by a unit's `+0x40` section.
 - Moving and destructible objects, characters and weapons.
 - Additive geometry.
-- Which units the game holds in memory at a given moment.
+
+## Which units are loaded
+
+The world (`*0x2D45D4`) has two streaming slots of `0x880` bytes at `+0x49D0` and `+0x5250`:
+
+| Offset | Content |
+| --- | --- |
+| `+0x00` | State; `0x1C` once the unit is loaded and in use |
+| `+0x04` | Requested unit |
+| `+0x08` | Loaded unit, negative for none |
+| `+0x0C` | Address of the unit data |
+
+`0x1EB7F0` runs the state machine, `0x1EB1F0` unloads and `0x1D6200` receives a finished read. Loading turns the offsets above into addresses (`0x1D3290`, `0x16130`, `0x1605D0`); a vertex buffer's data field becomes a physical address.
+
+The Ray Tracing mod reads the slots and this layout. Its parser gives the same 1,565,482 solid triangles for the 42 units, blended and cut out batches left out, when the fix-up is replayed on the disc files. The traced scene has not yet been compared with the running game.
