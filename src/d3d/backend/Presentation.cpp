@@ -682,6 +682,7 @@ namespace gpu::d3d12
         }
         m_Replacements = mods::service<blackout::TextureReplacements>(blackout::TextureReplacementService);
         m_ReplacementRevision = m_Replacements ? m_Replacements->revision() : 0;
+        m_ReplacementArrivals = m_Replacements ? m_Replacements->arrivals() : 0;
         m_SubstituteBytes = 0;
         auto video = mods::service<blackout::VideoTexture>(blackout::VideoTextureService);
         if (m_VideoTexture.Res && (video != m_VideoProvider || m_Presents - m_LastVideoPresent > 3))

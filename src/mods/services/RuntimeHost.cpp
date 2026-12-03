@@ -122,6 +122,7 @@ namespace mods
             s_Services.publishHost(blackout::ContiguousMemoryService, &s_Memory);
             s_Services.publishHost(blackout::DiscReaderService, &GameDisc::reader());
             s_Services.publishHost(blackout::DiscFilesService, &GameDisc::service());
+            s_Services.publishHost(blackout::DiscDirectoryService, &GameDisc::directory());
             static constexpr blackout::RasterLayers s_Layers{ []() -> blackout::RasterDimensions
             {
                 return { app::WindowOutput::aspect(), app::RenderScale(1) };

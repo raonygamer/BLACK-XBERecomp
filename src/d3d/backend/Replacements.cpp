@@ -95,6 +95,12 @@ namespace gpu::d3d12
             dropSubstitute(substitute);
             substitute.Revision = m_ReplacementRevision;
         }
+        if (substitute.Arrivals != m_ReplacementArrivals)
+        {
+            substitute.Arrivals = m_ReplacementArrivals;
+            if (substitute.Answer == Original)
+                substitute.Answer = Pending;
+        }
         if (!m_ReplacementRevision || substitute.Answer != Pending || substitute.Asked == m_Presents + 1)
             return substitute.Res.Get();
         if (substitute.Changes > s_SettledChanges || !replaceable(d, fi))

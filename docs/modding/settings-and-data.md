@@ -29,6 +29,34 @@ The optional third argument of `publish` is a `void (*)(std::size_t row)` called
 
 `ModSettingsPage` needs Runtime 2.19.0. To add a tab without it, for rows backed by your own values or no rows yet, acquire `blackout::ModSettingsMenuService` from `<blackout/ModSettingsMenu.hpp>` and call `addTab` with a `blackout::SharedOptions` whose rows use the tab's title as their group. Choosing an empty tab, or MOD SETTINGS with no tabs, plays the game's error sound.
 
+## Buttons, status lines and progress
+
+Pages can also hold rows that save nothing. These need Runtime 2.20.0:
+
+```cpp
+constexpr blackout::ModSetting s_Settings[]{
+    blackout::ModSetting::status("state", "STATE"),     // a line of text
+    blackout::ModSetting::action("build", "BUILD CACHE") // a button
+};
+using Settings = blackout::ModSettingsPage<s_Settings>;
+
+constexpr blackout::ModSettingHooks s_Hooks{ describe, available, activate, progress };
+
+// in BlackoutLoad
+Settings::publish(*api, "MY MOD", changed, &s_Hooks);
+```
+
+| Hook | Called for | Result |
+| --- | --- | --- |
+| `void describe(std::size_t row, char* text, std::size_t size)` | buttons and status lines | the text beside the label |
+| `bool available(std::size_t row)` | every row | `false` greys the row out |
+| `void activate(std::size_t row)` | buttons | runs when the player confirms |
+| `float progress(std::size_t row)` | every row | `0` to `1` draws a bar in place of the text, negative none |
+
+Any hook may be null. The structure needs static storage. Hooks run on the menu thread, `describe`, `available` and `progress` every frame the row shows, so return quickly: start long work on a thread of your own, publish its state in atomics and stop it in `BlackoutUnload`.
+
+A screen with its own provider gets the same rows by publishing `blackout::SettingActions` and `blackout::SettingProgress` beside its `SettingValues`.
+
 ## Mod data
 
 Acquire `blackout::ModDataService` from `<blackout/ModData.hpp>` and call `visit(*api, context, callback)` to obtain your module’s writable directory. Runtime creates `data/mods/<mod-id>/` under the game directory and uses the module UUID when a short ID is absent or ambiguous. Copy the UTF-8 path inside the callback if you need it later. Use this directory for generated assets and caches. Package immutable assets under the module’s `assets/` directory.

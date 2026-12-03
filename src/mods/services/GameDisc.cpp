@@ -76,6 +76,37 @@ namespace mods
         return s_Reader;
     }
 
+    const blackout::DiscDirectory& GameDisc::directory()
+    {
+        static constexpr blackout::DiscDirectory s_Directory{ [](const char* name, void* context, blackout::DiscDirectory::Visitor visitor)
+        {
+            const bool root = name && !*name;
+            auto path = root ? std::optional<std::string>("") : discPath(name);
+            if (!visitor || !path)
+                return false;
+            if (auto disc = kernel::MountedDisc())
+            {
+                const auto entry = disc->Find(*path);
+                if (!entry || !entry->dir)
+                    return false;
+                for (const auto& child : entry->children) visitor(context, child.name.c_str(), child.dir);
+                return true;
+            }
+            const auto host = kernel::ResolvePath("\\Device\\CdRom0\\" + *path, 0);
+            std::error_code error;
+            std::filesystem::directory_iterator entry(host, error), end;
+            if (host.empty() || error)
+                return false;
+            for (; !error && entry != end; entry.increment(error))
+            {
+                const auto child = entry->path().filename().u8string();
+                visitor(context, reinterpret_cast<const char*>(child.c_str()), entry->is_directory(error));
+            }
+            return true;
+        } };
+        return s_Directory;
+    }
+
     const blackout::DiscFiles& GameDisc::service()
     {
         static constexpr blackout::DiscFiles s_Files{ contains };

@@ -1,18 +1,18 @@
 # Textures
 
-Runtime can replace the textures the game draws and write the originals to disk. `<blackout/Textures.hpp>` needs Runtime 2.19.0. The [texture-swap](examples/texture-swap/src/Mod.cpp) example does all three things below.
+Runtime can replace the textures the game draws and write the originals to disk. `<blackout/Textures.hpp>` needs Runtime 2.20.0. The [texture-swap](examples/texture-swap/src/Mod.cpp) example publishes a dump, a folder and a source.
 
 ## Make a texture pack
 
-1. Dump the originals. Publish a dump with a switch of your own, turn it on and play the parts you want to change:
+1. Dump the originals. Publish a dump with a switch of your own and turn it on:
 
    ```cpp
    blackout::TextureDump::publish(*api, dumpEnabled); // bool dumpEnabled()
    ```
 
-   Each texture is written once, as `data/mods/<mod-id>/textures/<width>x<height>_<key>.png`.
-2. Edit the images you want. Keep the file name. The size may change.
-3. Put them in your project's `assets/textures/`, in any subfolders, and publish the folder:
+   Runtime writes every texture on the disc to `data/mods/<mod-id>/textures/`, named after its folder and its name there, such as `levels/level_00/Wallbase1.png`. It does this while it has nothing else to load. Textures the game makes while running go to `other/<width>x<height>.<key>.png` as you play. When different textures share a name, each adds its key: `Wallbase1.<key>.png`. Identical copies in different folders are hard links of one file, so editing one edits them all, unless your editor replaces the file when it saves.
+2. Edit the images you want. Their size may change.
+3. Put them at the same paths in your project's `assets/textures/`, and publish the folder:
 
    ```cpp
    blackout::TextureFolder::publish(*api, directory); // directory as BlackoutLoad receives it
@@ -20,7 +20,23 @@ Runtime can replace the textures the game draws and write the originals to disk.
 
 4. List the files in your `blackout_add_package` assets so they are packaged.
 
-A file replaces the texture whose key ends its name, so `door_0123456789abcdef.dds` works as well as the dumped name. The key is a hash of the pixels the game stores.
+## Which textures a file replaces
+
+A file replaces one texture, and every identical copy of it in the game.
+
+| File | Replaces |
+| --- | --- |
+| `levels/level_00/Wallbase1.png` | the disc texture of that path |
+| `levels/level_00/Wallbase1.0123456789abcdef.png` | the texture with the key that ends the name |
+| `Wallbase1.png`, at a path the disc doesn't have | every disc texture of that name |
+
+A path without a key also covers all textures that share that path's name. To give one file to many textures, list them in `remap.json` at the folder's root. A target is a disc path, a bare name or a 16-digit key, without an extension:
+
+```json
+{
+  "shared/rust.dds": ["levels/level_01/metal_rust1", "metal_rust2", "0123456789abcdef"]
+}
+```
 
 | Format | Notes |
 | --- | --- |
@@ -49,6 +65,41 @@ s_Source.publish(*api, "my-source");
 ```
 
 `original` holds every level the game has, as BGRA8. Deliver one result with `output.submitBGRA(width, height, pixels, pitch)`, or `output.submit(image)` for BC1 to BC7 data and your own mips. Return `false` to leave the texture to the next candidate. A source that depends on settings sets the fourth member, `Revision`, and returns a new number after a change. Runtime then asks again.
+
+## Replacement files chosen by code
+
+A cache that fills while the game runs publishes `blackout::TextureFiles` and lets Runtime read the files:
+
+```cpp
+bool path(const blackout::TextureInfo& texture, char* path, std::size_t size); // render thread: answer quickly
+std::uint64_t revision(); // new value: drop what was loaded, such as after deleting files
+std::uint64_t arrivals(); // new value: files were added, so ask again for textures without one
+
+constexpr blackout::TextureFiles s_Cache{ 0, path, revision, arrivals };
+
+// in BlackoutLoad
+s_Cache.publish(*api, "cache");
+```
+
+Raise `arrivals` in batches, about once a second. Textures that already have a replacement keep it.
+
+## The textures on the disc
+
+To work through the game's textures without waiting for them to be drawn, acquire the catalog:
+
+```cpp
+blackout::ServiceRef<blackout::TextureCatalog> catalog(*api, blackout::TextureCatalogService);
+for (std::uint32_t i = 0; i < catalog->count(); ++i)
+{
+    blackout::CatalogTexture texture;
+    if (catalog->get(i, texture))
+        ; // texture.Key, Width, Height, Paths[0 .. PathCount)
+}
+```
+
+Each entry is one distinct texture with every path it has on the disc, so work done once covers all its copies. `catalog->read(i, receiver, receive)` delivers its largest level as BGRA8. The first call reads the whole disc: call from a thread of your own. The [Texture Upscaler](https://github.com/raonygamer/blackout-mods/tree/main/packages/blackout-texture-upscaler) mod uses the catalog and `TextureFiles` together.
+
+Lightmaps, pages the game builds while running and fonts are not in the catalog. Menu and HUD art is stored on the disc as `TexturePage` atlases, and that is what you replace.
 
 ## What to expect
 

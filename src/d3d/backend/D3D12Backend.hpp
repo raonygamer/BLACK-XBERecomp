@@ -286,6 +286,7 @@ namespace gpu::d3d12
         Tex m_VideoTexture;
         std::shared_ptr<const blackout::TextureReplacements> m_Replacements;
         uint64_t m_ReplacementRevision{};
+        uint64_t m_ReplacementArrivals{};
         uint64_t m_SubstituteBytes{}; // copied this frame
         uint64_t m_VideoSerial{}, m_LastVideoPresent{};
         std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> m_BlitPsos;
