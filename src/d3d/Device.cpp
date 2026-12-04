@@ -146,6 +146,18 @@ namespace blackout::d3d
         device.RenderTarget = back;
         device.AutoDepth = depth;
         device.DepthStencil = depth;
+        // The render target's shape, as D3DDevice_SetRenderTarget keeps it. The NV2A layer
+        // renders each pixel once, so there is no multisampling to scale for.
+        device.TargetWidth = width;
+        device.TargetHeight = height;
+        device.SampleScaleX = 1.0f;
+        device.SampleScaleY = 1.0f;
+        if (depth)
+        {
+            const nv2a::ZetaSurface zeta = zetaSurface(depth);
+            device.DepthScale = zeta.Format == nv2a::ZetaFormat::Z16 ? 65535.0f : 16777215.0f;
+            device.DepthPitch = zeta.Memory.Pitch;
+        }
         // The render target and the depth buffer each hold a device reference, which
         // D3DDevice_SetRenderTarget gives back when it sets others (0x26A4B6).
         for (const bjit::Address bound : { back, depth })

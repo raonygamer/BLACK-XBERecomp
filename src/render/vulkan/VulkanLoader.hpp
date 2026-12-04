@@ -20,6 +20,7 @@
     X(vkGetPhysicalDeviceFeatures2)             \
     X(vkGetPhysicalDeviceQueueFamilyProperties) \
     X(vkGetPhysicalDeviceMemoryProperties)      \
+    X(vkGetPhysicalDeviceFormatProperties)      \
     X(vkEnumerateDeviceExtensionProperties)     \
     X(vkCreateDevice)                           \
     X(vkGetDeviceProcAddr)
@@ -57,6 +58,7 @@
     X(vkCreateSemaphore)                    \
     X(vkDestroySemaphore)                   \
     X(vkWaitSemaphores)                     \
+    X(vkGetSemaphoreCounterValue)           \
     X(vkCreateImage)                        \
     X(vkDestroyImage)                       \
     X(vkGetImageMemoryRequirements)         \
@@ -70,7 +72,52 @@
     X(vkCmdEndRendering)                    \
     X(vkCmdClearAttachments)                \
     X(vkCmdClearColorImage)                 \
-    X(vkCmdBlitImage)
+    X(vkCmdBlitImage)                       \
+    X(vkCreateBuffer)                       \
+    X(vkDestroyBuffer)                      \
+    X(vkGetBufferMemoryRequirements)        \
+    X(vkBindBufferMemory)                   \
+    X(vkMapMemory)                          \
+    X(vkCreateShaderModule)                 \
+    X(vkDestroyShaderModule)                \
+    X(vkCreateDescriptorSetLayout)          \
+    X(vkDestroyDescriptorSetLayout)         \
+    X(vkCreatePipelineLayout)               \
+    X(vkDestroyPipelineLayout)              \
+    X(vkCreateDescriptorPool)               \
+    X(vkDestroyDescriptorPool)              \
+    X(vkResetDescriptorPool)                \
+    X(vkAllocateDescriptorSets)             \
+    X(vkUpdateDescriptorSets)               \
+    X(vkCreateSampler)                      \
+    X(vkDestroySampler)                     \
+    X(vkCreatePipelineCache)                \
+    X(vkDestroyPipelineCache)               \
+    X(vkGetPipelineCacheData)               \
+    X(vkCreateGraphicsPipelines)            \
+    X(vkDestroyPipeline)                    \
+    X(vkCmdBindPipeline)                    \
+    X(vkCmdBindDescriptorSets)              \
+    X(vkCmdBindVertexBuffers)               \
+    X(vkCmdBindIndexBuffer)                 \
+    X(vkCmdDraw)                            \
+    X(vkCmdDrawIndexed)                     \
+    X(vkCmdSetViewport)                     \
+    X(vkCmdSetScissor)                      \
+    X(vkCmdSetCullMode)                     \
+    X(vkCmdSetFrontFace)                    \
+    X(vkCmdSetDepthTestEnable)              \
+    X(vkCmdSetDepthWriteEnable)             \
+    X(vkCmdSetDepthCompareOp)               \
+    X(vkCmdSetStencilTestEnable)            \
+    X(vkCmdSetStencilOp)                    \
+    X(vkCmdSetStencilCompareMask)           \
+    X(vkCmdSetStencilWriteMask)             \
+    X(vkCmdSetStencilReference)             \
+    X(vkCmdSetDepthBiasEnable)              \
+    X(vkCmdSetDepthBias)                    \
+    X(vkCmdSetBlendConstants)               \
+    X(vkCmdCopyBufferToImage)
 
 namespace blackout::render
 {

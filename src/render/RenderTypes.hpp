@@ -22,6 +22,10 @@ namespace blackout::render
         BackendKind Backend = BackendKind::Null;
         std::string DeviceName;
         std::uint32_t MaxTargetSize = 0;
+        // Textures in BC1, BC2 and BC3, which the console calls DXT1 to DXT5.
+        bool BlockCompression = false;
+        // Depth beyond the clip volume is clamped rather than clipped.
+        bool DepthClamp = false;
     };
 
     // The pixel formats of render targets.
@@ -31,12 +35,21 @@ namespace blackout::render
         // 8 bits a channel, blue in the lowest byte, as the console's A8R8G8B8.
         BGRA8,
         Depth24Stencil8,
-        Depth16
+        Depth16,
+        // Texture formats only, in 4 by 4 blocks of 8 or 16 bytes.
+        BC1,
+        BC2,
+        BC3
     };
 
     constexpr bool isDepth(Format format) noexcept
     {
         return format == Format::Depth24Stencil8 || format == Format::Depth16;
+    }
+
+    constexpr bool isBlockCompressed(Format format) noexcept
+    {
+        return format == Format::BC1 || format == Format::BC2 || format == Format::BC3;
     }
 
     struct Extent

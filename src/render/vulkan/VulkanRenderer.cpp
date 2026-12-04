@@ -30,22 +30,6 @@ namespace blackout::render
             return VK_FALSE;
         }
 
-        VkFormat vulkanFormat(Format format)
-        {
-            switch (format)
-            {
-            case Format::BGRA8:
-                return VK_FORMAT_B8G8R8A8_UNORM;
-            case Format::Depth24Stencil8:
-                return VK_FORMAT_D24_UNORM_S8_UINT;
-            case Format::Depth16:
-                return VK_FORMAT_D16_UNORM;
-            case Format::Unknown:
-                break;
-            }
-            return VK_FORMAT_UNDEFINED;
-        }
-
         VkImageAspectFlags aspects(Format format)
         {
             if (format == Format::Depth24Stencil8)
@@ -91,10 +75,34 @@ namespace blackout::render
                 return { VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT };
             case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
                 return { VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT };
+            case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+                return { VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT };
             default:
                 return { VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE };
             }
         }
+    }
+
+    VkFormat VulkanRenderer::vulkanFormat(Format format) const
+    {
+        switch (format)
+        {
+        case Format::BGRA8:
+            return VK_FORMAT_B8G8R8A8_UNORM;
+        case Format::Depth24Stencil8:
+            return m_DepthStencilFormat;
+        case Format::Depth16:
+            return VK_FORMAT_D16_UNORM;
+        case Format::BC1:
+            return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+        case Format::BC2:
+            return VK_FORMAT_BC2_UNORM_BLOCK;
+        case Format::BC3:
+            return VK_FORMAT_BC3_UNORM_BLOCK;
+        case Format::Unknown:
+            break;
+        }
+        return VK_FORMAT_UNDEFINED;
     }
 
     std::unique_ptr<VulkanRenderer> VulkanRenderer::create(platform::Window* window, std::string& failure)
@@ -126,17 +134,55 @@ namespace blackout::render
         if (m_Device)
         {
             vk.vkDeviceWaitIdle(m_Device);
+            savePipelineCache();
             destroySwapchain();
             for (auto& [handle, target] : m_Targets)
             {
                 destroyTargetResources(target);
             }
-            for (RetiredTarget& retired : m_Retired)
+            for (auto& [handle, texture] : m_Textures)
             {
-                destroyTargetResources(retired.Resources);
+                destroyTextureResources(texture);
+            }
+            for (Deferred& deferred : m_Deferred)
+            {
+                deferred.Destroy();
+            }
+            for (auto& [description, pipeline] : m_Pipelines)
+            {
+                vk.vkDestroyPipeline(m_Device, pipeline, nullptr);
+            }
+            for (auto& [handle, module] : m_Shaders)
+            {
+                vk.vkDestroyShaderModule(m_Device, module, nullptr);
+            }
+            for (auto& [description, sampler] : m_Samplers)
+            {
+                vk.vkDestroySampler(m_Device, sampler, nullptr);
+            }
+            if (m_PipelineCache)
+            {
+                vk.vkDestroyPipelineCache(m_Device, m_PipelineCache, nullptr);
+            }
+            if (m_PipelineLayout)
+            {
+                vk.vkDestroyPipelineLayout(m_Device, m_PipelineLayout, nullptr);
+            }
+            if (m_SetLayout)
+            {
+                vk.vkDestroyDescriptorSetLayout(m_Device, m_SetLayout, nullptr);
             }
             for (FrameSlot& slot : m_Slots)
             {
+                for (const StreamBlock& block : slot.Stream)
+                {
+                    vk.vkDestroyBuffer(m_Device, block.Buffer, nullptr);
+                    vk.vkFreeMemory(m_Device, block.Memory, nullptr);
+                }
+                for (const VkDescriptorPool pool : slot.DescriptorPools)
+                {
+                    vk.vkDestroyDescriptorPool(m_Device, pool, nullptr);
+                }
                 if (slot.Pool)
                 {
                     vk.vkDestroyCommandPool(m_Device, slot.Pool, nullptr);
@@ -168,7 +214,7 @@ namespace blackout::render
 
     bool VulkanRenderer::initialize(std::string& failure)
     {
-        return createInstance(failure) && selectDevice(failure) && createDevice(failure) && createFrameSlots(failure);
+        return createInstance(failure) && selectDevice(failure) && createDevice(failure) && createFrameSlots(failure) && createDrawResources(failure);
     }
 
     bool VulkanRenderer::createInstance(std::string& failure)
@@ -328,6 +374,28 @@ namespace blackout::render
             return false;
         }
         vk.vkGetPhysicalDeviceMemoryProperties(m_PhysicalDevice, &m_MemoryProperties);
+        VkPhysicalDeviceProperties properties;
+        vk.vkGetPhysicalDeviceProperties(m_PhysicalDevice, &properties);
+        m_UniformAlignment = std::max<VkDeviceSize>(properties.limits.minUniformBufferOffsetAlignment, 16);
+
+        // Depth with stencil: 24-bit depth as the console's, or else 32-bit, which every
+        // device has one of.
+        for (const VkFormat format : { VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT })
+        {
+            VkFormatProperties support;
+            vk.vkGetPhysicalDeviceFormatProperties(m_PhysicalDevice, format, &support);
+            const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+            if ((support.optimalTilingFeatures & needed) == needed)
+            {
+                m_DepthStencilFormat = format;
+                break;
+            }
+        }
+        if (m_DepthStencilFormat == VK_FORMAT_UNDEFINED)
+        {
+            failure = "the device has no sampled depth and stencil format";
+            return false;
+        }
         if (m_Surface && !bestPresents)
         {
             logLine("vulkan: {} cannot present to the window; rendering offscreen", m_Capabilities.DeviceName);
@@ -374,9 +442,18 @@ namespace blackout::render
             .pNext = &features13,
             .timelineSemaphore = VK_TRUE,
         };
+        // Block-compressed textures and depth clamping are used where the device has them.
+        VkPhysicalDeviceFeatures2 available{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+        vk.vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &available);
+        m_Capabilities.BlockCompression = available.features.textureCompressionBC == VK_TRUE;
+        m_Capabilities.DepthClamp = available.features.depthClamp == VK_TRUE;
         const VkPhysicalDeviceFeatures2 features{
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
             .pNext = &features12,
+            .features = {
+                .depthClamp = available.features.depthClamp,
+                .textureCompressionBC = available.features.textureCompressionBC,
+            },
         };
         const float priority = 1.0f;
         const VkDeviceQueueCreateInfo queue{
@@ -444,13 +521,16 @@ namespace blackout::render
                 .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
                 .commandPool = slot.Pool,
                 .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-                .commandBufferCount = 1,
+                .commandBufferCount = 2,
             };
-            if (vk.vkAllocateCommandBuffers(m_Device, &allocate, &slot.Commands) != VK_SUCCESS)
+            std::array<VkCommandBuffer, 2> buffers{};
+            if (vk.vkAllocateCommandBuffers(m_Device, &allocate, buffers.data()) != VK_SUCCESS)
             {
                 failure = "allocating a command buffer failed";
                 return false;
             }
+            slot.Commands = buffers[0];
+            slot.Uploads = buffers[1];
             const VkSemaphoreCreateInfo binary{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
             if (m_Surface && vk.vkCreateSemaphore(m_Device, &binary, nullptr, &slot.Acquired) != VK_SUCCESS)
             {
@@ -542,6 +622,24 @@ namespace blackout::render
             fail("vkCreateImageView", result);
             return {};
         }
+        target.SampleView = target.View;
+        if (description.PixelFormat == Format::Depth24Stencil8)
+        {
+            const VkImageViewCreateInfo depthView{
+                .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .image = target.Image,
+                .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                .format = format,
+                .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 },
+            };
+            if (const VkResult result = vk.vkCreateImageView(m_Device, &depthView, nullptr, &target.SampleView); result != VK_SUCCESS)
+            {
+                target.SampleView = VK_NULL_HANDLE;
+                destroyTargetResources(target);
+                fail("vkCreateImageView", result);
+                return {};
+            }
+        }
         const TargetHandle handle{ m_NextTarget++ };
         m_Targets.emplace(handle.Value, target);
         return handle;
@@ -555,13 +653,20 @@ namespace blackout::render
             return;
         }
         // The frame being recorded, and those in flight, may still use it.
-        m_Retired.push_back({ it->second, m_Submitted + 1 });
+        defer([this, target = it->second]() mutable
+        {
+            destroyTargetResources(target);
+        });
         m_Targets.erase(it);
     }
 
     void VulkanRenderer::destroyTargetResources(Target& target)
     {
         const VulkanLoader& vk = *m_Vulkan;
+        if (target.SampleView && target.SampleView != target.View)
+        {
+            vk.vkDestroyImageView(m_Device, target.SampleView, nullptr);
+        }
         if (target.View)
         {
             vk.vkDestroyImageView(m_Device, target.View, nullptr);
@@ -577,16 +682,22 @@ namespace blackout::render
         target = {};
     }
 
-    void VulkanRenderer::releaseFinishedTargets()
+    void VulkanRenderer::defer(std::function<void()> destroy)
     {
-        const std::uint64_t finished = m_Frame ? m_Frame->Completion : 0;
-        std::erase_if(m_Retired, [&](RetiredTarget& retired)
+        m_Deferred.push_back({ m_Submitted + 1, std::move(destroy) });
+    }
+
+    void VulkanRenderer::releaseFinished()
+    {
+        std::uint64_t finished = 0;
+        m_Vulkan->vkGetSemaphoreCounterValue(m_Device, m_Timeline, &finished);
+        std::erase_if(m_Deferred, [&](Deferred& deferred)
         {
-            if (retired.Completion > finished)
+            if (deferred.Completion > finished)
             {
                 return false;
             }
-            destroyTargetResources(retired.Resources);
+            deferred.Destroy();
             return true;
         });
     }
@@ -619,14 +730,48 @@ namespace blackout::render
         target.Layout = layout;
     }
 
-    void VulkanRenderer::onFrameBegin(const FrameInfo& frame)
+    void VulkanRenderer::transition(VkCommandBuffer commands, VkImage image, VkImageSubresourceRange range, VkImageLayout from, VkImageLayout to)
+    {
+        const LayoutUse before = layoutUse(from);
+        const LayoutUse after = layoutUse(to);
+        const VkImageMemoryBarrier2 barrier{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask = before.Stages,
+            .srcAccessMask = before.Access,
+            .dstStageMask = after.Stages,
+            .dstAccessMask = after.Access,
+            .oldLayout = from,
+            .newLayout = to,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = image,
+            .subresourceRange = range,
+        };
+        const VkDependencyInfo dependency{
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers = &barrier,
+        };
+        m_Vulkan->vkCmdPipelineBarrier2(commands, &dependency);
+    }
+
+    void VulkanRenderer::onFrameBegin(const FrameInfo&)
+    {
+        ensureFrame();
+    }
+
+    bool VulkanRenderer::ensureFrame()
     {
         if (m_Lost)
         {
-            return;
+            return false;
+        }
+        if (m_Frame)
+        {
+            return true;
         }
         const VulkanLoader& vk = *m_Vulkan;
-        FrameSlot& slot = m_Slots[frame.Index % FramesInFlight];
+        FrameSlot& slot = m_Slots[frameIndex() % FramesInFlight];
         if (slot.Completion)
         {
             const VkSemaphoreWaitInfo wait{
@@ -638,12 +783,24 @@ namespace blackout::render
             if (const VkResult result = vk.vkWaitSemaphores(m_Device, &wait, std::numeric_limits<std::uint64_t>::max()); result != VK_SUCCESS)
             {
                 fail("vkWaitSemaphores", result);
-                return;
+                return false;
             }
         }
         m_Frame = &slot;
-        releaseFinishedTargets();
+        releaseFinished();
         vk.vkResetCommandPool(m_Device, slot.Pool, 0);
+        slot.UploadsBegun = false;
+        slot.StreamBlockIndex = 0;
+        slot.StreamUsed = 0;
+        for (const VkDescriptorPool pool : slot.DescriptorPools)
+        {
+            vk.vkResetDescriptorPool(m_Device, pool, 0);
+        }
+        slot.DescriptorPoolIndex = 0;
+        slot.DescriptorSets.clear();
+        m_BoundPipeline = VK_NULL_HANDLE;
+        m_VertexUniforms = {};
+        m_FragmentUniforms = {};
         const VkCommandBufferBeginInfo begin{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
@@ -651,7 +808,9 @@ namespace blackout::render
         if (const VkResult result = vk.vkBeginCommandBuffer(slot.Commands, &begin); result != VK_SUCCESS)
         {
             fail("vkBeginCommandBuffer", result);
+            return false;
         }
+        return true;
     }
 
     void VulkanRenderer::onPassBegin(const PassInfo& pass)
@@ -660,12 +819,18 @@ namespace blackout::render
         {
             return;
         }
+        m_Pass = pass;
+        beginRendering();
+    }
+
+    void VulkanRenderer::beginRendering()
+    {
         VkRenderingAttachmentInfo color{ .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
         VkRenderingAttachmentInfo depth{ .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
         bool hasColor = false;
         bool hasDepth = false;
         bool hasStencil = false;
-        if (const auto it = m_Targets.find(pass.Color.Value); it != m_Targets.end())
+        if (const auto it = m_Targets.find(m_Pass->Color.Value); it != m_Targets.end())
         {
             transition(it->second, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             color.imageView = it->second.View;
@@ -674,7 +839,7 @@ namespace blackout::render
             color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             hasColor = true;
         }
-        if (const auto it = m_Targets.find(pass.Depth.Value); it != m_Targets.end())
+        if (const auto it = m_Targets.find(m_Pass->Depth.Value); it != m_Targets.end())
         {
             transition(it->second, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             depth.imageView = it->second.View;
@@ -686,7 +851,7 @@ namespace blackout::render
         }
         const VkRenderingInfo rendering{
             .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = { { 0, 0 }, { pass.Size.Width, pass.Size.Height } },
+            .renderArea = { { 0, 0 }, { m_Pass->Size.Width, m_Pass->Size.Height } },
             .layerCount = 1,
             .colorAttachmentCount = hasColor ? 1u : 0u,
             .pColorAttachments = hasColor ? &color : nullptr,
@@ -694,11 +859,29 @@ namespace blackout::render
             .pStencilAttachment = hasStencil ? &depth : nullptr,
         };
         m_Vulkan->vkCmdBeginRendering(m_Frame->Commands, &rendering);
+        m_Rendering = true;
+    }
+
+    void VulkanRenderer::suspendRendering()
+    {
+        if (m_Rendering)
+        {
+            m_Vulkan->vkCmdEndRendering(m_Frame->Commands);
+            m_Rendering = false;
+        }
+    }
+
+    void VulkanRenderer::resumeRendering()
+    {
+        if (m_Pass && !m_Rendering)
+        {
+            beginRendering();
+        }
     }
 
     void VulkanRenderer::onClear(const PassInfo& pass, const ClearValues& values)
     {
-        if (m_Lost || !m_Frame)
+        if (m_Lost || !m_Frame || !m_Rendering)
         {
             return;
         }
@@ -746,7 +929,8 @@ namespace blackout::render
         {
             return;
         }
-        m_Vulkan->vkCmdEndRendering(m_Frame->Commands);
+        suspendRendering();
+        m_Pass.reset();
     }
 
     bool VulkanRenderer::updateSwapchain()
@@ -965,11 +1149,18 @@ namespace blackout::render
             fail("vkEndCommandBuffer", result);
             return;
         }
-
-        const VkCommandBufferSubmitInfo commands{
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-            .commandBuffer = m_Frame->Commands,
-        };
+        std::array<VkCommandBufferSubmitInfo, 2> commands{};
+        std::uint32_t commandCount = 0;
+        if (m_Frame->UploadsBegun)
+        {
+            if (const VkResult result = vk.vkEndCommandBuffer(m_Frame->Uploads); result != VK_SUCCESS)
+            {
+                fail("vkEndCommandBuffer", result);
+                return;
+            }
+            commands[commandCount++] = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = m_Frame->Uploads };
+        }
+        commands[commandCount++] = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = m_Frame->Commands };
         const VkSemaphoreSubmitInfo wait{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = m_Frame->Acquired,
@@ -995,8 +1186,8 @@ namespace blackout::render
             .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
             .waitSemaphoreInfoCount = imageIndex ? 1u : 0u,
             .pWaitSemaphoreInfos = imageIndex ? &wait : nullptr,
-            .commandBufferInfoCount = 1,
-            .pCommandBufferInfos = &commands,
+            .commandBufferInfoCount = commandCount,
+            .pCommandBufferInfos = commands.data(),
             .signalSemaphoreInfoCount = imageIndex ? 2u : 1u,
             .pSignalSemaphoreInfos = signals.data(),
         };

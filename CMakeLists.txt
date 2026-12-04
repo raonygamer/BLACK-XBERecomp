@@ -56,8 +56,13 @@ add_library(BlackoutCore STATIC
     src/dsound/DirectSound.cpp
     src/dsound/Streams.cpp
     src/nv2a/GPU.cpp
+    src/nv2a/GPUDraw.cpp
     src/nv2a/Kelvin.cpp
     src/nv2a/MethodDecoder.cpp
+    src/nv2a/PrimitiveAssembly.cpp
+    src/nv2a/ShaderCache.cpp
+    src/nv2a/TextureCache.cpp
+    src/nv2a/TextureFormat.cpp
     src/platform/AudioOutput.cpp
     src/platform/Gamepads.cpp
     src/platform/Paths.cpp
@@ -66,8 +71,13 @@ add_library(BlackoutCore STATIC
     src/render/RendererFactory.cpp
     src/render/null/NullRenderer.cpp
     src/render/vulkan/VulkanLoader.cpp
+    src/render/vulkan/VulkanDraw.cpp
     src/render/vulkan/VulkanRenderer.cpp
+    src/render/vulkan/VulkanResources.cpp
+    src/shader/nv2a/FragmentShaderTranslator.cpp
+    src/shader/nv2a/VertexShaderTranslator.cpp
     src/shader/spirv/SPIRVBuilder.cpp
+    src/shader/spirv/ShaderWriter.cpp
     src/xinput/XInput.cpp
 )
 target_include_directories(BlackoutCore PUBLIC src)
@@ -80,7 +90,7 @@ target_link_libraries(BlackoutCore PUBLIC bJIT::bJIT bKRNL::bKRNL SDL3::SDL3-sta
 
 if(NOT MSVC)
     # Vulkan structures are filled by name, leaving the rest zero, as they are meant to be.
-    set_source_files_properties(src/render/vulkan/VulkanRenderer.cpp PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
+    set_source_files_properties(src/render/vulkan/VulkanDraw.cpp src/render/vulkan/VulkanRenderer.cpp src/render/vulkan/VulkanResources.cpp PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
 endif()
 
 add_executable(Blackout src/Main.cpp)

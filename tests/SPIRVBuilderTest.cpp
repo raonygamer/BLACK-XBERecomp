@@ -1,14 +1,10 @@
 #include "Check.hpp"
+#include "SPIRVValidation.hpp"
 
 #include "shader/spirv/SPIRVBuilder.hpp"
 
 #include <array>
 #include <cstdint>
-#include <cstdlib>
-#include <filesystem>
-#include <format>
-#include <fstream>
-#include <string>
 #include <vector>
 
 namespace blackout::tests
@@ -17,25 +13,6 @@ namespace blackout::tests
     {
         using shader::SPIRVBuilder;
         using ID = SPIRVBuilder::ID;
-
-        // Checks a module with spirv-val where the build found one.
-        bool valid(const std::vector<std::uint32_t>& module, std::string_view name)
-        {
-#ifdef BLACKOUT_SPIRV_VAL
-            const std::filesystem::path path = std::filesystem::temp_directory_path() / std::format("blackout-test-{}.spv", name);
-            {
-                std::ofstream file(path, std::ios::binary);
-                file.write(reinterpret_cast<const char*>(module.data()), static_cast<std::streamsize>(module.size() * 4));
-            }
-            const std::string command = std::format("\"{}\" --target-env vulkan1.1 \"{}\"", BLACKOUT_SPIRV_VAL, path.string());
-            const bool passed = std::system(command.c_str()) == 0;
-            std::filesystem::remove(path);
-            return passed;
-#else
-            static_cast<void>(name);
-            return module.size() > 5 && module[0] == spv::MagicNumber;
-#endif
-        }
 
         // A vertex shader that scales its position by a constant and passes its color on.
         std::vector<std::uint32_t> vertexShader()

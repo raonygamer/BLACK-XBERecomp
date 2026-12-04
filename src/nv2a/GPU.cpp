@@ -8,6 +8,9 @@ namespace blackout::nv2a
 {
     namespace
     {
+        // The XDK binds the 3D class to subchannel 0.
+        constexpr std::uint32_t s_KelvinSubchannel = 0;
+
         // Every color format renders into 8-bit channels for now; R5G6B5 and the 1555
         // formats gain precision, B8 and G8B8 waste space.
         render::Format renderFormat(ColorFormat)
@@ -34,7 +37,9 @@ namespace blackout::nv2a
     }
 
     GPU::GPU(render::Renderer& renderer) :
-        m_Renderer(renderer)
+        m_Renderer(renderer),
+        m_Shaders(renderer),
+        m_Textures(renderer)
     {
     }
 
@@ -49,7 +54,82 @@ namespace blackout::nv2a
 
     DecodeResult GPU::execute(std::span<const std::uint32_t> words)
     {
-        return decodeMethods(words, m_Kelvin);
+        return decodeMethods(words, *this);
+    }
+
+    void GPU::method(std::uint32_t subchannel, std::uint32_t method, std::uint32_t value)
+    {
+        if (subchannel != s_KelvinSubchannel)
+        {
+            if (!m_ReportedSubchannel)
+            {
+                logLine("nv2a: methods of subchannel {} are ignored (method {:#06x})", subchannel, method);
+                m_ReportedSubchannel = true;
+            }
+            return;
+        }
+        if (m_Kelvin.store(method, value) == Kelvin::Effect::Vertex)
+        {
+            addImmediateVertex();
+            return;
+        }
+        switch (method)
+        {
+        case kelvin::SetBeginEnd:
+            if (value == 0)
+            {
+                endPrimitive();
+            }
+            else
+            {
+                beginPrimitive(static_cast<Primitive>(value));
+            }
+            break;
+        case kelvin::DrawArrays:
+            if (m_Primitive != Primitive::None && (m_Source == VertexSource::None || m_Source == VertexSource::Arrays))
+            {
+                m_Source = VertexSource::Arrays;
+                const std::uint32_t first = value & 0xFFFFFF;
+                const std::uint32_t count = (value >> 24) + 1;
+                // Consecutive ranges join.
+                if (!m_Ranges.empty() && m_Ranges.back().First + m_Ranges.back().Count == first)
+                {
+                    m_Ranges.back().Count += count;
+                }
+                else
+                {
+                    m_Ranges.push_back({ first, count });
+                }
+            }
+            break;
+        case kelvin::ArrayElement16:
+            if (m_Primitive != Primitive::None && (m_Source == VertexSource::None || m_Source == VertexSource::Arrays))
+            {
+                m_Source = VertexSource::Arrays;
+                m_Elements.push_back(value & 0xFFFF);
+                m_Elements.push_back(value >> 16);
+            }
+            break;
+        case kelvin::ArrayElement32:
+            if (m_Primitive != Primitive::None && (m_Source == VertexSource::None || m_Source == VertexSource::Arrays))
+            {
+                m_Source = VertexSource::Arrays;
+                m_Elements.push_back(value);
+            }
+            break;
+        case kelvin::InlineArray:
+            if (m_Primitive != Primitive::None && (m_Source == VertexSource::None || m_Source == VertexSource::Inline))
+            {
+                m_Source = VertexSource::Inline;
+                m_InlineWords.push_back(value);
+            }
+            break;
+        case kelvin::ClearSurface:
+            clearFromMethods();
+            break;
+        default:
+            break;
+        }
     }
 
     render::TargetHandle GPU::target(const TargetKey& key, render::Format format)
@@ -73,13 +153,28 @@ namespace blackout::nv2a
         return handle;
     }
 
+    const GPU::TargetKey* GPU::targetAt(bjit::Address address) const
+    {
+        for (const auto& [key, handle] : m_Targets)
+        {
+            if (key.Address == address && key.Format < 0x100 && handle)
+            {
+                return &key;
+            }
+        }
+        return nullptr;
+    }
+
     render::TargetHandle GPU::colorTarget(const ColorSurface& surface)
     {
         if (surface.Format == ColorFormat::None || !hasMemory(surface.Memory))
         {
             return {};
         }
-        const TargetKey key{ surface.Memory.Address, surface.Memory.Width, surface.Memory.Height, static_cast<std::uint32_t>(surface.Format) };
+        // Color formats all render into the same format, so the surface's format does not
+        // tell its targets apart: the title's color surface and the methods' view of it are
+        // one target.
+        const TargetKey key{ surface.Memory.Address, surface.Memory.Width, surface.Memory.Height, 0 };
         return target(key, renderFormat(surface.Format));
     }
 
@@ -131,6 +226,10 @@ namespace blackout::nv2a
         {
             return;
         }
+        m_PassGeneration++;
+        m_PassColor = color;
+        m_PassDepth = depth;
+        m_PassSize = size;
         m_Renderer.beginPass(color, depth, size, color && m_Color.Memory.Address == m_BackBuffer);
     }
 
@@ -158,8 +257,33 @@ namespace blackout::nv2a
         m_Renderer.clear(values);
     }
 
+    void GPU::clearFromMethods()
+    {
+        using namespace kelvin;
+        const std::uint32_t flags = m_Kelvin.value(ClearSurface);
+        const std::uint32_t zeta = m_Kelvin.value(SetZStencilClearValue);
+        const std::uint32_t horizontal = m_Kelvin.value(SetClearRectHorizontal);
+        const std::uint32_t vertical = m_Kelvin.value(SetClearRectVertical);
+        const bool wide = m_Zeta.Format != ZetaFormat::Z16;
+        const std::uint32_t left = horizontal & 0xFFFF;
+        const std::uint32_t top = vertical & 0xFFFF;
+        const std::uint32_t right = horizontal >> 16;
+        const std::uint32_t bottom = vertical >> 16;
+        clear({
+            .Color = (flags & 0xF0) != 0,
+            .Depth = (flags & 0x1) != 0,
+            .Stencil = (flags & 0x2) != 0 && wide,
+            .ColorValue = m_Kelvin.value(SetColorClearValue),
+            .DepthValue = wide ? static_cast<float>(zeta >> 8) / 16777215.0f : static_cast<float>(zeta & 0xFFFF) / 65535.0f,
+            .StencilValue = static_cast<std::uint8_t>(zeta & 0xFF),
+            // The maximum is inclusive.
+            .Area = { static_cast<std::int32_t>(left), static_cast<std::int32_t>(top), right >= left ? right - left + 1 : 0, bottom >= top ? bottom - top + 1 : 0 },
+        });
+    }
+
     void GPU::present(const ColorSurface& source)
     {
         m_Renderer.present(colorTarget(source), { source.Memory.Width, source.Memory.Height });
+        m_Textures.sweep(m_Renderer.frameIndex());
     }
 }

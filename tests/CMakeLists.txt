@@ -5,6 +5,9 @@ add_executable(BlackoutTests
     PresentationTest.cpp
     RendererTest.cpp
     SPIRVBuilderTest.cpp
+    SPIRVValidation.cpp
+    NV2ADrawTest.cpp
+    ShaderTranslatorTest.cpp
 )
 target_link_libraries(BlackoutTests PRIVATE BlackoutCore)
 target_compile_features(BlackoutTests PRIVATE cxx_std_23)

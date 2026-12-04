@@ -85,7 +85,25 @@ namespace blackout::d3d::layout
         // object while the title uses an FVF (D3DDevice_SetVertexShader 0x269721 and
         // 0x26975A to 0x2697AA).
         Address VertexShader;
-        std::array<std::uint8_t, 0x1A04 - 0x798> Unknown798;
+        std::array<std::uint8_t, 0x948 - 0x798> Unknown798;
+        // The render target's shape, which D3DDevice_SetRenderTarget keeps and the
+        // library's viewport, scissor and surface state read.
+        // The depth buffer's largest value as a float: 65535 for 16-bit formats, 16777215
+        // for 24-bit ones (the table at 0x26D4AC that 0x26A4F9 reaches).
+        float DepthScale;
+        // The depth buffer's pitch, which NV097_SET_SURFACE_PITCH takes in its high half
+        // (0x26A507, 0x26A5A7).
+        std::uint32_t DepthPitch;
+        std::array<std::uint8_t, 0x4> Unknown950;
+        // The render target's width and height in pixels, halved by multisampling
+        // (0x26F0A1); D3DDevice_SetScissors makes the surface clip of them (0x26B8E8).
+        std::uint32_t TargetWidth;
+        std::uint32_t TargetHeight;
+        // How many samples a pixel spans across and down (0x26F08F); D3DDevice_SetViewport
+        // scales the viewport by them (0x26AD01, 0x26AD55).
+        float SampleScaleX;
+        float SampleScaleY;
+        std::array<std::uint8_t, 0x1A04 - 0x964> Unknown964;
         // The surfaces D3DDevice_GetRenderTarget2 (0x26AA65) and
         // D3DDevice_GetDepthStencilSurface2 (0x26AAA5) return.
         Address RenderTarget;
@@ -127,6 +145,9 @@ namespace blackout::d3d::layout
     static_assert(offsetof(Device, Time) == 0x2C);
     static_assert(offsetof(Device, GPUTime) == 0x30);
     static_assert(offsetof(Device, VertexShader) == 0x794);
+    static_assert(offsetof(Device, DepthScale) == 0x948);
+    static_assert(offsetof(Device, TargetWidth) == 0x954);
+    static_assert(offsetof(Device, SampleScaleY) == 0x960);
     static_assert(offsetof(Device, RenderTarget) == 0x1A04);
     static_assert(offsetof(Device, DepthStencil) == 0x1A08);
     static_assert(offsetof(Device, BackBuffer) == 0x1A14);

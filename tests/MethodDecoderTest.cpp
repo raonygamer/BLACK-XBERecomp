@@ -73,9 +73,22 @@ namespace blackout::tests
             BLACKOUT_CHECK(result.Consumed == 2);
         });
 
+        // Hands decoded methods to Kelvin, as the GPU does.
+        struct KelvinSink final : nv2a::MethodSink
+        {
+            nv2a::Kelvin State;
+            int Vertices = 0;
+
+            void method(std::uint32_t, std::uint32_t method, std::uint32_t value) override
+            {
+                Vertices += State.store(method, value) == nv2a::Kelvin::Effect::Vertex;
+            }
+        };
+
         const TestCase s_Loads("Kelvin loads vertex programs and constants at their load slots", []
         {
-            nv2a::Kelvin kelvin;
+            KelvinSink sink;
+            const nv2a::Kelvin& kelvin = sink.State;
             std::vector<std::uint32_t> words = {
                 increasing(0, nv2a::kelvin::SetTransformProgramLoad, 1),
                 10,
@@ -96,13 +109,47 @@ namespace blackout::tests
             {
                 words.push_back(std::bit_cast<std::uint32_t>(value));
             }
-            const nv2a::DecodeResult result = nv2a::decodeMethods(words, kelvin);
+            const nv2a::DecodeResult result = nv2a::decodeMethods(words, sink);
             BLACKOUT_CHECK(result.Consumed == words.size());
             BLACKOUT_CHECK((kelvin.program()[10] == nv2a::Kelvin::Instruction{ 1, 2, 3, 4 }));
             BLACKOUT_CHECK((kelvin.program()[11] == nv2a::Kelvin::Instruction{ 5, 6, 7, 8 }));
-            BLACKOUT_CHECK((kelvin.constants()[96] == nv2a::Kelvin::Constant{ 1.0f, -2.0f, 0.5f, 4.0f }));
+            BLACKOUT_CHECK((kelvin.constants()[96] == nv2a::Kelvin::Vector{ 1.0f, -2.0f, 0.5f, 4.0f }));
             BLACKOUT_CHECK(kelvin.value(nv2a::kelvin::SetTransformConstantLoad) == 96);
-            BLACKOUT_CHECK(kelvin.programGeneration() == 2);
+        });
+
+        const TestCase s_FixedFunction("Kelvin keeps the fixed-function matrices and viewport among the constants", []
+        {
+            KelvinSink sink;
+            const nv2a::Kelvin& kelvin = sink.State;
+            std::vector<std::uint32_t> words = { increasing(0, nv2a::kelvin::SetModelViewMatrix + 64, 16) };
+            for (int i = 0; i < 16; i++)
+            {
+                words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(i)));
+            }
+            words.push_back(increasing(0, nv2a::kelvin::SetViewportOffset, 4));
+            for (const float value : { 320.0f, 240.0f, 0.0f, 0.0f })
+            {
+                words.push_back(std::bit_cast<std::uint32_t>(value));
+            }
+            nv2a::decodeMethods(words, sink);
+            // The second model view matrix, row by row, from constant 0x10.
+            BLACKOUT_CHECK((kelvin.constants()[0x10] == nv2a::Kelvin::Vector{ 0.0f, 1.0f, 2.0f, 3.0f }));
+            BLACKOUT_CHECK((kelvin.constants()[0x13] == nv2a::Kelvin::Vector{ 12.0f, 13.0f, 14.0f, 15.0f }));
+            BLACKOUT_CHECK((kelvin.constants()[nv2a::kelvin::ViewportOffsetRow] == nv2a::Kelvin::Vector{ 320.0f, 240.0f, 0.0f, 0.0f }));
+        });
+
+        const TestCase s_Immediate("Writing the inline position makes an immediate-mode vertex", []
+        {
+            KelvinSink sink;
+            std::vector<std::uint32_t> words = { increasing(0, nv2a::kelvin::SetVertexData4UB + 3 * 4, 1), 0xFF0000FF, increasing(0, nv2a::kelvin::SetVertexData4F, 4) };
+            for (const float value : { 1.0f, 2.0f, 3.0f, 1.0f })
+            {
+                words.push_back(std::bit_cast<std::uint32_t>(value));
+            }
+            nv2a::decodeMethods(words, sink);
+            BLACKOUT_CHECK(sink.Vertices == 1);
+            BLACKOUT_CHECK((sink.State.inlineAttributes()[3] == nv2a::Kelvin::Vector{ 1.0f, 0.0f, 0.0f, 1.0f }));
+            BLACKOUT_CHECK((sink.State.inlineAttributes()[0] == nv2a::Kelvin::Vector{ 1.0f, 2.0f, 3.0f, 1.0f }));
         });
     }
 }
