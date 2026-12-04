@@ -122,6 +122,10 @@ namespace blackout::d3d::layout
 
         static constexpr std::uint32_t TypeSurface = 0x00050000;
         static constexpr std::uint32_t DeviceReference = 0x00080000;
+        // Made by the library itself, as the device's frame buffers are: the library's own
+        // device initialization gives its depth buffer one reference and this flag, 0x1050001
+        // (0x272E07), so that it outlives the device setting another depth buffer.
+        static constexpr std::uint32_t CreatedByLibrary = 0x01000000;
     };
 
     static_assert(offsetof(Surface, Parent) == 0x14);

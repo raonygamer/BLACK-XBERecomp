@@ -117,6 +117,15 @@ namespace blackout::d3d
         device.RenderTarget = back;
         device.AutoDepth = depth;
         device.DepthStencil = depth;
+        // The render target and the depth buffer each hold a device reference, which
+        // D3DDevice_SetRenderTarget gives back when it sets others (0x26A4B6).
+        for (const bjit::Address bound : { back, depth })
+        {
+            if (bound)
+            {
+                bjit::store(bound, bjit::load<std::uint32_t>(bound) + layout::Surface::DeviceReference);
+            }
+        }
 
         m_GPU.setBackBuffer(colorSurface(back).Memory.Address);
         m_GPU.setSurfaces(colorSurface(back), zetaSurface(depth));
@@ -171,7 +180,7 @@ namespace blackout::d3d
             return 0;
         }
         const layout::Surface surface{
-            .Common = layout::Surface::TypeSurface | layout::Surface::DeviceReference,
+            .Common = layout::Surface::CreatedByLibrary | layout::Surface::TypeSurface | 1,
             .Data = data - s_PhysicalWindow,
             .Lock = 0,
             .Format = s_SurfaceFormatBits | static_cast<std::uint32_t>(linearFormat(format)) << 8,
