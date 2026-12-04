@@ -1,25 +1,24 @@
 # build
 /out/
 /build/
-/sdk/
 *.zip
 *.pdb
 *.exe
 *.obj
 *.o
 
-# recompiled code, derived from the game
-/generated/
-
 # user's own game files
 /assets/
 
+# code derived from the game, left over from the static recompiler
+/generated/
+
 # runtime files
 black.toml
+/vkd3d-proton.cache*
 /logs/
 /hdd/
 /CrashDumps/
-/vkd3d-proton.cache*
 
 # editors
 .vs/

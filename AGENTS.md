@@ -117,6 +117,17 @@ Track the processes each test starts, including launchers, workers, and child pr
 
 ## Blackout-specific requirements
 
+### Architecture
+
+Blackout runs BLACK by translating its code at run time with [bJIT](vendor/bJIT), a vendored submodule. The layers are:
+
+- bJIT: the CPU layer. It loads the XBE, translates and runs title code, and binds title-callable addresses to host functions. It is generic and knows nothing about BLACK or the Xbox kernel's behavior.
+- The Xbox kernel: the exports titles call, implemented on bJIT's API. It is generic to Xbox titles; where it lives is still being decided.
+- Blackout: owns both, hands the kernel to bJIT, and replaces BLACK-specific code such as the XDK's Direct3D and DirectSound libraries.
+
+The static recompiler and the modding Runtime are not part of this branch. They remain on the `xbev3` branch for reference.
+
+
 Blackout targets Direct3D. Its graphics and multimedia integration must respect the existing Direct3D architecture.
 
 VKD3D, DXVK, Wine, and Proton are external compatibility components. Their implementation details are not Blackout's responsibility.
