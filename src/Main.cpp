@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <print>
 #include <string_view>
 
@@ -33,6 +34,27 @@ namespace
         return "unknown";
     }
 
+    // Where the title's hard disk lives: the platform's per-user data folder.
+    std::filesystem::path defaultStorageRoot()
+    {
+#ifdef _WIN32
+        if (const char* appData = std::getenv("LOCALAPPDATA"))
+        {
+            return std::filesystem::path(appData) / "Blackout" / "Storage";
+        }
+#else
+        if (const char* dataHome = std::getenv("XDG_DATA_HOME"); dataHome && *dataHome)
+        {
+            return std::filesystem::path(dataHome) / "blackout" / "storage";
+        }
+        if (const char* home = std::getenv("HOME"))
+        {
+            return std::filesystem::path(home) / ".local" / "share" / "blackout" / "storage";
+        }
+#endif
+        return std::filesystem::current_path() / "storage";
+    }
+
     void printStop(const bjit::StopInfo& stop)
     {
         std::print("BLACK stopped: {}", reasonName(stop.Reason));
@@ -59,20 +81,42 @@ int main(int argc, char** argv)
         std::println("Blackout {} (bJIT {}, bKRNL {})", BLACKOUT_VERSION, bjit::version(), bkrnl::version());
         return EXIT_SUCCESS;
     }
-    if (argc != 2)
+    std::filesystem::path storageRoot = defaultStorageRoot();
+    const char* xbe = nullptr;
+    for (int i = 1; i < argc; i++)
     {
-        std::println(stderr, "usage: Blackout <path to BLACK's default.xbe>");
+        const std::string_view argument = argv[i];
+        if (argument == "--storage" && i + 1 < argc)
+        {
+            storageRoot = argv[++i];
+        }
+        else if (!xbe)
+        {
+            xbe = argv[i];
+        }
+        else
+        {
+            xbe = nullptr;
+            break;
+        }
+    }
+    if (!xbe)
+    {
+        std::println(stderr, "usage: Blackout [--storage <folder for the hard disk>] <path to BLACK's default.xbe>");
         return EXIT_FAILURE;
     }
     try
     {
         bjit::Recompiler recompiler;
-        if (auto loaded = recompiler.loadXBE(argv[1]); !loaded)
+        if (auto loaded = recompiler.loadXBE(xbe); !loaded)
         {
             std::println(stderr, "Blackout: {}", loaded.error().Message);
             return EXIT_FAILURE;
         }
-        auto kernel = bkrnl::Kernel::attach(recompiler);
+        bkrnl::KernelOptions options;
+        options.DiscRoot = std::filesystem::absolute(xbe).parent_path();
+        options.StorageRoot = std::move(storageRoot);
+        auto kernel = bkrnl::Kernel::attach(recompiler, std::move(options));
         if (!kernel)
         {
             std::println(stderr, "Blackout: {}", kernel.error().Message);
