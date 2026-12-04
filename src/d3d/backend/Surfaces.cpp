@@ -335,6 +335,11 @@ namespace gpu::d3d12
 
     void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z, uint32_t stencil)
     {
+        if (flags & s_ClearRepeatFrame)
+        {
+            m_RepeatFrame = true;
+            return;
+        }
         if (flags & s_ClearSceneHold)
         {
             m_HoldRequested = color != 0;

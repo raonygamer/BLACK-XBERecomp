@@ -642,7 +642,7 @@ namespace gpu::d3d12
         bool vsync = app::verticalSync();
         auto perf_swap = PerfClock::now();
         // a frame the display has no room for is dropped, the title keeps its own time
-        if (m_Display.acquire())
+        if (!std::exchange(m_RepeatFrame, false) && m_Display.acquire())
             m_Swap->Present(vsync ? 1 : 0, !vsync && m_Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         FramePerf.Swap += perfMs(perf_swap);
 

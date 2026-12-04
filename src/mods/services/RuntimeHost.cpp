@@ -11,6 +11,7 @@
 #include "mods/services/GameDisc.hpp"
 #include "mods/services/GuestInspection.hpp"
 #include "mods/services/ServiceRegistry.hpp"
+#include <blackout/FrameRepeat.hpp>
 #include <blackout/GamepadPrompts.hpp>
 #include <blackout/GamepadTransport.hpp>
 #include <blackout/RasterLayers.hpp>
@@ -132,6 +133,8 @@ namespace mods
             s_Services.publishHost(blackout::RasterViewsService, &s_Views);
             static constexpr blackout::SceneSnapshot s_Snapshot{ d3d::holdScene };
             s_Services.publishHost(blackout::SceneSnapshotService, &s_Snapshot);
+            static constexpr blackout::FrameRepeat s_Repeat{ d3d::repeatFrame };
+            s_Services.publishHost(blackout::FrameRepeatService, &s_Repeat);
             static constexpr blackout::GamepadTransport s_Gamepads{ controller::PortReader::read, controller::readActive, controller::describeDevice };
             s_Services.publishHost(blackout::GamepadTransportService, &s_Gamepads);
             static constexpr blackout::ActiveGamepad s_ActivePad{ controller::activeDevice };

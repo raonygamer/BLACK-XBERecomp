@@ -22,6 +22,7 @@ api->publishService("hud.layer.my-mod", &s_Layer);
 - The frame is 480 units high and `canvas.Width` units wide, so layouts follow the aspect ratio.
 - Tint is grey from 0 to 1. `text` adds a shadow, `plainText` does not, `measure(text, size)` returns a width.
 - The canvas is valid only during `draw`. Layers are drawn in service name order.
+- A layer that belongs to the game's own HUD, such as subtitles, goes under `hud.game.<your mod ID>` instead (Runtime 2.32.0). Those are drawn before the others and, while the pause menu is up, beneath it.
 
 ## Panels and tabbed menus
 

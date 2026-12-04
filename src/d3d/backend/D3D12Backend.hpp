@@ -337,6 +337,7 @@ namespace gpu::d3d12
         uint64_t m_SubstituteBytes{}; // copied this frame
         uint64_t m_VideoSerial{}, m_LastVideoPresent{};
         std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> m_BlitPsos;
+        bool m_RepeatFrame = false; // the frame being recorded is not to be shown
         bool m_HoldRequested = false, m_HoldOverlay = false, m_Holding = false;
         uint64_t m_HoldCanvasFrame = UINT64_MAX;
         ComPtr<ID3D12Resource> m_HeldScene;
