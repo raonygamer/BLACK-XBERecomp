@@ -2,7 +2,7 @@
 
 Blackout runs BLACK (2006, original Xbox) natively on PC by translating its code at run time with [bJIT](vendor/bJIT), on the Xbox kernel exports of [bKRNL](vendor/bKRNL).
 
-This is the `bjit` branch, a fresh start: the goal for now is to get the game running at all. The previous static recompiler, with its Direct3D 12 renderer and the modding Runtime, is on the `xbev3` branch.
+This is the `bjit` branch, a fresh start: the goal for now is to get the game running at all. The previous static recompiler, with its Direct3D 12 renderer and the modding Runtime, is on the `xbev3` branch. This branch runs natively on Windows and Linux, and renders with Vulkan.
 
 ## Building
 

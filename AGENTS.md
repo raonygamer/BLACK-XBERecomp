@@ -128,11 +128,15 @@ Blackout runs BLACK by translating its code at run time with [bJIT](vendor/bJIT)
 The static recompiler and the modding Runtime are not part of this branch. They remain on the `xbev3` branch for reference.
 
 
-Blackout targets Direct3D. Its graphics and multimedia integration must respect the existing Direct3D architecture.
+Blackout runs natively on Windows and Linux, and targets Vulkan on both. It has one renderer: do not add a second graphics API backend, such as Direct3D 12, or a rendering abstraction meant to host one, without explicit authorization. Its graphics and multimedia integration must respect the Vulkan architecture.
 
-VKD3D, DXVK, Wine, and Proton are external compatibility components. Their implementation details are not Blackout's responsibility.
+Graphics replace the XDK's Direct3D library at the function level, inside Blackout. Blackout does not emulate the NV2A: titles reach the GPU through the replaced functions, not through its registers. Translate NV2A vertex programs and pixel shader definitions into Blackout's own intermediate form, then into SPIR-V, when the title creates them, and cache the results; do not compile shaders on the frame's critical path.
 
-Do not introduce direct Vulkan integration, VKD3D-specific interoperability, or compatibility-layer-specific workarounds into Blackout without explicit authorization.
+Use Vulkan extensions through capability detection, with fallbacks where a feature is optional, such as ray tracing or an upscaler, rather than assuming one vendor's driver.
+
+Wine, Proton, VKD3D, and DXVK are not part of Blackout's platform. Do not depend on them, or add workarounds for them, without explicit authorization.
+
+xemu and Cxbx-Reloaded are GPL-2.0. Use them only as references for NV2A and XDK behaviour; do not copy their code.
 
 For multimedia decoding, prefer supported hardware decoding with GPU-resident resources. Where direct GPU resource integration is unavailable, use an efficient system-memory fallback. Fall back to the original game implementation only when replacement playback cannot reasonably be supported.
 
