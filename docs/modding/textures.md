@@ -97,7 +97,7 @@ for (std::uint32_t i = 0; i < catalog->count(); ++i)
 }
 ```
 
-Each entry is one distinct texture with every path it has on the disc, so work done once covers all its copies. `catalog->read(i, receiver, receive)` delivers its largest level as BGRA8. The first call reads the whole disc: call from a thread of your own. The [Texture Upscaler](https://github.com/raonygamer/blackout-mods/tree/main/packages/blackout-texture-upscaler) mod uses the catalog and `TextureFiles` together.
+Each entry is one distinct texture with every path it has on the disc, so work done once covers all its copies. `catalog->read(i, receiver, receive)` delivers its largest level as BGRA8. The first call reads the whole disc: call from a thread of your own. Before Runtime 2.29.0 the keys of paletted textures, every lightmap among them, matched nothing the game draws. The [Texture Upscaler](https://github.com/raonygamer/blackout-mods/tree/main/packages/blackout-texture-upscaler) mod uses the catalog and `TextureFiles` together.
 
 Pages the game builds while running are not on the disc, so they are not in the catalog. Menu and HUD art is stored on the disc as `TexturePage` atlases, and that is what you replace.
 

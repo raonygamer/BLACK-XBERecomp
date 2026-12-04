@@ -38,7 +38,11 @@ Class 9 (`0x171210`) also binds `GunReflectMap` but appears nowhere on the disc.
 
 ## Coverage
 
-2035 distinct textures: 1416 colour only, 349 lightmaps, 5 reflection images, 265 unused by any described material (interface, particle effects, sky backdrops, glass reflections). All 349 lightmaps carry `SB` in their names, but a few ordinary textures do too, so names are not used.
+2021 distinct textures: 1411 surface pictures, 348 lightmaps, 5 reflection images, 257 unused by any described material (interface, particle effects, sky backdrops, glass reflections). All 348 lightmaps carry `SB` in their names, but a few ordinary textures do too, so names are not used.
+
+## Palettes
+
+A paletted texture's header gives at `+0x14` the offset of a `D3DPalette` header, not of the colours: `Common`, whose top two bits hold the size code (256 colours, halved per step), then `Data`. Both offsets count from the texture header. The renderer takes the colours past the palette's size as zero, and texture keys hash all 256.
 
 ## Lightmaps
 
