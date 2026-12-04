@@ -7,6 +7,7 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <optional>
 #include <string_view>
 
 namespace blackout::render
@@ -96,7 +97,7 @@ namespace blackout::render
         }
     }
 
-    std::unique_ptr<VulkanRenderer> VulkanRenderer::create(std::string& failure)
+    std::unique_ptr<VulkanRenderer> VulkanRenderer::create(platform::Window* window, std::string& failure)
     {
         auto vulkan = VulkanLoader::load();
         if (!vulkan)
@@ -104,7 +105,7 @@ namespace blackout::render
             failure = "no Vulkan loader";
             return nullptr;
         }
-        std::unique_ptr<VulkanRenderer> renderer(new VulkanRenderer(std::move(vulkan)));
+        std::unique_ptr<VulkanRenderer> renderer(new VulkanRenderer(std::move(vulkan), window));
         if (!renderer->initialize(failure))
         {
             return nullptr;
@@ -112,8 +113,9 @@ namespace blackout::render
         return renderer;
     }
 
-    VulkanRenderer::VulkanRenderer(std::unique_ptr<VulkanLoader> vulkan) :
-        m_Vulkan(std::move(vulkan))
+    VulkanRenderer::VulkanRenderer(std::unique_ptr<VulkanLoader> vulkan, platform::Window* window) :
+        m_Vulkan(std::move(vulkan)),
+        m_Window(window)
     {
         m_Capabilities.Backend = BackendKind::Vulkan;
     }
@@ -124,6 +126,7 @@ namespace blackout::render
         if (m_Device)
         {
             vk.vkDeviceWaitIdle(m_Device);
+            destroySwapchain();
             for (auto& [handle, target] : m_Targets)
             {
                 destroyTargetResources(target);
@@ -138,12 +141,20 @@ namespace blackout::render
                 {
                     vk.vkDestroyCommandPool(m_Device, slot.Pool, nullptr);
                 }
+                if (slot.Acquired)
+                {
+                    vk.vkDestroySemaphore(m_Device, slot.Acquired, nullptr);
+                }
             }
             if (m_Timeline)
             {
                 vk.vkDestroySemaphore(m_Device, m_Timeline, nullptr);
             }
             vk.vkDestroyDevice(m_Device, nullptr);
+        }
+        if (m_Surface)
+        {
+            vk.vkDestroySurfaceKHR(m_Instance, m_Surface, nullptr);
         }
         if (m_Messenger)
         {
@@ -173,6 +184,15 @@ namespace blackout::render
 
         std::vector<const char*> layers;
         std::vector<const char*> extensions;
+        if (m_Window)
+        {
+            extensions = m_Window->vulkanInstanceExtensions();
+            if (extensions.empty())
+            {
+                logLine("vulkan: the window offers no surface extensions; rendering offscreen");
+                m_Window = nullptr;
+            }
+        }
         if (validationRequested())
         {
             std::uint32_t count = 0;
@@ -220,6 +240,17 @@ namespace blackout::render
             failure = "the Vulkan loader lacks instance functions";
             return false;
         }
+        if (m_Window)
+        {
+            if (vk.loadSurfaceFunctions(m_Instance))
+            {
+                m_Surface = m_Window->createVulkanSurface(m_Instance);
+            }
+            if (!m_Surface)
+            {
+                logLine("vulkan: no surface for the window; rendering offscreen");
+            }
+        }
         if (!layers.empty())
         {
             vk.loadDebugFunctions(m_Instance);
@@ -246,6 +277,7 @@ namespace blackout::render
         vk.vkEnumeratePhysicalDevices(m_Instance, &count, devices.data());
 
         int bestRank = -1;
+        bool bestPresents = false;
         for (VkPhysicalDevice device : devices)
         {
             VkPhysicalDeviceProperties properties;
@@ -258,20 +290,34 @@ namespace blackout::render
             vk.vkGetPhysicalDeviceQueueFamilyProperties(device, &familyCount, nullptr);
             std::vector<VkQueueFamilyProperties> families(familyCount);
             vk.vkGetPhysicalDeviceQueueFamilyProperties(device, &familyCount, families.data());
-            const auto graphics = std::ranges::find_if(families, [](const VkQueueFamilyProperties& family)
+            // A graphics queue that can present to the window, or else any graphics queue.
+            std::optional<std::uint32_t> family;
+            bool presents = false;
+            for (std::uint32_t i = 0; i < familyCount && !presents; i++)
             {
-                return (family.queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
-            });
-            if (graphics == families.end())
+                if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0)
+                {
+                    continue;
+                }
+                presents = deviceCanPresent(device, i);
+                if (presents || !family)
+                {
+                    family = i;
+                }
+            }
+            if (!family)
             {
                 continue;
             }
-            const int rank = deviceRank(properties.deviceType);
+            // Presenting outranks the kind of device: a window nothing reaches is worse
+            // than a slower GPU.
+            const int rank = deviceRank(properties.deviceType) + (presents ? 8 : 0);
             if (rank > bestRank)
             {
                 bestRank = rank;
+                bestPresents = presents;
                 m_PhysicalDevice = device;
-                m_QueueFamily = static_cast<std::uint32_t>(graphics - families.begin());
+                m_QueueFamily = *family;
                 m_Capabilities.DeviceName = properties.deviceName;
                 m_Capabilities.MaxTargetSize = properties.limits.maxImageDimension2D;
             }
@@ -282,7 +328,35 @@ namespace blackout::render
             return false;
         }
         vk.vkGetPhysicalDeviceMemoryProperties(m_PhysicalDevice, &m_MemoryProperties);
+        if (m_Surface && !bestPresents)
+        {
+            logLine("vulkan: {} cannot present to the window; rendering offscreen", m_Capabilities.DeviceName);
+            vk.vkDestroySurfaceKHR(m_Instance, m_Surface, nullptr);
+            m_Surface = VK_NULL_HANDLE;
+        }
         return true;
+    }
+
+    bool VulkanRenderer::deviceCanPresent(VkPhysicalDevice device, std::uint32_t family) const
+    {
+        const VulkanLoader& vk = *m_Vulkan;
+        if (!m_Surface)
+        {
+            return false;
+        }
+        VkBool32 supported = VK_FALSE;
+        if (vk.vkGetPhysicalDeviceSurfaceSupportKHR(device, family, m_Surface, &supported) != VK_SUCCESS || !supported)
+        {
+            return false;
+        }
+        std::uint32_t count = 0;
+        vk.vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> extensions(count);
+        vk.vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data());
+        return std::ranges::any_of(extensions, [](const VkExtensionProperties& extension)
+        {
+            return std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
+        });
     }
 
     bool VulkanRenderer::createDevice(std::string& failure)
@@ -311,11 +385,14 @@ namespace blackout::render
             .queueCount = 1,
             .pQueuePriorities = &priority,
         };
+        const char* const swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         const VkDeviceCreateInfo info{
             .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
             .pNext = &features,
             .queueCreateInfoCount = 1,
             .pQueueCreateInfos = &queue,
+            .enabledExtensionCount = m_Surface ? 1u : 0u,
+            .ppEnabledExtensionNames = m_Surface ? &swapchain : nullptr,
         };
         if (const VkResult result = vk.vkCreateDevice(m_PhysicalDevice, &info, nullptr, &m_Device); result != VK_SUCCESS)
         {
@@ -326,6 +403,12 @@ namespace blackout::render
         {
             failure = "the Vulkan driver lacks device functions";
             return false;
+        }
+        if (m_Surface && !vk.loadSwapchainFunctions(m_Device))
+        {
+            logLine("vulkan: the driver lacks swapchain functions; rendering offscreen");
+            vk.vkDestroySurfaceKHR(m_Instance, m_Surface, nullptr);
+            m_Surface = VK_NULL_HANDLE;
         }
         vk.vkGetDeviceQueue(m_Device, m_QueueFamily, 0, &m_Queue);
         return true;
@@ -366,6 +449,12 @@ namespace blackout::render
             if (vk.vkAllocateCommandBuffers(m_Device, &allocate, &slot.Commands) != VK_SUCCESS)
             {
                 failure = "allocating a command buffer failed";
+                return false;
+            }
+            const VkSemaphoreCreateInfo binary{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+            if (m_Surface && vk.vkCreateSemaphore(m_Device, &binary, nullptr, &slot.Acquired) != VK_SUCCESS)
+            {
+                failure = "creating a semaphore failed";
                 return false;
             }
         }
@@ -660,6 +749,174 @@ namespace blackout::render
         m_Vulkan->vkCmdEndRendering(m_Frame->Commands);
     }
 
+    bool VulkanRenderer::updateSwapchain()
+    {
+        const VulkanLoader& vk = *m_Vulkan;
+        const platform::PixelSize window = m_Window->pixelSize();
+        if (window.Width == 0 || window.Height == 0)
+        {
+            return false;
+        }
+        if (m_Swapchain && !m_SwapchainStale && window.Width == m_SwapchainExtent.width && window.Height == m_SwapchainExtent.height)
+        {
+            return true;
+        }
+        VkSurfaceCapabilitiesKHR capabilities;
+        if (vk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_PhysicalDevice, m_Surface, &capabilities) != VK_SUCCESS || (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0)
+        {
+            return false;
+        }
+        VkExtent2D extent = capabilities.currentExtent;
+        if (extent.width == std::numeric_limits<std::uint32_t>::max())
+        {
+            extent.width = std::clamp(window.Width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
+            extent.height = std::clamp(window.Height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
+        }
+        if (extent.width == 0 || extent.height == 0)
+        {
+            return false;
+        }
+        if (m_SwapchainFormat == VK_FORMAT_UNDEFINED)
+        {
+            std::uint32_t count = 0;
+            vk.vkGetPhysicalDeviceSurfaceFormatsKHR(m_PhysicalDevice, m_Surface, &count, nullptr);
+            std::vector<VkSurfaceFormatKHR> formats(count);
+            vk.vkGetPhysicalDeviceSurfaceFormatsKHR(m_PhysicalDevice, m_Surface, &count, formats.data());
+            // The title's image is already in display encoding, so a UNORM image shows
+            // it as the console would; both of these can be blitted to on every device.
+            for (const VkFormat wanted : { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM })
+            {
+                if (std::ranges::any_of(formats, [&](const VkSurfaceFormatKHR& format)
+                {
+                    return format.format == wanted && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+                }))
+                {
+                    m_SwapchainFormat = wanted;
+                    break;
+                }
+            }
+            if (m_SwapchainFormat == VK_FORMAT_UNDEFINED)
+            {
+                logLine("vulkan: the window offers no 8-bit UNORM format; rendering offscreen");
+                vk.vkDeviceWaitIdle(m_Device);
+                destroySwapchain();
+                vk.vkDestroySurfaceKHR(m_Instance, m_Surface, nullptr);
+                m_Surface = VK_NULL_HANDLE;
+                return false;
+            }
+        }
+
+        const VkSwapchainKHR old = m_Swapchain;
+        const std::uint32_t imageCount = capabilities.maxImageCount ? std::min(capabilities.minImageCount + 1, capabilities.maxImageCount) : capabilities.minImageCount + 1;
+        const VkSwapchainCreateInfoKHR info{
+            .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            .surface = m_Surface,
+            .minImageCount = imageCount,
+            .imageFormat = m_SwapchainFormat,
+            .imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            .imageExtent = extent,
+            .imageArrayLayers = 1,
+            .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .preTransform = capabilities.currentTransform,
+            .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+            // FIFO is the one mode every device has; it paces frames to the display.
+            .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+            .clipped = VK_TRUE,
+            .oldSwapchain = old,
+        };
+        // Recreating is rare: wait until nothing uses the old images or semaphores.
+        vk.vkDeviceWaitIdle(m_Device);
+        VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+        const VkResult result = vk.vkCreateSwapchainKHR(m_Device, &info, nullptr, &swapchain);
+        destroySwapchain();
+        if (result != VK_SUCCESS)
+        {
+            logLine("vulkan: vkCreateSwapchainKHR failed with {}", static_cast<int>(result));
+            return false;
+        }
+        m_Swapchain = swapchain;
+        m_SwapchainExtent = extent;
+        m_SwapchainStale = false;
+        std::uint32_t count = 0;
+        vk.vkGetSwapchainImagesKHR(m_Device, m_Swapchain, &count, nullptr);
+        std::vector<VkImage> images(count);
+        vk.vkGetSwapchainImagesKHR(m_Device, m_Swapchain, &count, images.data());
+        const VkSemaphoreCreateInfo binary{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+        for (const VkImage image : images)
+        {
+            SwapchainImage entry{ .Image = image };
+            vk.vkCreateSemaphore(m_Device, &binary, nullptr, &entry.Rendered);
+            m_SwapchainImages.push_back(entry);
+        }
+        return true;
+    }
+
+    void VulkanRenderer::destroySwapchain()
+    {
+        const VulkanLoader& vk = *m_Vulkan;
+        for (const SwapchainImage& image : m_SwapchainImages)
+        {
+            vk.vkDestroySemaphore(m_Device, image.Rendered, nullptr);
+        }
+        m_SwapchainImages.clear();
+        if (m_Swapchain)
+        {
+            vk.vkDestroySwapchainKHR(m_Device, m_Swapchain, nullptr);
+            m_Swapchain = VK_NULL_HANDLE;
+        }
+    }
+
+    void VulkanRenderer::recordPresentation(Target* source, const SwapchainImage& image)
+    {
+        const VulkanLoader& vk = *m_Vulkan;
+        VkCommandBuffer commands = m_Frame->Commands;
+        const VkImageSubresourceRange color{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        auto barrier = [&](VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+        {
+            const VkImageMemoryBarrier2 imageBarrier{
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                .srcStageMask = srcStage,
+                .srcAccessMask = srcAccess,
+                .dstStageMask = dstStage,
+                .dstAccessMask = dstAccess,
+                .oldLayout = from,
+                .newLayout = to,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = image.Image,
+                .subresourceRange = color,
+            };
+            const VkDependencyInfo dependency{ .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &imageBarrier };
+            vk.vkCmdPipelineBarrier2(commands, &dependency);
+        };
+        // The acquire semaphore is waited on at the transfer stage, which this barrier
+        // starts from.
+        barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        const VkClearColorValue black{};
+        vk.vkCmdClearColorImage(commands, image.Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &color);
+        if (source)
+        {
+            transition(*source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            // Fit the image inside the window, keeping its aspect, centered.
+            const Extent size = source->Description.Size;
+            const double scale = std::min(double(m_SwapchainExtent.width) / size.Width, double(m_SwapchainExtent.height) / size.Height);
+            const auto width = static_cast<std::int32_t>(size.Width * scale);
+            const auto height = static_cast<std::int32_t>(size.Height * scale);
+            const auto left = static_cast<std::int32_t>((m_SwapchainExtent.width - width) / 2);
+            const auto top = static_cast<std::int32_t>((m_SwapchainExtent.height - height) / 2);
+            const VkImageBlit region{
+                .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                .srcOffsets = { { 0, 0, 0 }, { static_cast<std::int32_t>(size.Width), static_cast<std::int32_t>(size.Height), 1 } },
+                .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                .dstOffsets = { { left, top, 0 }, { left + width, top + height, 1 } },
+            };
+            vk.vkCmdBlitImage(commands, source->Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image.Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
+        }
+        barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
+    }
+
     void VulkanRenderer::onPresent(const PresentInfo& present)
     {
         if (m_Lost || !m_Frame)
@@ -667,32 +924,81 @@ namespace blackout::render
             return;
         }
         const VulkanLoader& vk = *m_Vulkan;
-        // No surface to show it on yet: the source is left ready to be copied from.
+        Target* source = nullptr;
         if (const auto it = m_Targets.find(present.Source.Value); it != m_Targets.end())
         {
-            transition(it->second, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            source = &it->second;
+        }
+
+        // Acquire an image to present into, where there is a window to show it in.
+        std::optional<std::uint32_t> imageIndex;
+        if (m_Surface && updateSwapchain())
+        {
+            std::uint32_t index = 0;
+            const VkResult acquired = vk.vkAcquireNextImageKHR(m_Device, m_Swapchain, std::numeric_limits<std::uint64_t>::max(), m_Frame->Acquired, VK_NULL_HANDLE, &index);
+            if (acquired == VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR)
+            {
+                imageIndex = index;
+                m_SwapchainStale = acquired == VK_SUBOPTIMAL_KHR;
+            }
+            else if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
+            {
+                m_SwapchainStale = true;
+            }
+            else
+            {
+                fail("vkAcquireNextImageKHR", acquired);
+                return;
+            }
+        }
+        if (imageIndex)
+        {
+            recordPresentation(source, m_SwapchainImages[*imageIndex]);
+        }
+        else if (source)
+        {
+            // Nothing to show it on: leave it ready to be copied from.
+            transition(*source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         }
         if (const VkResult result = vk.vkEndCommandBuffer(m_Frame->Commands); result != VK_SUCCESS)
         {
             fail("vkEndCommandBuffer", result);
             return;
         }
+
         const VkCommandBufferSubmitInfo commands{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
             .commandBuffer = m_Frame->Commands,
         };
-        const VkSemaphoreSubmitInfo signal{
+        const VkSemaphoreSubmitInfo wait{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-            .semaphore = m_Timeline,
-            .value = m_Submitted + 1,
-            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .semaphore = m_Frame->Acquired,
+            .stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
         };
+        std::array<VkSemaphoreSubmitInfo, 2> signals{ {
+            {
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+                .semaphore = m_Timeline,
+                .value = m_Submitted + 1,
+                .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            },
+        } };
+        if (imageIndex)
+        {
+            signals[1] = {
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+                .semaphore = m_SwapchainImages[*imageIndex].Rendered,
+                .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            };
+        }
         const VkSubmitInfo2 submit{
             .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+            .waitSemaphoreInfoCount = imageIndex ? 1u : 0u,
+            .pWaitSemaphoreInfos = imageIndex ? &wait : nullptr,
             .commandBufferInfoCount = 1,
             .pCommandBufferInfos = &commands,
-            .signalSemaphoreInfoCount = 1,
-            .pSignalSemaphoreInfos = &signal,
+            .signalSemaphoreInfoCount = imageIndex ? 2u : 1u,
+            .pSignalSemaphoreInfos = signals.data(),
         };
         if (const VkResult result = vk.vkQueueSubmit2(m_Queue, 1, &submit, VK_NULL_HANDLE); result != VK_SUCCESS)
         {
@@ -701,5 +1007,26 @@ namespace blackout::render
         }
         m_Frame->Completion = ++m_Submitted;
         m_Frame = nullptr;
+
+        if (imageIndex)
+        {
+            const VkPresentInfoKHR info{
+                .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+                .waitSemaphoreCount = 1,
+                .pWaitSemaphores = &m_SwapchainImages[*imageIndex].Rendered,
+                .swapchainCount = 1,
+                .pSwapchains = &m_Swapchain,
+                .pImageIndices = &*imageIndex,
+            };
+            const VkResult presented = vk.vkQueuePresentKHR(m_Queue, &info);
+            if (presented == VK_SUBOPTIMAL_KHR || presented == VK_ERROR_OUT_OF_DATE_KHR)
+            {
+                m_SwapchainStale = true;
+            }
+            else if (presented != VK_SUCCESS)
+            {
+                fail("vkQueuePresentKHR", presented);
+            }
+        }
     }
 }

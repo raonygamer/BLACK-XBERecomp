@@ -8,16 +8,15 @@
 
 namespace blackout::render
 {
-    std::unique_ptr<Renderer> createRenderer()
+    std::unique_ptr<Renderer> createRenderer(platform::Window* window)
     {
         std::string failure;
-        if (auto vulkan = VulkanRenderer::create(failure))
+        if (auto vulkan = VulkanRenderer::create(window, failure))
         {
-            logLine("graphics: Vulkan on {}", vulkan->capabilities().DeviceName);
+            logLine("graphics: Vulkan on {}{}", vulkan->capabilities().DeviceName, vulkan->presents() ? "" : ", offscreen");
             return vulkan;
         }
         logLine("graphics: Vulkan is unavailable: {}", failure);
-        // The OpenGL backend comes with presentation, which it needs a window for.
         logLine("graphics: nothing will be drawn");
         return std::make_unique<NullRenderer>();
     }

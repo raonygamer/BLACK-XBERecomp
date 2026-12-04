@@ -29,6 +29,20 @@
     X(vkCreateDebugUtilsMessengerEXT)      \
     X(vkDestroyDebugUtilsMessengerEXT)
 
+// Present with a window: VK_KHR_surface and VK_KHR_swapchain.
+#define BLACKOUT_VULKAN_SURFACE_FUNCTIONS(X)     \
+    X(vkDestroySurfaceKHR)                       \
+    X(vkGetPhysicalDeviceSurfaceSupportKHR)      \
+    X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) \
+    X(vkGetPhysicalDeviceSurfaceFormatsKHR)
+
+#define BLACKOUT_VULKAN_SWAPCHAIN_FUNCTIONS(X) \
+    X(vkCreateSwapchainKHR)                    \
+    X(vkDestroySwapchainKHR)                   \
+    X(vkGetSwapchainImagesKHR)                 \
+    X(vkAcquireNextImageKHR)                   \
+    X(vkQueuePresentKHR)
+
 #define BLACKOUT_VULKAN_DEVICE_FUNCTIONS(X) \
     X(vkDestroyDevice)                      \
     X(vkGetDeviceQueue)                     \
@@ -54,7 +68,9 @@
     X(vkCmdPipelineBarrier2)                \
     X(vkCmdBeginRendering)                  \
     X(vkCmdEndRendering)                    \
-    X(vkCmdClearAttachments)
+    X(vkCmdClearAttachments)                \
+    X(vkCmdClearColorImage)                 \
+    X(vkCmdBlitImage)
 
 namespace blackout::render
 {
@@ -74,6 +90,8 @@ namespace blackout::render
         bool loadInstanceFunctions(VkInstance instance);
         void loadDebugFunctions(VkInstance instance);
         bool loadDeviceFunctions(VkDevice device);
+        bool loadSurfaceFunctions(VkInstance instance);
+        bool loadSwapchainFunctions(VkDevice device);
 
         PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
 #define BLACKOUT_VULKAN_MEMBER(name) PFN_##name name = nullptr;
@@ -81,6 +99,8 @@ namespace blackout::render
         BLACKOUT_VULKAN_INSTANCE_FUNCTIONS(BLACKOUT_VULKAN_MEMBER)
         BLACKOUT_VULKAN_DEBUG_FUNCTIONS(BLACKOUT_VULKAN_MEMBER)
         BLACKOUT_VULKAN_DEVICE_FUNCTIONS(BLACKOUT_VULKAN_MEMBER)
+        BLACKOUT_VULKAN_SURFACE_FUNCTIONS(BLACKOUT_VULKAN_MEMBER)
+        BLACKOUT_VULKAN_SWAPCHAIN_FUNCTIONS(BLACKOUT_VULKAN_MEMBER)
 #undef BLACKOUT_VULKAN_MEMBER
 
     private:

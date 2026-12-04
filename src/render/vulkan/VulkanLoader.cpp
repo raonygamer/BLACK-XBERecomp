@@ -104,4 +104,26 @@ namespace blackout::render
 #undef BLACKOUT_VULKAN_LOAD
         return complete;
     }
+
+    bool VulkanLoader::loadSurfaceFunctions(VkInstance instance)
+    {
+        bool complete = true;
+#define BLACKOUT_VULKAN_LOAD(name)                                               \
+    name = reinterpret_cast<PFN_##name>(vkGetInstanceProcAddr(instance, #name)); \
+    complete = complete && name;
+        BLACKOUT_VULKAN_SURFACE_FUNCTIONS(BLACKOUT_VULKAN_LOAD)
+#undef BLACKOUT_VULKAN_LOAD
+        return complete;
+    }
+
+    bool VulkanLoader::loadSwapchainFunctions(VkDevice device)
+    {
+        bool complete = true;
+#define BLACKOUT_VULKAN_LOAD(name)                                           \
+    name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name)); \
+    complete = complete && name;
+        BLACKOUT_VULKAN_SWAPCHAIN_FUNCTIONS(BLACKOUT_VULKAN_LOAD)
+#undef BLACKOUT_VULKAN_LOAD
+        return complete;
+    }
 }

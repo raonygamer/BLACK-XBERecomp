@@ -21,11 +21,23 @@ endforeach()
 add_subdirectory(vendor/bJIT EXCLUDE_FROM_ALL)
 add_subdirectory(vendor/bKRNL EXCLUDE_FROM_ALL)
 
-foreach(submodule Vulkan-Headers SPIRV-Headers)
+foreach(submodule Vulkan-Headers SPIRV-Headers SDL)
     if(NOT EXISTS "${PROJECT_SOURCE_DIR}/vendor/${submodule}/include")
         message(FATAL_ERROR "Missing vendor/${submodule}. Run: git submodule update --init")
     endif()
 endforeach()
+
+# SDL3, static, with the subsystems Blackout uses: the window and its events, audio, and
+# game controllers.
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+foreach(subsystem GPU RENDER CAMERA SENSOR POWER DIALOG TRAY HAPTIC)
+    set(SDL_${subsystem} OFF CACHE BOOL "" FORCE)
+endforeach()
+add_subdirectory(vendor/SDL EXCLUDE_FROM_ALL SYSTEM)
 
 enable_testing()
 
@@ -37,6 +49,7 @@ add_library(BlackoutCore STATIC
     src/nv2a/GPU.cpp
     src/nv2a/Kelvin.cpp
     src/nv2a/MethodDecoder.cpp
+    src/platform/Window.cpp
     src/render/Renderer.cpp
     src/render/RendererFactory.cpp
     src/render/null/NullRenderer.cpp
@@ -50,7 +63,7 @@ target_include_directories(BlackoutCore SYSTEM PUBLIC
     vendor/Vulkan-Headers/include
     vendor/SPIRV-Headers/include
 )
-target_link_libraries(BlackoutCore PUBLIC bJIT::bJIT bKRNL::bKRNL ${CMAKE_DL_LIBS})
+target_link_libraries(BlackoutCore PUBLIC bJIT::bJIT bKRNL::bKRNL SDL3::SDL3-static ${CMAKE_DL_LIBS})
 
 if(NOT MSVC)
     # Vulkan structures are filled by name, leaving the rest zero, as they are meant to be.

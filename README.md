@@ -13,7 +13,7 @@ cmake --build --preset linux-release
 ctest --preset linux-release
 ```
 
-Needs CMake 3.25, Ninja and GCC 14 or newer.
+Needs CMake 3.25, Ninja and GCC 14 or newer. SDL3 and the Khronos headers are submodules; on Linux, SDL3 needs the X11 or Wayland development headers to open a window. Vulkan needs a Vulkan 1.3 driver at run time, not the SDK.
 
 ## Running
 
@@ -21,10 +21,10 @@ Needs CMake 3.25, Ninja and GCC 14 or newer.
 out/build/linux-release/bin/Blackout <path to BLACK's default.xbe>
 ```
 
-Use your own copy of the game. It runs until it reaches something not implemented yet, currently a kernel export bKRNL lacks, and reports where it stopped.
+Use your own copy of the game. It opens a window, or renders offscreen where there is no display, and runs until it reaches something not implemented yet, currently DirectSound's hardware, and reports where it stopped. `--storage <folder>` puts the console's hard disk elsewhere than the user data folder. `BLACKOUT_VULKAN_VALIDATION=1` turns on the Vulkan validation layer where it is installed.
 
 ## License
 
-GPLv3, see [LICENSE](LICENSE). bJIT and bKRNL are MIT licensed.
+GPLv3, see [LICENSE](LICENSE). bJIT and bKRNL are MIT licensed, SDL3 is zlib licensed, and the Khronos headers are Apache-2.0 or MIT.
 
 Read [AGENTS.md](AGENTS.md) and [CONVENTIONS.md](CONVENTIONS.md) before contributing.

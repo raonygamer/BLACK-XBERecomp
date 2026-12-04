@@ -1,6 +1,7 @@
 add_executable(BlackoutTests
     Main.cpp
     MethodDecoderTest.cpp
+    PresentationTest.cpp
     RendererTest.cpp
     SPIRVBuilderTest.cpp
 )

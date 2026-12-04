@@ -1,5 +1,6 @@
 #include "d3d/Direct3D.hpp"
 #include "nv2a/GPU.hpp"
+#include "platform/Window.hpp"
 #include "render/RendererFactory.hpp"
 
 #include <bjit/Recompiler.hpp>
@@ -9,8 +10,10 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <optional>
 #include <print>
 #include <string_view>
+#include <thread>
 
 namespace
 {
@@ -117,7 +120,9 @@ int main(int argc, char** argv)
             std::println(stderr, "Blackout: {}", loaded.error().Message);
             return EXIT_FAILURE;
         }
-        const auto renderer = blackout::render::createRenderer();
+        // Twice the console's 640x480 to start with; the image scales to the window.
+        const auto window = blackout::platform::Window::create("Blackout", { 1280, 960 });
+        const auto renderer = blackout::render::createRenderer(window.get());
         blackout::nv2a::GPU gpu(*renderer);
         bkrnl::KernelOptions options;
         options.DiscRoot = std::filesystem::absolute(xbe).parent_path();
@@ -135,13 +140,32 @@ int main(int argc, char** argv)
             std::println(stderr, "Blackout: {}", started.error().Message);
             return EXIT_FAILURE;
         }
-        auto stop = recompiler.waitForStop();
-        if (!stop)
+        // The title runs on threads of its own; the main thread serves the window until the
+        // title stops or the user closes it.
+        std::optional<bjit::Result<bjit::StopInfo>> stop;
+        if (window)
         {
-            std::println(stderr, "Blackout: {}", stop.error().Message);
+            std::thread waiter([&]
+            {
+                stop = recompiler.waitForStop();
+                window->stop();
+            });
+            if (window->run())
+            {
+                recompiler.requestStop();
+            }
+            waiter.join();
+        }
+        else
+        {
+            stop = recompiler.waitForStop();
+        }
+        if (!*stop)
+        {
+            std::println(stderr, "Blackout: {}", stop->error().Message);
             return EXIT_FAILURE;
         }
-        printStop(*stop);
+        printStop(**stop);
     }
     catch (const std::exception& error)
     {
