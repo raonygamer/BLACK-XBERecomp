@@ -128,15 +128,19 @@ Blackout runs BLACK by translating its code at run time with [bJIT](vendor/bJIT)
 The static recompiler and the modding Runtime are not part of this branch. They remain on the `xbev3` branch for reference.
 
 
-Blackout runs natively on Windows and Linux, and targets Vulkan on both. It has one renderer: do not add a second graphics API backend, such as Direct3D 12, or a rendering abstraction meant to host one, without explicit authorization. Its graphics and multimedia integration must respect the Vulkan architecture.
+Blackout runs natively on Windows and Linux.
 
-Graphics replace the XDK's Direct3D library at the function level, inside Blackout. Blackout does not emulate the NV2A: titles reach the GPU through the replaced functions, not through its registers. Translate NV2A vertex programs and pixel shader definitions into Blackout's own intermediate form, then into SPIR-V, when the title creates them, and cache the results; do not compile shaders on the frame's critical path.
+Graphics replace the XDK's Direct3D library at the function level, inside Blackout. Underneath, an NV2A-style layer models what the console's GPU does with that state: vertex programs, register combiners, texture modes and formats, and fixed-function state. Blackout does not emulate the NV2A hardware: titles reach the GPU through the replaced functions, not through its registers or command buffer.
 
-Use Vulkan extensions through capability detection, with fallbacks where a feature is optional, such as ray tracing or an upscaler, rather than assuming one vendor's driver.
+The NV2A layer renders through a renderer abstraction with Vulkan and OpenGL backends, the one used chosen at run time by capability, falling back from Vulkan to OpenGL. Keep the abstraction free of either API, so that further backends can be added; adding one still needs explicit authorization. Feature work such as ray tracing or upscalers may target one backend, behind a capability the abstraction reports.
+
+Translate NV2A vertex programs, pixel shader definitions and fixed-function state into one portable shader form when the title creates them or first draws with them, never per draw, and cache the results in memory and on disk. Key the cache on what changes the generated code, not on constants. Compile off the frame's critical path, with a general fallback shader while a specialized one builds.
+
+Use backend features through capability detection, with fallbacks where a feature is optional, rather than assuming one vendor's driver.
 
 Wine, Proton, VKD3D, and DXVK are not part of Blackout's platform. Do not depend on them, or add workarounds for them, without explicit authorization.
 
-xemu and Cxbx-Reloaded are GPL-2.0. Use them only as references for NV2A and XDK behaviour; do not copy their code.
+xemu's NV2A code is GPL-2.0-or-3.0 or LGPL-2.0-or-later, which Blackout's GPLv3 can take: code adapted from it keeps its copyright and licence headers and credit, and stays in Blackout, never in bJIT or bKRNL, which are MIT. Cxbx-Reloaded is a reference for XDK behaviour.
 
 For multimedia decoding, prefer supported hardware decoding with GPU-resident resources. Where direct GPU resource integration is unavailable, use an efficient system-memory fallback. Fall back to the original game implementation only when replacement playback cannot reasonably be supported.
 
