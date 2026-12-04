@@ -1,4 +1,7 @@
-# Blackout
+# Blackout Legacy
+
+> [!IMPORTANT]
+> This is the original Blackout, built on Xbox XBE Recomp. It is incomplete, and it probably will never be completed: [Blackout](https://github.com/raonygamer/blackout) now does what it set out to do, faster, by translating the game at run time with [bJIT](https://github.com/raonygamer/bJIT) on the [bKRNL](https://github.com/raonygamer/bKRNL) Xbox kernel, natively on Windows and Linux. This repository stays for reference; the static recompiler and the modding Runtime are on its `xbev3` branch.
 
 Blackout is an unofficial PC recompilation of the original Xbox version of **BLACK** (2006). It uses Xbox XBE Recomp to translate the game code and Direct3D 12 for rendering. The build produces a Windows x64 executable. Linux players can run it through Proton. [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp)
 
