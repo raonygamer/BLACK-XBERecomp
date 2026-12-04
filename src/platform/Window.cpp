@@ -1,6 +1,7 @@
 #include "platform/Window.hpp"
 
 #include "Log.hpp"
+#include "platform/SDLSession.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -26,7 +27,7 @@ namespace blackout::platform
             {
                 SDL_DestroyWindow(window);
             }
-            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+            quitSubsystem(SDL_INIT_VIDEO);
             return nullptr;
         }
         std::unique_ptr<Window> result(new Window(window, stopEvent));
@@ -43,8 +44,7 @@ namespace blackout::platform
     Window::~Window()
     {
         SDL_DestroyWindow(m_Window);
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
-        SDL_Quit();
+        quitSubsystem(SDL_INIT_VIDEO);
     }
 
     std::vector<const char*> Window::vulkanInstanceExtensions() const

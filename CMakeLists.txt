@@ -43,12 +43,21 @@ enable_testing()
 
 # Everything but the entry point, so that the tests link the same code.
 add_library(BlackoutCore STATIC
+    src/apu/ADPCM.cpp
+    src/apu/Mixer.cpp
+    src/apu/Placement.cpp
+    src/apu/Reverb.cpp
+    src/apu/VoiceFilter.cpp
     src/d3d/Device.cpp
     src/d3d/Direct3D.cpp
     src/d3d/PushBuffer.cpp
+    src/dsound/Buffers.cpp
+    src/dsound/DirectSound.cpp
+    src/dsound/Streams.cpp
     src/nv2a/GPU.cpp
     src/nv2a/Kelvin.cpp
     src/nv2a/MethodDecoder.cpp
+    src/platform/AudioOutput.cpp
     src/platform/Window.cpp
     src/render/Renderer.cpp
     src/render/RendererFactory.cpp

@@ -21,7 +21,7 @@ Needs CMake 3.25, Ninja and GCC 14 or newer. SDL3 and the Khronos headers are su
 out/build/linux-release/bin/Blackout <path to BLACK's default.xbe>
 ```
 
-Use your own copy of the game. It opens a window, or renders offscreen where there is no display, and runs until it reaches something not implemented yet, currently DirectSound's hardware, and reports where it stopped. `--storage <folder>` puts the console's hard disk elsewhere than the user data folder. `BLACKOUT_VULKAN_VALIDATION=1` turns on the Vulkan validation layer where it is installed.
+Use your own copy of the game. It opens a window, or renders offscreen where there is no display, and runs until it reaches something not implemented yet, and reports where it stopped. It plays the title's sound on the default audio device. `--storage <folder>` puts the console's hard disk elsewhere than the user data folder. `BLACKOUT_VULKAN_VALIDATION=1` turns on the Vulkan validation layer where it is installed.
 
 ## License
 

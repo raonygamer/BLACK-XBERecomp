@@ -1,5 +1,8 @@
+#include "apu/Mixer.hpp"
 #include "d3d/Direct3D.hpp"
+#include "dsound/DirectSound.hpp"
 #include "nv2a/GPU.hpp"
+#include "platform/AudioOutput.hpp"
 #include "platform/Window.hpp"
 #include "render/RendererFactory.hpp"
 
@@ -124,7 +127,12 @@ int main(int argc, char** argv)
         const auto window = blackout::platform::Window::create("Blackout", { 1280, 960 });
         const auto renderer = blackout::render::createRenderer(window.get());
         blackout::nv2a::GPU gpu(*renderer);
+        // The output opens first: the console's audio setting reports its speakers.
+        blackout::apu::Mixer mixer;
+        const auto audio = blackout::platform::AudioOutput::open(mixer);
+        mixer.setSurround(audio->channels() >= blackout::apu::SpeakerCount);
         bkrnl::KernelOptions options;
+        options.Speakers = mixer.surround() ? bkrnl::SpeakerLayout::Surround : bkrnl::SpeakerLayout::Stereo;
         options.DiscRoot = std::filesystem::absolute(xbe).parent_path();
         options.StorageRoot = std::move(storageRoot);
         auto kernel = bkrnl::Kernel::attach(recompiler, std::move(options));
@@ -135,6 +143,7 @@ int main(int argc, char** argv)
         }
         // Declared after the kernel, so that it stops the title before the kernel goes.
         blackout::d3d::Direct3D direct3D(recompiler, *kernel, gpu);
+        blackout::dsound::DirectSound directSound(recompiler, *kernel, mixer);
         if (auto started = kernel->start(); !started)
         {
             std::println(stderr, "Blackout: {}", started.error().Message);
