@@ -67,7 +67,7 @@ Ranges accept exact versions, comparators, caret, tilde, wildcard, space-separat
 
 ## Source layout
 
-Small mods can live in `src/Mod.cpp`. As one grows, give each responsibility a class in a feature folder, such as `src/timer/Timer.hpp` and `Timer.cpp`, and keep `Mod.cpp` to the exported functions. The official mods follow [these C++ conventions](https://github.com/raonygamer/blackout/blob/main/CONVENTIONS.md).
+Small mods can live in `src/Mod.cpp`. As one grows, give each responsibility a class in a feature folder, such as `src/timer/Timer.hpp` and `Timer.cpp`, and keep `Mod.cpp` to the exported functions. The official mods follow [these C++ conventions](https://github.com/raonygamer/blackout-legacy/blob/main/CONVENTIONS.md).
 
 ---
 
