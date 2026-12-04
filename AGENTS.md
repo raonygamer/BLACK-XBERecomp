@@ -130,7 +130,7 @@ The static recompiler and the modding Runtime are not part of this branch. They 
 
 Blackout runs natively on Windows and Linux.
 
-Source folders follow the layers: `d3d/` replaces the XDK's Direct3D, `nv2a/` is the NV2A-style layer, `render/` is the renderer abstraction with a folder per backend, `shader/` builds shaders, `dsound/` replaces the XDK's DirectSound, `apu/` is the APU-style mixer it plays through, and `platform/` owns the window, its events, audio output, and later controllers. Each layer depends only on the ones below it.
+Source folders follow the layers: `d3d/` replaces the XDK's Direct3D, `nv2a/` is the NV2A-style layer, `render/` is the renderer abstraction with a folder per backend, `shader/` builds shaders, `dsound/` replaces the XDK's DirectSound, `apu/` is the APU-style mixer it plays through, `xinput/` replaces the XDK's XInput, and `platform/` owns the window, its events, audio output and game controllers. Each layer depends only on the ones below it.
 
 Graphics replace the XDK's Direct3D library at the function level, inside Blackout. Replace the library functions that reach the GPU's hardware (registers, the FIFO, fences, vertical blank, display) and those that decide what is rendered where (device creation, render targets, clears, draws, presentation, resources and shaders); leave the rest as the title's own code. Name each replaced function in `d3d/Symbols.hpp` with its calling convention and the code that shows what it is.
 
@@ -139,6 +139,8 @@ Underneath, an NV2A-style layer models what the console's GPU does with that sta
 The NV2A layer renders through a renderer abstraction with Vulkan and OpenGL backends, the one used chosen at run time by capability, falling back from Vulkan to OpenGL, and to no rendering where neither is available, so that the title still runs. Keep the abstraction free of either API, so that further backends can be added; adding one still needs explicit authorization. Feature work such as ray tracing or upscalers may target one backend, behind a capability the abstraction reports, and hooks into frames through the abstraction's pass observers, not into a backend's internals.
 
 Audio replaces the XDK's DirectSound library at the function level, every entry the title reaches, so none of the library's own code runs. Name each in `dsound/Symbols.hpp`. Buffers and streams are mixer voices that read their samples from title memory as they play; the mixer models the console's voice processor, mix bins and the DSP effects the title relies on, and mixes on the audio output's own thread. Stream callbacks run on the title's thread in DirectSoundDoWork, as the library runs them. Without an audio device, the output still pulls the mix at the same pace, so that the title's streams advance.
+
+Controllers replace the XDK's XInput library the same way, every entry the title reaches, so none of its USB stack runs. Name each in `xinput/Symbols.hpp`. The library's device tables in title memory are kept as the library keeps them, and the platform's game controllers stand on the console's ports as its controller.
 
 The window, input events, audio output and game controllers come from SDL3, vendored and linked statically, behind `platform/`. Nothing outside `platform/` includes SDL. The main thread runs the window's event loop; the title runs on its own threads, and its render thread presents. Without a display, Blackout runs offscreen.
 

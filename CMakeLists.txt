@@ -59,6 +59,7 @@ add_library(BlackoutCore STATIC
     src/nv2a/Kelvin.cpp
     src/nv2a/MethodDecoder.cpp
     src/platform/AudioOutput.cpp
+    src/platform/Gamepads.cpp
     src/platform/Paths.cpp
     src/platform/Window.cpp
     src/render/Renderer.cpp
@@ -67,6 +68,7 @@ add_library(BlackoutCore STATIC
     src/render/vulkan/VulkanLoader.cpp
     src/render/vulkan/VulkanRenderer.cpp
     src/shader/spirv/SPIRVBuilder.cpp
+    src/xinput/XInput.cpp
 )
 target_include_directories(BlackoutCore PUBLIC src)
 # The Khronos headers only; the Vulkan loader is opened at run time.

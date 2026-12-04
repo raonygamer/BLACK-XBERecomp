@@ -3,9 +3,11 @@
 #include "dsound/DirectSound.hpp"
 #include "nv2a/GPU.hpp"
 #include "platform/AudioOutput.hpp"
+#include "platform/Gamepads.hpp"
 #include "platform/Paths.hpp"
 #include "platform/Window.hpp"
 #include "render/RendererFactory.hpp"
+#include "xinput/XInput.hpp"
 
 #include <bjit/Recompiler.hpp>
 #include <bkrnl/Kernel.hpp>
@@ -132,6 +134,8 @@ int main(int argc, char** argv)
         blackout::apu::Mixer mixer;
         const auto audio = blackout::platform::AudioOutput::open(mixer);
         mixer.setSurround(audio->channels() >= blackout::apu::SpeakerCount);
+        // Opened on the main thread, whose event loop keeps the controllers current.
+        const auto gamepads = blackout::platform::Gamepads::open();
         bkrnl::KernelOptions options;
         options.Speakers = mixer.surround() ? bkrnl::SpeakerLayout::Surround : bkrnl::SpeakerLayout::Stereo;
         options.DiscRoot = std::filesystem::absolute(xbe).parent_path();
@@ -145,6 +149,7 @@ int main(int argc, char** argv)
         // Declared after the kernel, so that it stops the title before the kernel goes.
         blackout::d3d::Direct3D direct3D(recompiler, *kernel, gpu);
         blackout::dsound::DirectSound directSound(recompiler, *kernel, mixer);
+        blackout::xinput::XInput xinput(recompiler, *kernel, gamepads.get());
         if (auto started = kernel->start(); !started)
         {
             std::println(stderr, "Blackout: {}", started.error().Message);
