@@ -46,6 +46,43 @@ Out trace(float4 position : SV_Position) {
         constexpr DXGI_FORMAT s_DepthCopy = DXGI_FORMAT_R32_FLOAT, s_Motion = DXGI_FORMAT_R16G16_FLOAT;
         constexpr D3D12_RESOURCE_STATES s_Readable = D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
+        // A draw's triangles as they were streamed out, this frame's and the last's, written where they are the surface
+        // seen: motion of the vertices' own, whatever moved them
+        const char* s_ObjectHLSL = R"(
+cbuffer Object : register(b2) { float2 size; float nearPlane; float spare; };
+#ifdef MS
+Texture2DMS<float> depth : register(t0);
+float stored(int2 pixel) { return depth.Load(pixel, 0); }
+#else
+Texture2D<float> depth : register(t0);
+float stored(int2 pixel) { return depth.Load(int3(pixel, 0)); }
+#endif
+struct In { float4 now : POSITION0; float4 before : POSITION1; };
+struct V { float4 position : SV_Position; float4 now : TEXCOORD0; float4 before : TEXCOORD1; };
+V vs(In i) {
+    V v;
+    v.position = i.now; v.now = i.now; v.before = i.before;
+    return v;
+}
+float2 ps(V v) : SV_Target0 {
+    float z = v.position.z;
+    if (nearPlane > 0) {
+        // under the plane the draw wrote its own depth, as its pixel shader does
+        const float share = 1.0 / 4096;
+        z = v.position.w < nearPlane ? share * v.position.w / nearPlane : share + (1 - share) * z;
+    }
+    // a multisampled sample stands up to a pixel from the centre
+    const float slack = abs(ddx(z)) + abs(ddy(z)) + 4.0 / 16777215;
+    if (v.before.w <= 0 || abs(stored(int2(v.position.xy)) - z) > slack)
+        discard;
+    const float2 motion = (v.before.xy / v.before.w - v.now.xy / v.now.w) * float2(0.5, -0.5) * size;
+    // further than a quarter of the picture is another surface's past
+    if (dot(motion, motion) > size.x * size.x / 16)
+        discard;
+    return motion;
+}
+)";
+
     } // namespace
 
     struct D3D12Backend::MotionConstants
@@ -71,6 +108,7 @@ Out trace(float4 position : SV_Position) {
 
     void D3D12Backend::releaseUpscaling()
     {
+        m_ObjectMotion.release(currentFrame().Garbage);
         for (Target* image : { &m_WorldDepth, &m_FinalDepth, &m_Motion, &m_Upscaled })
         {
             if (!image->res)
@@ -166,6 +204,65 @@ Out trace(float4 position : SV_Position) {
         MotionConstants constants{ {}, { view.TopLeftX, view.TopLeftY, view.Width, view.Height }, { view.MinDepth, view.MaxDepth }, { plan.JitterX, plan.JitterY }, weapon ? 1.f : 0.f };
         std::ranges::copy(m_TemporalView.reprojection(), constants.Reprojection);
         m_World.Traced = motionPass("trace", std::array{ &m_Motion, &m_FinalDepth }, &constants);
+        if (m_World.Traced && !m_TemporalView.reset())
+            traceObjects();
+    }
+
+    void D3D12Backend::traceObjects()
+    {
+        const auto pairs = m_ObjectMotion.pairs(*m_Cl.Get(), m_Presents);
+        if (pairs.empty())
+            return;
+        auto& depth = *m_World.Depth;
+        const bool ms = sampleCount(depth) > 1;
+        auto& pipeline = m_ObjectPipelines[ms];
+        if (!pipeline)
+        {
+            const std::string source = std::string(ms ? "#define MS\n" : "") + s_ObjectHLSL;
+            std::uint64_t hash;
+            ID3DBlob* vs = compile(source, "vs", "vs_5_0", hash);
+            ID3DBlob* ps = compile(source, "ps", "ps_5_0", hash);
+            if (!vs || !ps)
+                return;
+            static constexpr D3D12_INPUT_ELEMENT_DESC s_Positions[]{
+                { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "POSITION", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
+            };
+            auto description = fullScreenPipelineDesc(vs, ps, s_Motion);
+            description.InputLayout = { s_Positions, UINT(std::size(s_Positions)) };
+            description.RasterizerState.DepthClipEnable = FALSE;
+            if (FAILED(m_Dev->CreateGraphicsPipelineState(&description, IID_PPV_ARGS(&pipeline))))
+                return;
+        }
+        // the camera's motion pass left the depth readable
+        transition(depth.res.Get(), depth.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        const auto slot = allocSRVSlots(4);
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{ DXGI_FORMAT_R24_UNORM_X8_TYPELESS, ms ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D,
+                                              D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING };
+        if (!ms)
+            view.Texture2D.MipLevels = 1;
+        m_Dev->CreateShaderResourceView(depth.res.Get(), &view, cpu(m_SRVHeap.Get(), slot, m_SRVInc));
+        for (std::uint32_t i = 1; i < 4; ++i) m_Dev->CreateShaderResourceView(nullptr, &view, cpu(m_SRVHeap.Get(), slot + i, m_SRVInc));
+        transition(m_Motion.res.Get(), m_Motion.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        const auto target = targetView(m_Motion);
+        m_Cl->OMSetRenderTargets(1, &target, FALSE, nullptr);
+        // drawn over the picture as it was jittered
+        const auto& plan = m_TemporalView.plan();
+        const D3D12_VIEWPORT viewport{ plan.JitterX, plan.JitterY, float(m_Motion.w), float(m_Motion.h), 0, 1 };
+        m_Cl->RSSetViewports(1, &viewport);
+        m_Cl->SetGraphicsRootDescriptorTable(2, gpu(m_SRVHeap.Get(), slot, m_SRVInc));
+        m_Cl->SetPipelineState(pipeline.Get());
+        m_Cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        for (const auto& pair : pairs)
+        {
+            const float constants[4]{ float(m_Motion.w), float(m_Motion.h), pair.NearPlane, 0 };
+            m_Cl->SetGraphicsRoot32BitConstants(4, 4, constants, 0);
+            const D3D12_VERTEX_BUFFER_VIEW buffers[]{ pair.Current, pair.Previous };
+            m_Cl->IASetVertexBuffers(0, 2, buffers);
+            m_Cl->RSSetScissorRects(1, &pair.Scissor);
+            m_Cl->DrawInstanced(pair.Vertices, 1, 0, 0);
+        }
+        m_BoundRt = m_BoundDs = nullptr;
     }
 
     bool D3D12Backend::recordUpscaler(Target& colour, ID3D12Resource* source, D3D12_RESOURCE_STATES& state)

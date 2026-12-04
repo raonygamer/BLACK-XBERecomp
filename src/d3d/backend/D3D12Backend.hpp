@@ -2,6 +2,7 @@
 #pragma once
 #include "d3d/backend/BackendTypes.hpp"
 #include "d3d/backend/DisplayQueue.hpp"
+#include "d3d/backend/ObjectMotion.hpp"
 #include "d3d/backend/TemporalView.hpp"
 
 namespace gpu::d3d12
@@ -156,6 +157,10 @@ namespace gpu::d3d12
         void setViewportScissor(const State& s, GuestExtent guest);
         void setBlendFactorStencilRef(const State& s);
         void drawGeometry(const Assembled& a);
+        void issueDraw(const Assembled& a); // with the geometry bound
+        // streams the world draw's positions out for the motion of what moves by itself
+        void captureMotion(const State& s, const Assembled& a, const DrawShaders& sh, const PSOKey& k);
+        ID3D12PipelineState* ensureCapturePipeline(PSOKey k, ID3DBlob* vs);
         void uploadVertexBuffers(const Assembled& a);
         // shaders by source hash: compile returns the bytecode and sets hash
         ID3DBlob* compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash);
@@ -209,6 +214,8 @@ namespace gpu::d3d12
         bool motionPass(const char* entry, std::span<Target* const> images, const MotionConstants* constants);
         void keepWorld(Target& colour, Target& depth, const D3D12_VIEWPORT& view);
         void traceMotion(bool weapon);
+        // over the camera's motion, that of every draw found in the frame before
+        void traceObjects();
         // the finished scene in the target replaced by the upscaled one, at window resolution
         void upscale(Target& target);
         bool recordUpscaler(Target& colour, ID3D12Resource* source, D3D12_RESOURCE_STATES& state);
@@ -218,6 +225,10 @@ namespace gpu::d3d12
         World m_World;
         Target m_WorldDepth, m_FinalDepth, m_Motion, m_Upscaled;
         std::unordered_map<std::uint32_t, ComPtr<ID3D12PipelineState>> m_MotionPipelines;
+        ObjectMotion m_ObjectMotion;
+        std::unordered_map<std::uint64_t, ComPtr<ID3D12PipelineState>> m_CapturePsos;
+        std::array<ComPtr<ID3D12PipelineState>, 2> m_ObjectPipelines; // by multisampled depth
+        D3D12_RECT m_DrawScissor{};
         bool m_Jittered{}; // the draw being recorded
         // what output and scene passes borrow, context the backend
         static bool allocatePass(void* context, std::uint64_t size, std::uint32_t alignment, blackout::FrameUpload& allocation);

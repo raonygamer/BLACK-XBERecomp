@@ -238,7 +238,8 @@ float3 gradeScene(float3 colour, float headroom) {
         params[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         rsd.NumParameters = UINT(std::size(params));
         rsd.pParameters = params;
-        rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+        // stream output keeps the world's clip positions for the upscalers' motion
+        rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT | D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT;
         ComPtr<ID3DBlob> rs;
         ComPtr<ID3DBlob> err;
         if (FAILED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &rs, &err)))

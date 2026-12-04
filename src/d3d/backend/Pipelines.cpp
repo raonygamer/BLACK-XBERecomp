@@ -367,7 +367,8 @@ float4 psmain(O i) : SV_Target {
     {
         d.pRootSignature = m_Root.Get();
         d.VS = { vs->GetBufferPointer(), vs->GetBufferSize() };
-        d.PS = { ps->GetBufferPointer(), ps->GetBufferSize() };
+        if (ps)
+            d.PS = { ps->GetBufferPointer(), ps->GetBufferSize() };
         auto& b = d.BlendState.RenderTarget[0];
         b.BlendEnable = k.Blend;
         b.SrcBlend = blend(k.Src, false);
@@ -409,6 +410,38 @@ float4 psmain(O i) : SV_Target {
         if (FAILED(m_Dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso))))
             LOGE("d3d12: pipeline creation failed");
         m_Psos[h] = pso;
+        return pso.Get();
+    }
+
+    // the draw's own vertex shader with its positions streamed out and nothing rasterized
+    ID3D12PipelineState* D3D12Backend::ensureCapturePipeline(PSOKey k, ID3DBlob* vs)
+    {
+        // what the stream does not depend on
+        k.Ps = 0;
+        k.Blend = k.Src = k.Dst = k.Op = k.Wmask = 0;
+        k.Zen = k.Zwrite = k.Zfunc = k.Sten = k.Sfunc = k.Smask = k.Swmask = k.Sfail = k.Szfail = k.Spass = 0;
+        k.Zbias = 0;
+        k.Zslope = 0;
+        k.Cull = k.Ccw = k.Fill = k.Unclipped = 0;
+        const uint64_t h = Hash(&k, sizeof(k));
+        const auto found = m_CapturePsos.find(h);
+        if (found != m_CapturePsos.end())
+            return found->second.Get();
+        D3D12_INPUT_ELEMENT_DESC el[16];
+        const uint32_t n = fillInputLayout(k, el);
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+        d.InputLayout = { el, n };
+        fillPipelineDesc(k, vs, nullptr, d);
+        d.DepthStencilState = {};
+        static constexpr D3D12_SO_DECLARATION_ENTRY s_Position{ 0, "SV_Position", 0, 0, 4, 0 };
+        static constexpr UINT s_Stride = ObjectMotion::PositionBytes;
+        d.StreamOutput = { &s_Position, 1, &s_Stride, 1, D3D12_SO_NO_RASTERIZED_STREAM };
+        ComPtr<ID3D12PipelineState> pso;
+        FramePerf.Psos++;
+        // without it the draw keeps the camera's motion
+        if (FAILED(m_Dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso))))
+            LOGE("d3d12: stream output pipeline creation failed");
+        m_CapturePsos[h] = pso;
         return pso.Get();
     }
 

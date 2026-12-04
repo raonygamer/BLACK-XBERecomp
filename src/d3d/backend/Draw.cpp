@@ -600,6 +600,7 @@ namespace gpu::d3d12
         D3D12_RECT rect{ std::clamp<LONG>(x0, 0, LONG(W)), std::clamp<LONG>(y0, 0, LONG(H)),
                          std::clamp<LONG>(x1, 0, LONG(W)), std::clamp<LONG>(y1, 0, LONG(H)) };
         m_Cl->RSSetScissorRects(1, &rect);
+        m_DrawScissor = rect;
     }
 
     // depth tested draws at the console's frame size before the scene is finished; screen space passes do
@@ -643,12 +644,42 @@ namespace gpu::d3d12
             std::memcpy(ib.CPU, a.index_src, ibytes);
             D3D12_INDEX_BUFFER_VIEW ibv{ ib.GPU, ibytes, a.index16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT };
             m_Cl->IASetIndexBuffer(&ibv);
+        }
+        issueDraw(a);
+    }
+
+    void D3D12Backend::issueDraw(const Assembled& a)
+    {
+        if (a.index_count)
             m_Cl->DrawIndexedInstanced(a.index_count, 1, 0, a.base_vertex, 0);
-        }
         else
-        {
             m_Cl->DrawInstanced(a.draw_count, 1, 0, 0);
-        }
+    }
+
+    void D3D12Backend::captureMotion(const State& s, const Assembled& a, const DrawShaders& sh, const PSOKey& k)
+    {
+        // what writes the world's depth before its motion is drawn, the weapon with it
+        if (!m_Jittered || m_World.Traced || a.pretransformed || a.topology != Topology::Triangles || !k.HasRt || !k.HasDs || !k.Zen || !k.Zwrite || k.Blend)
+            return;
+        const uint32_t count = a.index_count ? a.index_count : a.draw_count;
+        const uint32_t vertices = a.strip ? (count >= 3 ? (count - 2) * 3 : 0) : count - count % 3;
+        auto* pipeline = vertices ? ensureCapturePipeline(k, sh.VsCode) : nullptr;
+        if (!pipeline)
+            return;
+        // the shaders, the indices and the texture stay with a mesh while its vertices and constants move
+        uint64_t identity = Hash(&sh.Vkey, sizeof(sh.Vkey), uint64_t(vertices));
+        identity = Hash(&sh.Pkey, sizeof(sh.Pkey), identity);
+        TextureDesc d;
+        if (s.textures[0] && Describe(s.textures[0], d))
+            identity = Hash(&d.data, sizeof(d.data), identity);
+        if (a.index_count)
+            identity = Hash(a.index_src, a.index_count * (a.index16 ? 2 : 4), identity);
+        const ObjectMotion::Draw draw{ identity, vertices, m_DrawScissor, nearDepth(s) ? s.vsc[s_ViewportScaleRow][3] : 0.f, { s.vsc.front().data(), s.vsc.size() * s.vsc.front().size() } };
+        if (!m_ObjectMotion.capture(*m_Dev.Get(), *m_Cl.Get(), draw, m_Presents))
+            return;
+        m_Cl->SetPipelineState(pipeline);
+        issueDraw(a);
+        ObjectMotion::finish(*m_Cl.Get());
     }
 
     // Assemble, timed and counted
@@ -743,6 +774,7 @@ namespace gpu::d3d12
 
         // geometry
         drawGeometry(a);
+        captureMotion(s, a, sh, k);
         if (m_SceneEffect && m_DrawList != UINT32_MAX && !m_ForegroundTarget && m_DrawRt && m_DrawRt->gw == m_GuestW && m_DrawRt->gh == m_GuestH)
             m_ScenePending = true;
     }
