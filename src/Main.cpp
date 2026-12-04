@@ -1,3 +1,7 @@
+#include "d3d/Direct3D.hpp"
+#include "nv2a/GPU.hpp"
+#include "render/RendererFactory.hpp"
+
 #include <bjit/Recompiler.hpp>
 #include <bkrnl/Kernel.hpp>
 
@@ -113,6 +117,8 @@ int main(int argc, char** argv)
             std::println(stderr, "Blackout: {}", loaded.error().Message);
             return EXIT_FAILURE;
         }
+        const auto renderer = blackout::render::createRenderer();
+        blackout::nv2a::GPU gpu(*renderer);
         bkrnl::KernelOptions options;
         options.DiscRoot = std::filesystem::absolute(xbe).parent_path();
         options.StorageRoot = std::move(storageRoot);
@@ -122,6 +128,8 @@ int main(int argc, char** argv)
             std::println(stderr, "Blackout: {}", kernel.error().Message);
             return EXIT_FAILURE;
         }
+        // Declared after the kernel, so that it stops the title before the kernel goes.
+        blackout::d3d::Direct3D direct3D(recompiler, *kernel, gpu);
         if (auto started = kernel->start(); !started)
         {
             std::println(stderr, "Blackout: {}", started.error().Message);

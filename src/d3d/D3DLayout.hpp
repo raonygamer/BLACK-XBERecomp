@@ -1,0 +1,129 @@
+#pragma once
+
+#include <bjit/Memory.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+// Direct3D structures the title shares with its library, as XDK 5849 lays them out.
+namespace blackout::d3d::layout
+{
+    using bjit::Address;
+
+    // The library's settings for the device it creates.
+    struct Settings
+    {
+        // The push buffer's size; Direct3D_CreateDevice makes it 0x80000 when the title
+        // set none (0x26C629).
+        static constexpr Address PushBufferSize = 0x0027CEB4;
+        static constexpr std::uint32_t DefaultPushBufferSize = 0x80000;
+    };
+
+    // The library's static device, CDevice. Offsets are shown by BLACK's code at the
+    // addresses given; the rest of the device is padding until a replacement needs it.
+    struct Device
+    {
+        // The static device, and the D3D_pDevice global that points at it once created
+        // (Direct3D_CreateDevice 0x26C659 and 0x26C662).
+        static constexpr Address Instance = 0x00279B50;
+        static constexpr Address InstancePointer = 0x0027BFF8;
+        // Direct3D_CreateDevice clears 0x928 dwords on failure (0x26C69A).
+        static constexpr std::uint32_t Size = 0x24A0;
+        // The vertex shader object for FVF vertices (D3DDevice_SetVertexShader 0x26975A).
+        static constexpr Address FVFShader = 0x00279640;
+
+        // Where the next method goes; the inlined state calls write there and advance it
+        // (D3D_SetFence 0x26C927 to 0x26C989).
+        Address Push;
+        // Past it, they make space first (D3D_SetFence 0x26C929).
+        Address PushThreshold;
+        // Direct3D_CreateDevice ors BehaviorFlags & 0x10 into it (0x26C656 to 0x26C672).
+        std::uint32_t Flags;
+        std::array<std::uint8_t, 0x18> Unknown0C;
+        // The push buffer (D3D_MakeRequestedSpace 0x26CE4E and 0x26CE17).
+        Address PushBase;
+        Address PushLimit;
+        // The time of the last fence, which D3D_SetFence advances by two (0x26C9BF).
+        std::uint32_t Time;
+        // Points at the time the GPU has reached (D3D_BlockOnTime 0x26CC17).
+        Address GPUTime;
+        std::array<std::uint8_t, 0x794 - 0x34> Unknown34;
+        // The vertex shader in use: a handle's object, or the library's FVF shader
+        // object while the title uses an FVF (D3DDevice_SetVertexShader 0x269721 and
+        // 0x26975A to 0x2697AA).
+        Address VertexShader;
+        std::array<std::uint8_t, 0x1A04 - 0x798> Unknown798;
+        // The surfaces D3DDevice_GetRenderTarget2 (0x26AA65) and
+        // D3DDevice_GetDepthStencilSurface2 (0x26AAA5) return.
+        Address RenderTarget;
+        Address DepthStencil;
+        std::array<std::uint8_t, 0x8> Unknown1A0C;
+        // The back buffer and the front buffer (XDK 5849 D3DDevice_GetBackBuffer2).
+        Address BackBuffer;
+        Address FrontBuffer;
+        std::array<std::uint8_t, 0x4> Unknown1A1C;
+        // The depth buffer the device made for the title (XDK 5849 D3D_InitDefaultState).
+        Address AutoDepth;
+        std::array<std::uint8_t, Size - 0x1A24> Unknown1A24;
+    };
+
+    static_assert(offsetof(Device, PushBase) == 0x24);
+    static_assert(offsetof(Device, Time) == 0x2C);
+    static_assert(offsetof(Device, GPUTime) == 0x30);
+    static_assert(offsetof(Device, VertexShader) == 0x794);
+    static_assert(offsetof(Device, RenderTarget) == 0x1A04);
+    static_assert(offsetof(Device, DepthStencil) == 0x1A08);
+    static_assert(offsetof(Device, BackBuffer) == 0x1A14);
+    static_assert(offsetof(Device, FrontBuffer) == 0x1A18);
+    static_assert(offsetof(Device, AutoDepth) == 0x1A20);
+    static_assert(sizeof(Device) == Device::Size);
+
+    // D3DPRESENT_PARAMETERS. BLACK fills it at 0x2B610 before creating its device.
+    struct PresentParameters
+    {
+        std::uint32_t BackBufferWidth;
+        std::uint32_t BackBufferHeight;
+        std::uint32_t BackBufferFormat;
+        std::uint32_t BackBufferCount;
+        std::uint32_t MultiSampleType;
+        std::uint32_t SwapEffect;
+        Address DeviceWindow;
+        std::uint32_t Windowed;
+        std::uint32_t EnableAutoDepthStencil;
+        std::uint32_t AutoDepthStencilFormat;
+        std::uint32_t Flags;
+        std::uint32_t FullScreenRefreshRateInHz;
+        std::uint32_t FullScreenPresentationInterval;
+        std::array<Address, 3> BufferSurfaces;
+        Address DepthStencilSurface;
+    };
+
+    static_assert(offsetof(PresentParameters, EnableAutoDepthStencil) == 0x20);
+    static_assert(offsetof(PresentParameters, BufferSurfaces) == 0x34);
+    // BLACK copies 0x11 dwords of them (0x2B61E).
+    static_assert(sizeof(PresentParameters) == 0x44);
+
+    // D3DSurface: a D3DResource, then the pixel container's format and size, then the
+    // texture it belongs to.
+    struct Surface
+    {
+        // The title's references in bits 0 to 15, the type in 16 to 18, the device's own
+        // references in 19 to 22 (D3DDevice_GetRenderTarget2 0x26AA71 to 0x26AA91).
+        std::uint32_t Common;
+        // The physical address of the pixels.
+        std::uint32_t Data;
+        std::uint32_t Lock;
+        // NV2A texture format: DMA context, dimensions, D3DFORMAT in bits 8 to 15, levels.
+        std::uint32_t Format;
+        // Width - 1 in bits 0 to 11, height - 1 in 12 to 23, pitch / 64 - 1 in 24 to 31.
+        std::uint32_t Size;
+        Address Parent;
+
+        static constexpr std::uint32_t TypeSurface = 0x00050000;
+        static constexpr std::uint32_t DeviceReference = 0x00080000;
+    };
+
+    static_assert(offsetof(Surface, Parent) == 0x14);
+    static_assert(sizeof(Surface) == 0x18);
+}

@@ -21,20 +21,58 @@ endforeach()
 add_subdirectory(vendor/bJIT EXCLUDE_FROM_ALL)
 add_subdirectory(vendor/bKRNL EXCLUDE_FROM_ALL)
 
+foreach(submodule Vulkan-Headers SPIRV-Headers)
+    if(NOT EXISTS "${PROJECT_SOURCE_DIR}/vendor/${submodule}/include")
+        message(FATAL_ERROR "Missing vendor/${submodule}. Run: git submodule update --init")
+    endif()
+endforeach()
+
 enable_testing()
 
-add_executable(Blackout src/Main.cpp)
-target_compile_features(Blackout PRIVATE cxx_std_23)
-target_link_libraries(Blackout PRIVATE bJIT::bJIT bKRNL::bKRNL)
-target_compile_definitions(Blackout PRIVATE BLACKOUT_VERSION="${PROJECT_VERSION}")
-set_target_properties(Blackout PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
-if(MSVC)
-    target_compile_options(Blackout PRIVATE /W4 /permissive-)
-else()
-    target_compile_options(Blackout PRIVATE -Wall -Wextra -Wpedantic)
+# Everything but the entry point, so that the tests link the same code.
+add_library(BlackoutCore STATIC
+    src/d3d/Device.cpp
+    src/d3d/Direct3D.cpp
+    src/d3d/PushBuffer.cpp
+    src/nv2a/GPU.cpp
+    src/nv2a/Kelvin.cpp
+    src/nv2a/MethodDecoder.cpp
+    src/render/Renderer.cpp
+    src/render/RendererFactory.cpp
+    src/render/null/NullRenderer.cpp
+    src/render/vulkan/VulkanLoader.cpp
+    src/render/vulkan/VulkanRenderer.cpp
+    src/shader/spirv/SPIRVBuilder.cpp
+)
+target_include_directories(BlackoutCore PUBLIC src)
+# The Khronos headers only; the Vulkan loader is opened at run time.
+target_include_directories(BlackoutCore SYSTEM PUBLIC
+    vendor/Vulkan-Headers/include
+    vendor/SPIRV-Headers/include
+)
+target_link_libraries(BlackoutCore PUBLIC bJIT::bJIT bKRNL::bKRNL ${CMAKE_DL_LIBS})
+
+if(NOT MSVC)
+    # Vulkan structures are filled by name, leaving the rest zero, as they are meant to be.
+    set_source_files_properties(src/render/vulkan/VulkanRenderer.cpp PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
 endif()
 
+add_executable(Blackout src/Main.cpp)
+target_link_libraries(Blackout PRIVATE BlackoutCore)
+target_compile_definitions(Blackout PRIVATE BLACKOUT_VERSION="${PROJECT_VERSION}")
+
+foreach(target BlackoutCore Blackout)
+    target_compile_features(${target} PRIVATE cxx_std_23)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endforeach()
+
 add_test(NAME blackout-smoke COMMAND Blackout --version)
+add_subdirectory(tests)
 
 find_program(BLACKOUT_BASH NAMES bash)
 if(BLACKOUT_BASH)
