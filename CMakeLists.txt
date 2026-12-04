@@ -59,6 +59,7 @@ add_library(BlackoutCore STATIC
     src/nv2a/Kelvin.cpp
     src/nv2a/MethodDecoder.cpp
     src/platform/AudioOutput.cpp
+    src/platform/Paths.cpp
     src/platform/Window.cpp
     src/render/Renderer.cpp
     src/render/RendererFactory.cpp
@@ -83,6 +84,7 @@ endif()
 add_executable(Blackout src/Main.cpp)
 target_link_libraries(Blackout PRIVATE BlackoutCore)
 target_compile_definitions(Blackout PRIVATE BLACKOUT_VERSION="${PROJECT_VERSION}")
+set_target_properties(Blackout PROPERTIES OUTPUT_NAME blackout)
 
 foreach(target BlackoutCore Blackout)
     target_compile_features(${target} PRIVATE cxx_std_23)

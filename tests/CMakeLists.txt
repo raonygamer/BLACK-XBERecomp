@@ -8,7 +8,7 @@ add_executable(BlackoutTests
 )
 target_link_libraries(BlackoutTests PRIVATE BlackoutCore)
 target_compile_features(BlackoutTests PRIVATE cxx_std_23)
-set_target_properties(BlackoutTests PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+set_target_properties(BlackoutTests PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON OUTPUT_NAME blackout-tests)
 if(MSVC)
     target_compile_options(BlackoutTests PRIVATE /W4 /permissive-)
 else()

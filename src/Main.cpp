@@ -3,6 +3,7 @@
 #include "dsound/DirectSound.hpp"
 #include "nv2a/GPU.hpp"
 #include "platform/AudioOutput.hpp"
+#include "platform/Paths.hpp"
 #include "platform/Window.hpp"
 #include "render/RendererFactory.hpp"
 
@@ -92,7 +93,7 @@ int main(int argc, char** argv)
         return EXIT_SUCCESS;
     }
     std::filesystem::path storageRoot = defaultStorageRoot();
-    const char* xbe = nullptr;
+    std::filesystem::path xbe;
     for (int i = 1; i < argc; i++)
     {
         const std::string_view argument = argv[i];
@@ -100,20 +101,20 @@ int main(int argc, char** argv)
         {
             storageRoot = argv[++i];
         }
-        else if (!xbe)
+        else if (xbe.empty())
         {
             xbe = argv[i];
         }
         else
         {
-            xbe = nullptr;
-            break;
+            std::println(stderr, "usage: blackout [--storage <folder for the hard disk>] [path to BLACK's default.xbe]");
+            return EXIT_FAILURE;
         }
     }
-    if (!xbe)
+    // Without one, the game is the disc's files beside blackout.
+    if (xbe.empty())
     {
-        std::println(stderr, "usage: Blackout [--storage <folder for the hard disk>] <path to BLACK's default.xbe>");
-        return EXIT_FAILURE;
+        xbe = blackout::platform::executableDirectory() / "default.xbe";
     }
     try
     {
