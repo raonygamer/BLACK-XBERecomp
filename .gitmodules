@@ -1,3 +1,6 @@
 [submodule "vendor/bJIT"]
 	path = vendor/bJIT
 	url = ../bJIT.git
+[submodule "vendor/bKRNL"]
+	path = vendor/bKRNL
+	url = ../bKRNL.git
