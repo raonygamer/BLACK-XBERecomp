@@ -38,6 +38,16 @@ namespace blackout::d3d::layout
         static constexpr std::uint32_t DefaultPushBufferSize = 0x80000;
     };
 
+    // D3D__RenderState, the library's copy of each render state, which
+    // D3DDevice_SetRenderState writes (0x26E5FD, 0x26E622).
+    struct RenderState
+    {
+        static constexpr Address Base = 0x0027C008;
+        // D3DRS_PRESENTATIONINTERVAL, 0x7F: the device's initialization sets it from
+        // D3DPRESENT_PARAMETERS (0x27297F), and each swap reads it (0x276E40).
+        static constexpr Address PresentationInterval = Base + 0x7F * 4;
+    };
+
     // The library's static device, CDevice. Offsets are shown by BLACK's code at the
     // addresses given; the rest of the device is padding until a replacement needs it.
     struct Device

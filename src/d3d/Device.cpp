@@ -103,7 +103,7 @@ namespace blackout::d3d
         const auto depthFormat = static_cast<Format>(parameters.AutoDepthStencilFormat);
         const std::uint32_t width = parameters.BackBufferWidth ? parameters.BackBufferWidth : 640;
         const std::uint32_t height = parameters.BackBufferHeight ? parameters.BackBufferHeight : 480;
-        logLine("d3d: device {}x{}, format {:#x}, {} back buffers, multisample {:#x}, depth {:#x}, flags {:#x}", width, height, parameters.BackBufferFormat, parameters.BackBufferCount, parameters.MultiSampleType, parameters.EnableAutoDepthStencil ? parameters.AutoDepthStencilFormat : 0, parameters.Flags);
+        logLine("d3d: device {}x{}, format {:#x}, {} back buffers, multisample {:#x}, depth {:#x}, flags {:#x}, interval {:#x}", width, height, parameters.BackBufferFormat, parameters.BackBufferCount, parameters.MultiSampleType, parameters.EnableAutoDepthStencil ? parameters.AutoDepthStencilFormat : 0, parameters.Flags, parameters.FullScreenPresentationInterval);
         if (colorSurfaceFormat(backFormat) == nv2a::ColorFormat::None || (parameters.EnableAutoDepthStencil && zetaSurfaceFormat(depthFormat) == nv2a::ZetaFormat::None))
         {
             return s_InvalidCall;
@@ -160,8 +160,8 @@ namespace blackout::d3d
         m_GPU.setSurfaces(colorSurface(back), zetaSurface(depth));
         initializeEvents();
         // D3DPRESENT_INTERVAL_DEFAULT is one vertical blank.
-        m_VerticalBlanksPerFrame = verticalBlanksOf(parameters.FullScreenPresentationInterval);
-        logLine("d3d: presentation interval {:#x}, {} vertical blanks a frame", parameters.FullScreenPresentationInterval, m_VerticalBlanksPerFrame);
+        // The swaps read it from the render state, which the title may change.
+        bjit::store(layout::RenderState::PresentationInterval, parameters.FullScreenPresentationInterval);
         m_Created = true;
         m_VerticalBlank.startClock(VerticalBlank::ConsolePeriod);
         if (returnedDevice)
@@ -190,9 +190,10 @@ namespace blackout::d3d
 
     void Device::waitToSwap()
     {
-        if (m_Created && m_VerticalBlanksPerFrame)
+        const std::uint32_t blanks = m_Created ? verticalBlanksOf(bjit::load<std::uint32_t>(layout::RenderState::PresentationInterval)) : 0;
+        if (blanks)
         {
-            m_VerticalBlank.waitPast(m_ShownAt + m_VerticalBlanksPerFrame - 1);
+            m_VerticalBlank.waitPast(m_ShownAt + blanks - 1);
         }
     }
 

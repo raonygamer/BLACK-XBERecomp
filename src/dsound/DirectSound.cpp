@@ -228,6 +228,7 @@ namespace blackout::dsound
                     return;
                 }
                 std::memset(bjit::toPointer<void>(m_Device), 0, s_DeviceSize);
+                logLine("dsound: device created");
             }
             if (const Address out = frame.argument(1))
             {

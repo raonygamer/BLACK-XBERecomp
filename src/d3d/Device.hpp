@@ -67,8 +67,6 @@ namespace blackout::d3d
         bjit::Address m_GPUTime = 0;
         std::vector<bjit::Address> m_Surfaces;
         bool m_Created = false;
-        // Vertical blanks between frames shown, from D3DPRESENT_INTERVAL; 0 for none.
-        std::uint32_t m_VerticalBlanksPerFrame = 1;
         // The vertical blank the last frame was shown after.
         std::uint64_t m_ShownAt = 0;
         // Last, so that its clock stops before the rest goes.
