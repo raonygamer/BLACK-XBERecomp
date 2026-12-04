@@ -62,7 +62,6 @@ Publish one of these to record Direct3D 12 commands each frame. Both run on the 
 | Prefix | Header | When | Over |
 | --- | --- | --- | --- |
 | `render.scene.1.` | `<blackout/ScenePass.hpp>` | Over the world, before the first-person weapon and the interface | The scene's colour and depth, with the camera it was drawn with |
-| `render.preview.1.` | `<blackout/PreviewPass.hpp>` | Over a level view Runtime draws for the menus' window | The view's colour and depth as a scene pass finds them, and its opaque geometry on the GPU |
 | `render.output.1.` | `<blackout/OutputPass.hpp>` | Over the finished frame | The BGRA8 output |
 | `render.output.2.` | `<blackout/OutputPass.hpp>` | Over the finished frame, before `render.output.1.` | The BGRA8 output, whose descriptor is `Target` |
 | `render.upscale.1` | `<blackout/Upscaling.hpp>` | Once the scene is finished, before the interface | The scene at render size with its depth and motion, and an output at window size |
@@ -70,8 +69,6 @@ Publish one of these to record Direct3D 12 commands each frame. Both run on the 
 In play the game draws the weapon right after the opaque world, and a scene pass runs in between: the weapon is in neither image, and blended geometry and the few lists the game draws after the weapon follow the pass. When the game draws the weapon last, the pass runs after the whole world.
 
 A scene pass may find the images multisampled (`Samples`) and larger than the game's own resolution. The camera is the view and projection the world was drawn with, so a pass can turn a depth value back into a world position. Passes run in the order of their service names, at most once per presented frame, and not for views the game draws into smaller targets.
-
-The window beside DISPLAY and GRAPHICS shows the game's own world in the pause menu, where scene passes run as in play. Its other views, in the title menu and after NEXT VIEW, are drawn by Runtime from the disc, and only preview passes run over them. A preview pass gets a `SceneFrame` with the same conventions as a scene pass, RGBA8 colour and the game's depth format, cleared to `MaxDepth` where the sky shows, after every surface of the view is drawn. `Geometry` lends the view's opaque surfaces as a triangle list in a GPU buffer that can be built into an acceleration structure where it lies; it stays unchanged while `Revision` does. `Frame` skips a number when the view changes, so history kept across frames starts again. Keep a pass's resources apart from those of the scene pass: both can run in one frame. This needs Runtime 2.30.0.
 
 An output pass that draws into images of its own publishes under `blackout::TargetOutputPassPrefix` and binds `OutputFrame::Target` again before it composes over the output. Other frames do not carry that field. This needs Runtime 2.28.0 and a host of the same date; an older host never runs these passes.
 
