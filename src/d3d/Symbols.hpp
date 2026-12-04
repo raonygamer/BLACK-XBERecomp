@@ -31,4 +31,9 @@ namespace blackout::d3d::symbols
     // void stdcall (Time, Flags). Waits until the GPU's time at [[D3D_pDevice + 0x30]]
     // passes Time (0x26CC17 to 0x26CC2E, the wait loop at 0x26CD80).
     constexpr Address D3D_BlockOnTime = 0x0026CC10;
+
+    // DWORD stdcall (Flags), ret 4 at 0x277480. Shows the back buffer: pushes the flip
+    // (0x276E80) and hands it to the GPU miniport, which changes display mode through the
+    // GPU's registers (0x277130). Returns the swap count [D3D_pDevice + 0x2478] (0x277479).
+    constexpr Address D3DDevice_Swap = 0x002773A0;
 }

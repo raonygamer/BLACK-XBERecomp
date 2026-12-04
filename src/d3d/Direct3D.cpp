@@ -47,6 +47,14 @@ namespace blackout::d3d
         {
             m_Device.kickOff();
         });
+        // The wait for the display is outside the lock, so that other threads' calls go on.
+        m_Recompiler.bindFunction(symbols::D3DDevice_Swap, [this](CallFrame& frame)
+        {
+            m_Device.waitToSwap();
+            std::scoped_lock lock(m_Mutex);
+            frame.returns(m_Device.swap(frame.argument(0)));
+        }, CallingConvention::Stdcall, 1);
+        m_Bound.push_back(symbols::D3DDevice_Swap);
     }
 
     Direct3D::~Direct3D()

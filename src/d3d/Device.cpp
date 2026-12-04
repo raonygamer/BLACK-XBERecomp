@@ -3,6 +3,7 @@
 #include "Log.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 namespace blackout::d3d
@@ -22,6 +23,33 @@ namespace blackout::d3d
         // The GPU's time, and what the library keeps beside it.
         constexpr std::uint32_t s_GPUTimeBlock = 0x60;
         constexpr std::uint32_t s_PureDevice = 0x10; // D3DCREATE_PUREDEVICE
+
+        // D3DPRESENT_INTERVAL_ONE, TWO, THREE and FOUR are the bits 1, 2, 4 and 8, which
+        // D3DPRESENT_INTERVAL_IMMEDIATE, 0x80000000, may join: then a frame late for its
+        // vertical blank is shown at once, as a frame already past its blank is here. Default,
+        // 0, is one blank. Returns the vertical blanks between frames shown, 0 for none.
+        std::uint32_t verticalBlanksOf(std::uint32_t interval)
+        {
+            constexpr std::uint32_t immediate = 0x80000000;
+            switch (interval & ~immediate)
+            {
+            case 0:
+                return interval & immediate ? 0 : 1;
+            case 2:
+                return 2;
+            case 4:
+                return 3;
+            case 8:
+                return 4;
+            default:
+                return 1;
+            }
+        }
+
+        // D3DSWAP_DEFAULT is D3DSWAP_COPY | D3DSWAP_FINISH (0x2773CA); D3DSWAP_FINISH ends the
+        // frame and shows it (0x277415 to 0x27744B).
+        constexpr std::uint32_t s_SwapDefault = 0x5;
+        constexpr std::uint32_t s_SwapFinish = 0x4;
 
         struct SurfaceShape
         {
@@ -43,7 +71,8 @@ namespace blackout::d3d
     Device::Device(bkrnl::Kernel& kernel, nv2a::GPU& gpu) :
         m_Kernel(kernel),
         m_GPU(gpu),
-        m_Push(kernel, gpu)
+        m_Push(kernel, gpu),
+        m_VerticalBlank(kernel)
     {
     }
 
@@ -129,7 +158,12 @@ namespace blackout::d3d
 
         m_GPU.setBackBuffer(colorSurface(back).Memory.Address);
         m_GPU.setSurfaces(colorSurface(back), zetaSurface(depth));
+        initializeEvents();
+        // D3DPRESENT_INTERVAL_DEFAULT is one vertical blank.
+        m_VerticalBlanksPerFrame = verticalBlanksOf(parameters.FullScreenPresentationInterval);
+        logLine("d3d: presentation interval {:#x}, {} vertical blanks a frame", parameters.FullScreenPresentationInterval, m_VerticalBlanksPerFrame);
         m_Created = true;
+        m_VerticalBlank.startClock(VerticalBlank::ConsolePeriod);
         if (returnedDevice)
         {
             bjit::store<bjit::Address>(returnedDevice, layout::Device::Instance);
@@ -152,6 +186,35 @@ namespace blackout::d3d
     {
         m_Push.execute(state().Push);
         completeWork();
+    }
+
+    void Device::waitToSwap()
+    {
+        if (m_Created && m_VerticalBlanksPerFrame)
+        {
+            m_VerticalBlank.waitPast(m_ShownAt + m_VerticalBlanksPerFrame - 1);
+        }
+    }
+
+    std::uint32_t Device::swap(std::uint32_t flags)
+    {
+        layout::Device& device = state();
+        if (!flags)
+        {
+            flags = s_SwapDefault;
+        }
+        kickOff();
+        if (flags & s_SwapFinish)
+        {
+            // One back buffer, drawn into again once shown: the renderer has copied it by then.
+            m_GPU.present(colorSurface(device.BackBuffer));
+            device.SwapCount++;
+            device.FlipCount = device.SwapCount;
+            m_ShownAt = m_VerticalBlank.count();
+            // The state the frame's end pushed must be pushed again (0x277456).
+            bjit::store(layout::Device::DirtyFlags, bjit::load<std::uint32_t>(layout::Device::DirtyFlags) | layout::Device::DirtyAfterSwap);
+        }
+        return device.SwapCount;
     }
 
     void Device::completeWork() noexcept
@@ -197,6 +260,25 @@ namespace blackout::d3d
         const auto surface = bjit::load<layout::Surface>(header);
         m_Kernel.freeContiguous(surface.Data + s_PhysicalWindow);
         m_Kernel.freePool(header);
+    }
+
+    void Device::initializeEvents()
+    {
+        for (const std::size_t offset : { offsetof(layout::Device, VerticalBlankEvent), offsetof(layout::Device, MiniportEvent) })
+        {
+            const bjit::Address event = layout::Device::Instance + static_cast<bjit::Address>(offset);
+            // An empty wait list points at itself.
+            const bjit::Address list = event + offsetof(layout::KernelEvent, WaitListFlink);
+            bjit::store(event, layout::KernelEvent{
+                                   .Type = layout::KernelEvent::NotificationEvent,
+                                   .Absolute = 0,
+                                   .Size = sizeof(layout::KernelEvent) / 4,
+                                   .Inserted = 0,
+                                   .SignalState = 1,
+                                   .WaitListFlink = list,
+                                   .WaitListBlink = list,
+                               });
+        }
     }
 
     nv2a::ColorSurface Device::colorSurface(bjit::Address header) const

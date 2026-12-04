@@ -49,6 +49,7 @@ add_library(BlackoutCore STATIC
     src/apu/Reverb.cpp
     src/apu/VoiceFilter.cpp
     src/d3d/Device.cpp
+    src/d3d/VerticalBlank.cpp
     src/d3d/Direct3D.cpp
     src/d3d/PushBuffer.cpp
     src/dsound/Buffers.cpp

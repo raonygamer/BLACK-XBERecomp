@@ -11,6 +11,24 @@ namespace blackout::d3d::layout
 {
     using bjit::Address;
 
+    // A kernel dispatcher object's header, all a KEVENT is: a notification event (type 0)
+    // or a synchronization event (type 1), its size in dwords, its signal state, and the
+    // list of threads waiting on it.
+    struct KernelEvent
+    {
+        std::uint8_t Type;
+        std::uint8_t Absolute;
+        std::uint8_t Size;
+        std::uint8_t Inserted;
+        std::int32_t SignalState;
+        Address WaitListFlink;
+        Address WaitListBlink;
+
+        static constexpr std::uint8_t NotificationEvent = 0;
+    };
+
+    static_assert(sizeof(KernelEvent) == 0x10);
+
     // The library's settings for the device it creates.
     struct Settings
     {
@@ -32,6 +50,10 @@ namespace blackout::d3d::layout
         static constexpr std::uint32_t Size = 0x24A0;
         // The vertex shader object for FVF vertices (D3DDevice_SetVertexShader 0x26975A).
         static constexpr Address FVFShader = 0x00279640;
+        // State the library pushes again before the next draw, a bit for each kind; a
+        // finished swap marks these (D3DDevice_Swap 0x277456).
+        static constexpr Address DirtyFlags = 0x0027C000;
+        static constexpr std::uint32_t DirtyAfterSwap = 0x00FF1000;
 
         // Where the next method goes; the inlined state calls write there and advance it
         // (D3D_SetFence 0x26C927 to 0x26C989).
@@ -65,7 +87,30 @@ namespace blackout::d3d::layout
         std::array<std::uint8_t, 0x4> Unknown1A1C;
         // The depth buffer the device made for the title (XDK 5849 D3D_InitDefaultState).
         Address AutoDepth;
-        std::array<std::uint8_t, Size - 0x1A24> Unknown1A24;
+        std::array<std::uint8_t, 0x1DB8 - 0x1A24> Unknown1A24;
+
+        // The library's GPU miniport sits in the device at 0x1C28, its register base first
+        // (D3DDevice_Swap's mode change 0x277146). These are the fields its vertical blank
+        // interrupt keeps (0x273C40), which the title reads.
+
+        // Called on each vertical blank with a D3DVBLANKDATA (0x273D0E to 0x273D35); BLACK's
+        // D3DDevice_SetVerticalBlankCallback (0xC0FA0) is never called.
+        Address VerticalBlankCallback;
+        // Set on each vertical blank (0x273D08); D3DDevice_BlockUntilVerticalBlank (0xC0FB0)
+        // resets it and waits on it. A notification event, made signalled (0x272F87).
+        KernelEvent VerticalBlankEvent;
+        // The miniport's other event, made the same way (0x272F73).
+        KernelEvent MiniportEvent;
+        std::array<std::uint8_t, 0x1DE4 - 0x1DDC> Unknown1DDC;
+        // Swaps shown, which D3DVBLANKDATA reports (0x273D1E).
+        std::uint32_t FlipCount;
+        // Vertical blanks so far (0x273C66 to 0x273C73), which
+        // D3DDevice_GetDisplayFieldStatus returns (0x26B615).
+        std::uint32_t VerticalBlankCount;
+        std::array<std::uint8_t, 0x2478 - 0x1DEC> Unknown1DEC;
+        // Swaps so far, which D3DDevice_Swap counts and returns (0x277400, 0x277479).
+        std::uint32_t SwapCount;
+        std::array<std::uint8_t, Size - 0x247C> Unknown247C;
     };
 
     static_assert(offsetof(Device, PushBase) == 0x24);
@@ -77,6 +122,12 @@ namespace blackout::d3d::layout
     static_assert(offsetof(Device, BackBuffer) == 0x1A14);
     static_assert(offsetof(Device, FrontBuffer) == 0x1A18);
     static_assert(offsetof(Device, AutoDepth) == 0x1A20);
+    static_assert(offsetof(Device, VerticalBlankCallback) == 0x1C28 + 0x190);
+    static_assert(offsetof(Device, VerticalBlankEvent) == 0x1C28 + 0x194);
+    static_assert(offsetof(Device, MiniportEvent) == 0x1C28 + 0x1A4);
+    static_assert(offsetof(Device, FlipCount) == 0x1C28 + 0x1BC);
+    static_assert(offsetof(Device, VerticalBlankCount) == 0x1C28 + 0x1C0);
+    static_assert(offsetof(Device, SwapCount) == 0x2478);
     static_assert(sizeof(Device) == Device::Size);
 
     // D3DPRESENT_PARAMETERS. BLACK fills it at 0x2B610 before creating its device.

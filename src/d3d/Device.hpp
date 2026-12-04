@@ -3,6 +3,7 @@
 #include "d3d/D3DLayout.hpp"
 #include "d3d/Format.hpp"
 #include "d3d/PushBuffer.hpp"
+#include "d3d/VerticalBlank.hpp"
 #include "nv2a/GPU.hpp"
 
 #include <bjit/Memory.hpp>
@@ -36,6 +37,13 @@ namespace blackout::d3d
         // CDevice_KickOff and D3D_BlockOnTime: run what the title pushed.
         void kickOff();
 
+        // D3DDevice_Swap's wait for the last frame shown to have had its presentation
+        // interval of vertical blanks, as the library's flips wait on the display. Called by
+        // the thread that swaps, without the replacement's lock, before swap.
+        void waitToSwap();
+        // D3DDevice_Swap: shows the back buffer. Returns the swaps so far.
+        std::uint32_t swap(std::uint32_t flags);
+
     private:
         layout::Device& state() const noexcept
         {
@@ -49,6 +57,9 @@ namespace blackout::d3d
         void destroySurface(bjit::Address surface);
         nv2a::ColorSurface colorSurface(bjit::Address surface) const;
         nv2a::ZetaSurface zetaSurface(bjit::Address surface) const;
+        // The miniport's events, as the library's initialization makes them (0x272F73 to
+        // 0x272F95).
+        void initializeEvents();
 
         bkrnl::Kernel& m_Kernel;
         nv2a::GPU& m_GPU;
@@ -56,5 +67,11 @@ namespace blackout::d3d
         bjit::Address m_GPUTime = 0;
         std::vector<bjit::Address> m_Surfaces;
         bool m_Created = false;
+        // Vertical blanks between frames shown, from D3DPRESENT_INTERVAL; 0 for none.
+        std::uint32_t m_VerticalBlanksPerFrame = 1;
+        // The vertical blank the last frame was shown after.
+        std::uint64_t m_ShownAt = 0;
+        // Last, so that its clock stops before the rest goes.
+        VerticalBlank m_VerticalBlank;
     };
 }
