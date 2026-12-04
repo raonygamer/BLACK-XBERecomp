@@ -4,6 +4,7 @@
 #include "d3d/backend/DisplayQueue.hpp"
 #include "d3d/backend/ObjectMotion.hpp"
 #include "d3d/backend/TemporalView.hpp"
+#include <blackout/FrameGeneration.hpp>
 
 namespace gpu::d3d12
 {
@@ -169,7 +170,10 @@ namespace gpu::d3d12
         D3D12_GRAPHICS_PIPELINE_STATE_DESC fullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rtv) const;
         // Init, in order, each callee right after its caller
         bool createDevice();
-        bool createSwapChain(HWND hwnd);
+        // the window's swap chain, made by the frame generator in use when there is one
+        bool createSwapChain();
+        // whether the generator took over making it
+        bool createGeneratedSwapChain(const DXGI_SWAP_CHAIN_DESC1& description, ComPtr<IDXGISwapChain1>& swapChain);
         void createHeaps();
         uint32_t createHeap(D3D12_DESCRIPTOR_HEAP_TYPE t, uint32_t n, bool visible, ComPtr<ID3D12DescriptorHeap>& out);
         void createBackBufferViews();
@@ -189,11 +193,13 @@ namespace gpu::d3d12
         bool buildFrameEffect(const blackout::FrameProgram& program, DXGI_FORMAT format, uint32_t width, uint32_t height);
         void releaseEffectTargets();
         bool createEffectImage(ComPtr<ID3D12Resource>& texture, const blackout::FrameImage& image);
-        void drawSDRFrame(Target* t, ID3D12Resource* r, D3D12_CPU_DESCRIPTOR_HANDLE bb);
+        // the shown picture into a back buffer sized target, in the output in use, with or without the output passes
+        void drawOutput(ID3D12Resource* r, DXGI_FORMAT format, D3D12_CPU_DESCRIPTOR_HANDLE destination, bool passes);
+        void drawSDRFrame(ID3D12Resource* r, DXGI_FORMAT format, D3D12_CPU_DESCRIPTOR_HANDLE destination, bool passes);
         bool ensureOutTargets();
         bool createOutTarget(int i, DXGI_FORMAT fmt);
-        void drawHDRFrame(Target* t, ID3D12Resource* r, D3D12_CPU_DESCRIPTOR_HANDLE bb);
-        void blitFrame(Target& t, ID3D12Resource* r, DXGI_FORMAT rtv);
+        void drawHDRFrame(ID3D12Resource* r, DXGI_FORMAT format, D3D12_CPU_DESCRIPTOR_HANDLE destination, bool passes);
+        void blitFrame(ID3D12Resource* r, DXGI_FORMAT format, DXGI_FORMAT rtv);
         void recordOutputPasses(D3D12_CPU_DESCRIPTOR_HANDLE destination);
         void recordScenePasses(const State& s, const blackout::SceneCamera& camera);
 
@@ -241,6 +247,31 @@ namespace gpu::d3d12
         std::shared_ptr<const blackout::TargetResampling> m_TargetResampling;
         std::string m_HDRSource;
         std::vector<std::weak_ptr<const blackout::OutputPass>> m_OutputPasses;
+
+        // the world an upscaler was given, kept for the frame generator until its present
+        struct ShownWorld
+        {
+            std::optional<blackout::UpscaleFrame> Frame;
+            ID3D12Resource* Picture{}; // upscaled, before anything is drawn over it
+        };
+
+        // between frames: the swap chain becomes the generator's or the host's own as asked
+        void updateFrameGeneration();
+        // releases the swap chain and, once it is gone, what the generator made for it
+        void releaseSwapChain();
+        // before a present through the generator's swap chain, its steps after it
+        void generateFrames(std::uint32_t bi);
+        ID3D12Resource* drawHUDLess();
+        std::shared_ptr<const blackout::FrameGenerator> m_Generator; // the one whose swap chain is in use
+        std::weak_ptr<const blackout::FrameGenerator> m_Refused;     // not asked again until it stops wanting
+        ShownWorld m_Shown;
+        ComPtr<ID3D12Resource> m_HUDLess;
+        D3D12_RESOURCE_STATES m_HUDLessState{ D3D12_RESOURCE_STATE_RENDER_TARGET };
+
+        D3D12_CPU_DESCRIPTOR_HANDLE hudLessView()
+        {
+            return outView(OutTargets);
+        }
 
         D3D12_CPU_DESCRIPTOR_HANDLE outView(int i)
         {
@@ -300,6 +331,7 @@ namespace gpu::d3d12
         ComPtr<IDXGIFactory4> m_Factory;
         ComPtr<ID3D12Device> m_Dev;
         ComPtr<ID3D12CommandQueue> m_Queue;
+        HWND m_Window{};
         ComPtr<IDXGISwapChain3> m_Swap;
         UINT m_SwapFlags = 0;
         DisplayQueue m_Display;

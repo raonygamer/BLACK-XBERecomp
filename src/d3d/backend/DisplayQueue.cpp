@@ -26,8 +26,15 @@ namespace gpu::d3d12
 
     DisplayQueue::~DisplayQueue()
     {
+        detach();
+    }
+
+    void DisplayQueue::detach()
+    {
         if (m_Slot)
             CloseHandle(m_Slot);
+        m_Slot = nullptr;
+        m_Stalled = false;
     }
 
     void DisplayQueue::attach(IDXGISwapChain3& swap, UINT latency)

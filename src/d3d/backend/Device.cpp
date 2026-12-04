@@ -89,10 +89,10 @@ float3 gradeScene(float3 colour, float headroom) {
         d3d::MaterialPrograms::initialize();
         m_GuestW = width;
         m_GuestH = height;
-        HWND hwnd = static_cast<HWND>(app::Window());
+        m_Window = static_cast<HWND>(app::Window());
         if (!createDevice())
             return false;
-        if (!createSwapChain(hwnd))
+        if (!createSwapChain())
             return false;
         createHeaps();
         createBackBufferViews();
@@ -144,10 +144,10 @@ float3 gradeScene(float3 colour, float headroom) {
         return true;
     }
 
-    bool D3D12Backend::createSwapChain(HWND hwnd)
+    bool D3D12Backend::createSwapChain()
     {
         RECT rc;
-        GetClientRect(hwnd, &rc);
+        GetClientRect(m_Window, &rc);
         m_BbW = std::max<LONG>(rc.right - rc.left, 1);
         m_BbH = std::max<LONG>(rc.bottom - rc.top, 1);
         DXGI_SWAP_CHAIN_DESC1 sd{};
@@ -163,17 +163,20 @@ float3 gradeScene(float3 colour, float headroom) {
         const auto create = [&](UINT flags)
         {
             sd.Flags = flags;
-            return SUCCEEDED(m_Factory->CreateSwapChainForHwnd(m_Queue.Get(), hwnd, &sd, nullptr, nullptr, &sc1));
+            return SUCCEEDED(m_Factory->CreateSwapChainForHwnd(m_Queue.Get(), m_Window, &sd, nullptr, nullptr, &sc1));
         };
-        const bool waitable = create(m_SwapFlags | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+        // a generator paces its presents itself
+        sd.Flags = m_SwapFlags;
+        const bool generated = m_Generator && createGeneratedSwapChain(sd, sc1);
+        const bool waitable = !generated && create(m_SwapFlags | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
         if (waitable)
             m_SwapFlags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-        else if (!create(m_SwapFlags))
+        else if (!generated && !create(m_SwapFlags))
         {
             LOGE("d3d12: no swap chain");
             return false;
         }
-        m_Factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+        m_Factory->MakeWindowAssociation(m_Window, DXGI_MWA_NO_ALT_ENTER);
         if (FAILED(sc1.As(&m_Swap)))
             return false;
         // one frame behind the one on screen, as many as the buffers can queue
@@ -192,10 +195,10 @@ float3 gradeScene(float3 colour, float headroom) {
         return m_Dev->GetDescriptorHandleIncrementSize(t);
     }
 
-    // RTVs: the targets' pool, then the back buffers, the output targets
+    // RTVs: the targets' pool, then the back buffers, the output targets and the generator's picture
     void D3D12Backend::createHeaps()
     {
-        constexpr uint32_t kRtvTotal = RTVCount + Frames + OutTargets;
+        constexpr uint32_t kRtvTotal = RTVCount + Frames + OutTargets + 1; // and the generator's picture
         m_SRVInc = createHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, s_SRVCount, true, m_SRVHeap);
         m_SmpInc = createHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, SamplerCount, true, m_SmpHeap);
         m_RTVInc = createHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvTotal, false, m_RTVHeap);

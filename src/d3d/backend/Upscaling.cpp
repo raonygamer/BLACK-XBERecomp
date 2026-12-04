@@ -44,7 +44,6 @@ Out trace(float4 position : SV_Position) {
 )";
 
         constexpr DXGI_FORMAT s_DepthCopy = DXGI_FORMAT_R32_FLOAT, s_Motion = DXGI_FORMAT_R16G16_FLOAT;
-        constexpr D3D12_RESOURCE_STATES s_Readable = D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
         // A draw's triangles as they were streamed out, this frame's and the last's, written where they are the surface
         // seen: motion of the vertices' own, whatever moved them
@@ -118,6 +117,7 @@ float2 ps(V v) : SV_Target0 {
             *image = {};
         }
         m_World = {};
+        m_Shown = {};
     }
 
     bool D3D12Backend::configureImage(Target& image, DXGI_FORMAT format, std::uint32_t width, std::uint32_t height, D3D12_RESOURCE_FLAGS flags)
@@ -274,9 +274,9 @@ float2 ps(V v) : SV_Target0 {
                             (support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE);
         if (!configureImage(m_Upscaled, stores ? colour.fmt : DXGI_FORMAT_R8G8B8A8_UNORM, width, height, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
             return false;
-        transition(source, state, s_Readable);
-        transition(m_FinalDepth.res.Get(), m_FinalDepth.state, s_Readable);
-        transition(m_Motion.res.Get(), m_Motion.state, s_Readable);
+        transition(source, state, ReadableState);
+        transition(m_FinalDepth.res.Get(), m_FinalDepth.state, ReadableState);
+        transition(m_Motion.res.Get(), m_Motion.state, ReadableState);
         transition(m_Upscaled.res.Get(), m_Upscaled.state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         const blackout::UpscaleSizes sizes{ colour.w, colour.h, width, height };
         const blackout::UpscaleFrame frame{ m_Dev.Get(), m_Cl.Get(), source, m_FinalDepth.res.Get(), m_Motion.res.Get(), m_Upscaled.res.Get(),
@@ -284,6 +284,8 @@ float2 ps(V v) : SV_Target0 {
                                             m_TemporalView.minDepth(), m_TemporalView.maxDepth(), m_TemporalView.milliseconds(), m_TemporalView.reset(), m_Presents,
                                             this, allocatePass, retainPass };
         const bool recorded = m_TemporalView.upscaler().record(frame);
+        if (recorded)
+            m_Shown.Frame.emplace(frame);
         // the upscaler may leave any heap, root signature or binding behind
         begin();
         return recorded;
@@ -316,6 +318,7 @@ float2 ps(V v) : SV_Target0 {
             }
             m_ScenePending = false;
         }
+        m_Shown.Picture = source;
         auto& storage = m_PresentationSurfaces[&target];
         storage.Alternate.fmt = target.fmt;
         if (!configureCanvas(storage.Alternate, m_Upscaled.w, m_Upscaled.h, m_IncludeForeground ? m_MSAA : 1u))

@@ -7,8 +7,7 @@ namespace gpu::d3d12
     namespace
     {
 
-        // HDR10 output: back buffers in PQ over BT.2020; SDR white and peak in nits when Windows can't tell
-        constexpr DXGI_FORMAT s_HDR10Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+        // HDR10 output: PQ over BT.2020; SDR white and peak in nits when Windows can't tell
 
         constexpr DXGI_FORMAT s_OutFrameFormat = DXGI_FORMAT_R16G16B16A16_UNORM; // the frame before PQ
         constexpr int s_OutFrame = 0;
@@ -192,7 +191,7 @@ namespace gpu::d3d12
         uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
         uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
         bool hdr = m_HDRDisplay && app::requestedHDR();
-        if (w == m_BbW && h == m_BbH && hdr == m_HDRWant)
+        if (!m_Swap || (w == m_BbW && h == m_BbH && hdr == m_HDRWant))
             return;
         Flush();
         for (auto& f : m_Frames)
@@ -201,8 +200,9 @@ namespace gpu::d3d12
                 waitFence(f.Fence);
         }
         for (auto& b : m_Bb) b.Reset();
+        m_HUDLess.Reset();
         m_HDRWant = hdr;
-        m_HDROut = hdr && resizeBackBuffers(w, h, s_HDR10Format, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+        m_HDROut = hdr && resizeBackBuffers(w, h, HDR10Format, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
         if (!m_HDROut)
             resizeBackBuffers(w, h, BGRA, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
         if (hdr && !m_HDROut)
@@ -229,22 +229,26 @@ namespace gpu::d3d12
         D3D12_RESOURCE_STATES bs = D3D12_RESOURCE_STATE_PRESENT;
         ID3D12Resource* r = prepareShownFrame(t);
         transition(m_Bb[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        D3D12_CPU_DESCRIPTOR_HANDLE rh = cpu(m_RTVHeap.Get(), RTVCount + bi, m_RTVInc);
+        drawOutput(r, t ? t->fmt : BGRA, cpu(m_RTVHeap.Get(), RTVCount + bi, m_RTVInc), true);
+        transition(m_Bb[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
+    }
+
+    void D3D12Backend::drawOutput(ID3D12Resource* r, DXGI_FORMAT format, D3D12_CPU_DESCRIPTOR_HANDLE destination, bool passes)
+    {
         // without its targets an HDR10 back buffer stays black: the SDR pipelines don't match its format
         if (!m_HDROut)
         {
-            drawSDRFrame(t, r, rh);
+            drawSDRFrame(r, format, destination, passes);
         }
         else if (ensureOutTargets())
         {
-            drawHDRFrame(t, r, rh);
+            drawHDRFrame(r, format, destination, passes);
         }
         else
         {
             float black[4] = { 0, 0, 0, 1 };
-            m_Cl->ClearRenderTargetView(rh, black, 0, nullptr);
+            m_Cl->ClearRenderTargetView(destination, black, 0, nullptr);
         }
-        transition(m_Bb[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
     }
 
     // what the frame shows: the resolved frame, ready for presentation
@@ -415,15 +419,15 @@ namespace gpu::d3d12
         return true;
     }
 
-    void D3D12Backend::drawSDRFrame(Target* t, ID3D12Resource* r, D3D12_CPU_DESCRIPTOR_HANDLE bb)
+    void D3D12Backend::drawSDRFrame(ID3D12Resource* r, DXGI_FORMAT format, D3D12_CPU_DESCRIPTOR_HANDLE destination, bool passes)
     {
         float black[4] = { 0, 0, 0, 1 };
-        m_Cl->ClearRenderTargetView(bb, black, 0, nullptr);
-        m_Cl->OMSetRenderTargets(1, &bb, FALSE, nullptr);
+        m_Cl->ClearRenderTargetView(destination, black, 0, nullptr);
+        m_Cl->OMSetRenderTargets(1, &destination, FALSE, nullptr);
         m_BoundRt = m_BoundDs = nullptr;
-        if (t)
-            blitFrame(*t, r, BGRA);
-        recordOutputPasses(bb);
+        blitFrame(r, format, BGRA);
+        if (passes)
+            recordOutputPasses(destination);
     }
 
     bool D3D12Backend::ensureOutTargets()
@@ -454,7 +458,7 @@ namespace gpu::d3d12
     }
 
     // frame and panel into their own targets, then both into the back buffer as HDR10, panel at SDR white
-    void D3D12Backend::drawHDRFrame(Target* t, ID3D12Resource* r, D3D12_CPU_DESCRIPTOR_HANDLE bb)
+    void D3D12Backend::drawHDRFrame(ID3D12Resource* r, DXGI_FORMAT format, D3D12_CPU_DESCRIPTOR_HANDLE destination, bool passes)
     {
         D3D12_CPU_DESCRIPTOR_HANDLE frame = outView(s_OutFrame);
         D3D12_CPU_DESCRIPTOR_HANDLE panel = outView(s_OutPanel);
@@ -467,10 +471,10 @@ namespace gpu::d3d12
         m_Cl->ClearRenderTargetView(panel, clear, 0, nullptr);
         m_Cl->OMSetRenderTargets(1, &frame, FALSE, nullptr);
         m_BoundRt = m_BoundDs = nullptr;
-        if (t)
-            blitFrame(*t, r, s_OutFrameFormat);
+        blitFrame(r, format, s_OutFrameFormat);
         m_Cl->OMSetRenderTargets(1, &panel, FALSE, nullptr);
-        recordOutputPasses(panel);
+        if (passes)
+            recordOutputPasses(panel);
         begin();
         for (int i = 0; i < OutTargets; i++)
         {
@@ -479,16 +483,16 @@ namespace gpu::d3d12
         ID3D12Resource* const src[3] = { m_Out[s_OutFrame].Get(), m_Out[s_OutPanel].Get(), nullptr };
         const DXGI_FORMAT fmt[3] = { s_OutFrameFormat, BGRA, BGRA };
         float p[8] = { m_PaperNits, m_PeakNits, 0, 0 };
-        if (!pass(m_HDRSource.c_str(), "vs", "hdr10", s_HDR10Format, bb, m_BbW, m_BbH, src, fmt, p, -1) && m_HDRGrading)
+        if (!pass(m_HDRSource.c_str(), "vs", "hdr10", HDR10Format, destination, m_BbW, m_BbH, src, fmt, p, -1) && m_HDRGrading)
         {
             LOGE("d3d12: the HDR grading did not compile, using plain HDR output");
             composeHDRSource(PlainGradingHLSL);
-            pass(m_HDRSource.c_str(), "vs", "hdr10", s_HDR10Format, bb, m_BbW, m_BbH, src, fmt, p, -1);
+            pass(m_HDRSource.c_str(), "vs", "hdr10", HDR10Format, destination, m_BbW, m_BbH, src, fmt, p, -1);
         }
     }
 
     // the frame letterboxed to the game's aspect into the bound target
-    void D3D12Backend::blitFrame(Target& t, ID3D12Resource* r, DXGI_FORMAT rtv)
+    void D3D12Backend::blitFrame(ID3D12Resource* r, DXGI_FORMAT format, DXGI_FORMAT rtv)
     {
         float uv[4] = { 0, 0, 1, 1 };
         const auto vp = presentationViewport();
@@ -497,7 +501,7 @@ namespace gpu::d3d12
         m_Cl->RSSetScissorRects(1, &scissor);
         auto filter = mods::service<mods::ColourFilter>("display.colour-matrix.1");
         if (r)
-            blit(r, t.fmt, uv, { .Gamma = m_Gamma, .RTV = rtv, .Colour = filter ? filter->matrix() : nullptr });
+            blit(r, format, uv, { .Gamma = m_Gamma, .RTV = rtv, .Colour = filter ? filter->matrix() : nullptr });
     }
 
     void D3D12Backend::recordOutputPasses(D3D12_CPU_DESCRIPTOR_HANDLE destination)
@@ -633,16 +637,22 @@ namespace gpu::d3d12
             uploadGammaRamp();
         transition(m_LUT.Get(), m_LUTState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
-        uint32_t bi = m_Swap->GetCurrentBackBufferIndex();
         if (m_Holding)
             t = &m_HoldCanvas;
-        drawFrame(t, bi);
+        const bool repeat = std::exchange(m_RepeatFrame, false);
+        if (m_Swap)
+        {
+            const uint32_t bi = m_Swap->GetCurrentBackBufferIndex();
+            drawFrame(t, bi);
+            if (!repeat)
+                generateFrames(bi);
+        }
         submit(false);
         m_PresentFence[m_Presents % (Frames + 1)].store(m_FenceValue);
         bool vsync = app::verticalSync();
         auto perf_swap = PerfClock::now();
         // a frame the display has no room for is dropped, the title keeps its own time
-        if (!std::exchange(m_RepeatFrame, false) && m_Display.acquire())
+        if (m_Swap && !repeat && m_Display.acquire())
             m_Swap->Present(vsync ? 1 : 0, !vsync && m_Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         FramePerf.Swap += perfMs(perf_swap);
 
@@ -686,6 +696,7 @@ namespace gpu::d3d12
             if (const float ratio = upscaler->renderRatio(); ratio > 0)
                 want = std::max(app::WindowOutput::dimensions().height * ratio / std::max(1u, m_GuestH), 0.1f);
         }
+        updateFrameGeneration();
         readLayerSampling();
         readOutputPolicy();
         m_RasterSampling = mods::service<blackout::RasterSampling>(blackout::RasterSamplingService);

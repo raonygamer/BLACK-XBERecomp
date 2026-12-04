@@ -67,6 +67,9 @@ namespace gpu::d3d12
     inline constexpr uint32_t RTVCount = 1024;
     inline constexpr DXGI_FORMAT BGRA = DXGI_FORMAT_B8G8R8A8_UNORM;
     inline constexpr int OutTargets = 2;
+    inline constexpr DXGI_FORMAT HDR10Format = DXGI_FORMAT_R10G10B10A2_UNORM; // the back buffers of HDR10 output
+    // an image any shader stage may read
+    inline constexpr D3D12_RESOURCE_STATES ReadableState = D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     inline constexpr float DefaultPaperNits = 200.0f;
     inline constexpr float DefaultPeakNits = 1000.0f;
 
